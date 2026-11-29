@@ -117,34 +117,44 @@ const uploadSupported = ref<boolean>(true)
 const testingSpeed = ref(false)
 let speedAbort: AbortController | null = null
 
-const speedtestChoices = computed(() => {
-  const defaults = [
-    { name: 'wwan', label: 'WWAN (Wi-Fi Thu Sóng)', up: false, ip: '' },
-    { name: 'wan', label: 'WAN (Cổng Dây RJ45)', up: false, ip: '' },
-    { name: 'usbwan', label: 'USBWAN (Modem 4G / USB)', up: false, ip: '' },
-  ]
-  const wanLike = ifaceConfigs.value.filter((it) => it.name !== 'lan')
-  const mapped = wanLike.length > 0
-    ? wanLike.map((it) => {
-        const fallback = defaults.find((d) => d.name === it.name)
-        return {
-          name: it.name,
-          label: fallback?.label || it.name.toUpperCase(),
-          up: Boolean(it.live_up),
-          ip: it.live_ipv4 || it.ipaddr || '',
-        }
-      })
-    : defaults
+interface SpeedtestChoice {
+  name: string
+  label: string
+  up: boolean
+  isDefault: boolean
+  ip: string
+}
 
-  const lanIface = ifaceConfigs.value.find((it) => it.name === 'lan')
-  if (lanIface?.live_up) {
-    mapped.push({
-      name: 'lan',
-      label: `LAN / Uplink (${lanIface.device || 'br-lan'})`,
-      up: true,
-      ip: lanIface.live_ipv4 || lanIface.ipaddr || '',
-    })
-  }
+const speedtestChoices = computed<SpeedtestChoice[]>(() => {
+  const defaults: SpeedtestChoice[] = [
+    { name: 'lan', label: 'LAN / Uplink (br-lan)', up: true, isDefault: true, ip: '' },
+    { name: 'wan', label: 'WAN (Cổng Dây RJ45)', up: false, isDefault: false, ip: '' },
+    { name: 'wwan', label: 'WWAN (Wi-Fi Thu Sóng)', up: false, isDefault: false, ip: '' },
+    { name: 'usbwan', label: 'USBWAN (Modem 4G / USB)', up: false, isDefault: false, ip: '' },
+  ]
+  const mapped = (ifaceConfigs.value || []).map((it) => {
+    const hasIP = Boolean(it.live_ipv4 || it.ipaddr)
+    const isUp = Boolean(it.live_up && hasIP)
+    const isDef = it.device === defaultDevice.value || (it.name === 'lan' && isUp)
+    let label = it.label || it.name.toUpperCase()
+    if (it.name === 'lan') label = `LAN / Uplink (${it.device || 'br-lan'})`
+    else if (it.name === 'wan') label = `WAN (${it.device || 'wan'})`
+    else if (it.name === 'wwan') label = `WWAN (Wi-Fi Thu)`
+    else if (it.name === 'usbwan') label = `USBWAN (4G/USB)`
+    return {
+      name: it.name,
+      label,
+      up: isUp,
+      isDefault: isDef,
+      ip: it.live_ipv4 || it.ipaddr || '',
+    }
+  })
+  if (mapped.length === 0) return defaults
+  mapped.sort((a, b) => {
+    if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1
+    if (a.up !== b.up) return a.up ? -1 : 1
+    return 0
+  })
   return mapped
 })
 
@@ -182,6 +192,7 @@ async function runInterfaceSpeedtest() {
       signal: speedAbort.signal,
     })
     if (res) {
+      if (res.interface) selectedSpeedTestIface.value = res.interface
       speedDown.value = res.download_mbps
       speedUp.value = res.upload_mbps
       speedLatency.value = res.latency_ms
@@ -232,10 +243,9 @@ async function loadNetworkDetails() {
         ...it,
         dns_string: (it.dns || []).join(' '),
       }))
-      const activeChoice = speedtestChoices.value.find((c) => c.name === selectedSpeedTestIface.value && c.up)
-      if (!activeChoice) {
-        const firstUp = speedtestChoices.value.find((c) => c.up)
-        if (firstUp) selectedSpeedTestIface.value = firstUp.name
+      const activeChoice = speedtestChoices.value.find((c) => c.isDefault && c.up) || speedtestChoices.value.find((c) => c.up)
+      if (activeChoice) {
+        selectedSpeedTestIface.value = activeChoice.name
       }
       defaultGateway.value = cfgRes.default_gateway || ''
       defaultDevice.value = cfgRes.default_device || 'br-lan'
@@ -554,11 +564,11 @@ onMounted(() => {
               {{ speedServer.split(' ')[0] }}
             </span>
             <span class="text-emerald-400 font-extrabold">
-              ↓ {{ speedDown !== null ? speedDown.toFixed(1) : '—' }} Mbps
+              ↓ {{ testingSpeed ? 'Đang đo…' : (speedDown !== null ? `${speedDown.toFixed(1)} Mbps` : '— Mbps') }}
             </span>
             <span class="text-gray-500">·</span>
             <span class="text-sky-400 font-extrabold">
-              ↑ {{ speedUp !== null ? (uploadSupported ? `${speedUp.toFixed(1)} Mbps` : 'N/A') : '— Mbps' }}
+              ↑ {{ testingSpeed ? '…' : (speedUp !== null ? (uploadSupported ? `${speedUp.toFixed(1)} Mbps` : 'N/A') : '— Mbps') }}
             </span>
             <span class="text-gray-500">·</span>
             <span class="text-amber-300 font-semibold">

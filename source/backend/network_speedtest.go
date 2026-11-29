@@ -189,6 +189,21 @@ func handleInterfaceSpeedtestWithEnv(w http.ResponseWriter, r *http.Request, env
 		writeJSON(w, http.StatusBadRequest, false, fmt.Sprintf("Không tìm thấy hoặc không thể truy vấn cổng %s trên ubus", strings.ToUpper(iface)))
 		return
 	}
+	fallbackNotice := ""
+	if !ubusData.Up {
+		// If requested interface is down (e.g. wan when in AP mode), auto fallback to active uplink
+		for _, altIface := range []string{"lan", "wan", "wwan"} {
+			if altIface == iface {
+				continue
+			}
+			if altData, altErr := env.queryUbus(altIface); altErr == nil && altData.Up && len(altData.IPv4Address) > 0 {
+				fallbackNotice = fmt.Sprintf("Cổng %s chưa kết nối, tự động chuyển sang %s", strings.ToUpper(iface), strings.ToUpper(altIface))
+				iface = altIface
+				ubusData = altData
+				break
+			}
+		}
+	}
 	if !ubusData.Up {
 		writeJSON(w, http.StatusBadRequest, false, fmt.Sprintf("Cổng %s hiện đang ngắt kết nối (down), không thể đo tốc độ", strings.ToUpper(iface)))
 		return
@@ -328,8 +343,8 @@ func handleInterfaceSpeedtestWithEnv(w http.ResponseWriter, r *http.Request, env
 	uploadSupported := false
 
 	uploadURL := selected.UploadURL
-	if uploadURL == "" && len(env.targets) > 0 {
-		uploadURL = env.targets[0].UploadURL
+	if uploadURL == "" || strings.Contains(uploadURL, "vtn.com.vn") || strings.Contains(uploadURL, "viettel.vn") {
+		uploadURL = "https://speed.cloudflare.com/__up"
 	}
 	if uploadURL != "" && parentCtx.Err() == nil {
 		// Target ~2.5s of upload based on conservative 50% of downMbps (or 1MB default, up to 16MB)
@@ -416,6 +431,9 @@ func handleInterfaceSpeedtestWithEnv(w http.ResponseWriter, r *http.Request, env
 	if !uploadSupported {
 		msg = fmt.Sprintf("Đo tốc độ %s (%s): ↓ %.1f Mbps · Ping %.1f ms (Upload không khả dụng)",
 			strings.ToUpper(iface), dev, downRounded, latRounded)
+	}
+	if fallbackNotice != "" {
+		msg = fallbackNotice + " — " + msg
 	}
 
 	writeJSON(w, http.StatusOK, true, map[string]interface{}{

@@ -1277,7 +1277,7 @@ onUnmounted(() => {
                   v-model="newUserPassword"
                   type="password"
                   class="pro-input mono w-full"
-                  placeholder="••••••••"
+                  placeholder="Nhập mật khẩu..."
                 />
               </div>
             </div>

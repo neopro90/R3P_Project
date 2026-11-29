@@ -66,7 +66,6 @@ async function submit() {
             autocomplete="current-password"
             required
             class="w-full pro-input mono text-sm py-2 px-3"
-            placeholder="••••••••"
           />
         </div>
 

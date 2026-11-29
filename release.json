@@ -1,9 +1,9 @@
 {
-    "version": "v1.1.34",
-    "revision": 34,
-    "released_at": "2026-11-23 20:11:33",
+    "version": "v1.1.35",
+    "revision": 35,
+    "released_at": "2026-11-29 21:24:00",
     "repo_url": "https://github.com/neopro90/R3P_Project.git",
     "branch": "main",
-    "commit_sha": "v1.1.34",
-    "changelog": "Comprehensive technical UI/UX redesign across all 16 tabs, 1-row DDNS layout, PROCD alignment fix, lost+found filter in explorer, and complete log clearing"
+    "commit_sha": "v1.1.35",
+    "changelog": "Fix login password dots placeholder, fix Samba dedicated user write permissions, fix speedtest upload and download"
 }

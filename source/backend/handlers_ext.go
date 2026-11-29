@@ -1258,6 +1258,9 @@ func syncSambaConfigFile(shares []ShareItem) error {
 		}
 		_ = os.MkdirAll(s.Path, 0755)
 		_ = os.Chmod(s.Path, 0777)
+		if !s.ReadOnly {
+			_, _ = runCmd(3, "chmod", "-R", "a+rwX", s.Path)
+		}
 		// If a legacy symlink /mnt/sda1/Share -> /mnt/sda1/share exists, remove it so Share can be its own real directory
 		if s.Path == "/mnt/sda1/Share" {
 			if linfo, err := os.Lstat("/mnt/sda1/Share"); err == nil && linfo.Mode()&os.ModeSymlink != 0 {
@@ -1290,10 +1293,17 @@ func syncSambaConfigFile(shares []ShareItem) error {
 		if !s.GuestOk && strings.TrimSpace(s.Users) != "" {
 			usr := strings.TrimSpace(s.Users)
 			sb.WriteString(fmt.Sprintf("\toption users '%s'\n", escapeUCIQuote(usr)))
+			if !s.ReadOnly {
+				sb.WriteString(fmt.Sprintf("\toption write_list '%s'\n", escapeUCIQuote(usr)))
+			}
+		}
+		if !s.ReadOnly {
+			sb.WriteString("\toption writeable 'yes'\n")
 		}
 		sb.WriteString("\toption browseable 'yes'\n")
 		sb.WriteString("\toption create_mask '0666'\n")
 		sb.WriteString("\toption dir_mask '0777'\n")
+		sb.WriteString("\toption force_root '1'\n")
 
 		// Ksmbd share section
 		ksb.WriteString("\nconfig share\n")
@@ -1304,6 +1314,12 @@ func syncSambaConfigFile(shares []ShareItem) error {
 		if !s.GuestOk && strings.TrimSpace(s.Users) != "" {
 			usr := strings.TrimSpace(s.Users)
 			ksb.WriteString(fmt.Sprintf("\toption users '%s'\n", escapeUCIQuote(usr)))
+			if !s.ReadOnly {
+				ksb.WriteString(fmt.Sprintf("\toption write_list '%s'\n", escapeUCIQuote(usr)))
+			}
+		}
+		if !s.ReadOnly {
+			ksb.WriteString("\toption writeable 'yes'\n")
 		}
 		ksb.WriteString("\toption browseable 'yes'\n")
 		ksb.WriteString("\toption create_mask '0666'\n")
