@@ -63,78 +63,82 @@ html[data-theme="light"] {
 
 /* ─── 3 Home Assistant (Hass.io) Signature Theme Presets ──────────────── */
 
-/* Preset 1: Hass.io Classic Lovelace (Home Assistant Official Refined Cyan/Azure & Crisp Lovelace Cards) */
+/* Preset 1: Hass.io Classic Lovelace (Material Flat / Crisp Warm Charcoal & Clean Elevation) */
 html[data-hass="hass-classic"][data-theme="dark"] {
-  --bg-base: #111111;
-  --bg-sidebar: #1c1c1c;
-  --bg-topbar: #1c1c1c;
-  --bg-card: #1c1c1c;
-  --bg-card-hover: #242424;
-  --bg-input: #141414;
-  --accent-primary: #0284c7;
-  --accent-primary-hover: #0369a1;
-  --border-subtle: rgba(255, 255, 255, 0.1);
-  --card-radius: 12px;
+  --bg-base: #16171a;
+  --bg-sidebar: #1e2024;
+  --bg-topbar: #1e2024;
+  --bg-card: #22252a;
+  --bg-card-hover: #292d33;
+  --bg-input: #141619;
+  --accent-primary: #0ea5e9;
+  --accent-primary-hover: #0284c7;
+  --border-subtle: rgba(255, 255, 255, 0.13);
+  --card-radius: 6px;
+  --card-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
 html[data-hass="hass-classic"][data-theme="light"] {
-  --bg-base: #fafafa;
+  --bg-base: #f1f5f9;
   --bg-sidebar: #ffffff;
   --bg-topbar: #ffffff;
   --bg-card: #ffffff;
   --accent-primary: #0284c7;
   --accent-primary-hover: #0369a1;
-  --border-subtle: rgba(2, 132, 199, 0.16);
-  --card-radius: 12px;
+  --border-subtle: rgba(15, 23, 42, 0.12);
+  --card-radius: 6px;
+  --card-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
 }
 
-/* Preset 2: Hass.io Mushroom Glass (Soft Rounded 16px Tiles, Frosted Glass, Indigo/Sky Accents) */
+/* Preset 2: Hass.io Mushroom Glass (Soft 20px Rounded Tiles, Frosted Glass, Pill Controls) */
 html[data-hass="hass-mushroom"][data-theme="dark"] {
-  --bg-base: #0b101b;
-  --bg-sidebar: #101726;
-  --bg-topbar: #101726;
-  --bg-card: rgba(22, 31, 50, 0.88);
-  --bg-card-hover: rgba(28, 40, 64, 0.95);
-  --bg-input: #0d1320;
-  --accent-primary: #2563eb;
-  --accent-primary-hover: #1d4ed8;
-  --border-subtle: rgba(148, 163, 184, 0.14);
-  --card-radius: 16px;
-  --card-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.5);
+  --bg-base: #0d111d;
+  --bg-sidebar: rgba(17, 24, 42, 0.92);
+  --bg-topbar: rgba(17, 24, 42, 0.88);
+  --bg-card: rgba(28, 39, 66, 0.72);
+  --bg-card-hover: rgba(36, 50, 82, 0.88);
+  --bg-input: rgba(11, 16, 29, 0.85);
+  --accent-primary: #6366f1;
+  --accent-primary-hover: #4f46e5;
+  --border-subtle: rgba(165, 180, 252, 0.18);
+  --card-radius: 20px;
+  --card-shadow: 0 14px 34px -10px rgba(0, 0, 0, 0.65);
 }
 html[data-hass="hass-mushroom"][data-theme="light"] {
-  --bg-base: #eef2f6;
-  --bg-sidebar: #ffffff;
-  --bg-topbar: #ffffff;
-  --bg-card: rgba(255, 255, 255, 0.95);
-  --accent-primary: #2563eb;
-  --accent-primary-hover: #1d4ed8;
-  --card-radius: 16px;
-  --card-shadow: 0 6px 20px -4px rgba(15, 23, 42, 0.07);
+  --bg-base: #e7eef8;
+  --bg-sidebar: rgba(255, 255, 255, 0.9);
+  --bg-topbar: rgba(255, 255, 255, 0.88);
+  --bg-card: rgba(255, 255, 255, 0.82);
+  --accent-primary: #4f46e5;
+  --accent-primary-hover: #4338ca;
+  --border-subtle: rgba(99, 102, 241, 0.16);
+  --card-radius: 20px;
+  --card-shadow: 0 10px 28px -8px rgba(30, 41, 59, 0.12);
 }
 
-/* Preset 3: Hass.io Energy / Cyber Matrix (Sleek Cyber Teal & Emerald Matrix - Soft & Eye-Friendly) */
+/* Preset 3: Hass.io Energy / Cyber Matrix (Sharp HUD Terminal, Cyber Grid & Emerald/Cyan Glow) */
 html[data-hass="hass-neon"][data-theme="dark"] {
-  --bg-base: #050811;
-  --bg-sidebar: #080d1a;
-  --bg-topbar: #080d1a;
-  --bg-card: #0c1426;
-  --bg-card-hover: #111c35;
-  --bg-input: #060b16;
-  --accent-primary: #0891b2;
-  --accent-primary-hover: #0e7490;
-  --border-subtle: rgba(8, 145, 178, 0.22);
-  --card-radius: 10px;
-  --card-shadow: 0 0 16px -4px rgba(8, 145, 178, 0.14);
+  --bg-base: #03070b;
+  --bg-sidebar: #050c14;
+  --bg-topbar: #050c14;
+  --bg-card: #07131e;
+  --bg-card-hover: #0b1c2c;
+  --bg-input: #020509;
+  --accent-primary: #10b981;
+  --accent-primary-hover: #059669;
+  --border-subtle: rgba(16, 185, 129, 0.34);
+  --card-radius: 2px;
+  --card-shadow: 0 0 22px -6px rgba(16, 185, 129, 0.22);
 }
 html[data-hass="hass-neon"][data-theme="light"] {
-  --bg-base: #ecfeff;
-  --bg-sidebar: #ffffff;
-  --bg-topbar: #ffffff;
+  --bg-base: #e6fffa;
+  --bg-sidebar: #f0fdfa;
+  --bg-topbar: #f0fdfa;
   --bg-card: #ffffff;
-  --accent-primary: #0891b2;
-  --accent-primary-hover: #0e7490;
-  --border-subtle: rgba(8, 145, 178, 0.22);
-  --card-radius: 10px;
+  --accent-primary: #0d9488;
+  --accent-primary-hover: #0f766e;
+  --border-subtle: rgba(13, 148, 136, 0.32);
+  --card-radius: 2px;
+  --card-shadow: 0 2px 12px -4px rgba(13, 148, 136, 0.18);
 }
 
 /* Accent Color Presets */
@@ -298,6 +302,42 @@ html[data-theme="light"] .border-white\/40 {
 
 .pro-card:hover {
   border-color: rgba(56, 189, 248, 0.28);
+}
+
+/* Dramatic Structural Overrides per Hass Theme */
+html[data-hass="hass-classic"] .pro-card {
+  border-top: 2px solid var(--accent-primary);
+}
+html[data-hass="hass-mushroom"] body {
+  background-image: radial-gradient(circle at 15% 15%, rgba(99, 102, 241, 0.14), transparent 40%),
+                    radial-gradient(circle at 85% 80%, rgba(14, 165, 233, 0.12), transparent 40%);
+}
+html[data-hass="hass-mushroom"] .pro-card {
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+html[data-hass="hass-mushroom"] .btn-primary,
+html[data-hass="hass-mushroom"] .btn-secondary,
+html[data-hass="hass-mushroom"] .badge {
+  border-radius: 9999px;
+}
+html[data-hass="hass-neon"] body {
+  background-image: linear-gradient(rgba(16, 185, 129, 0.04) 1px, transparent 1px),
+                    linear-gradient(90deg, rgba(16, 185, 129, 0.04) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+html[data-hass="hass-neon"] .pro-card {
+  box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.12), var(--card-shadow);
+}
+html[data-hass="hass-neon"] .pro-card-title {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  letter-spacing: 0.08em;
+}
+html[data-hass="hass-neon"] .btn-primary,
+html[data-hass="hass-neon"] .btn-secondary,
+html[data-hass="hass-neon"] .pro-input,
+html[data-hass="hass-neon"] .badge {
+  border-radius: 2px;
 }
 
 .pro-card-header {

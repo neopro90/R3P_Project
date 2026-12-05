@@ -62,6 +62,7 @@ All endpoints except `GET /health` and `/auth/session` require a valid `r3p_sess
 | `GET \| POST \| DELETE` | `/download/jobs` | Manage native `yt-dlp` / Aria2 download queue (`/download/jobs/{id}`, `/retry`) |
 | `GET \| POST` | `/download/files` | Browse USB download library & `GET /download/file?sub_path=...` authenticated download |
 | `GET \| PUT` | `/download/settings`, `/download/config` | Configure output directory, concurrency & quality preferences |
+| `GET \| PUT \| DELETE` | `/download/cookies` | Manage Netscape `cookies.txt` for non-public `yt-dlp`/Facebook downloads (secrets masked) |
 | `GET \| PUT \| DELETE` | `/telegram`, `/download/telegram/*` | Configure Telegram bot polling, URL vs AI auto-router & logs |
 | `GET \| POST \| PUT` | `/nas/gdrive-sync` | Configure Google Drive sync mappings & OAuth credentials (`POST /nas/gdrive-sync/run`, `/refresh`, `/clear-log`) |
 | `GET` | `/usb/status`, `/nas/overview` | Disk partitions, temperatures & Samba4/FTP status (`POST /usb/mount`, `/usb/format`, `/usb/benchmark`) |
@@ -76,6 +77,8 @@ All endpoints except `GET /health` and `/auth/session` require a valid `r3p_sess
 | `GET \| POST \| PATCH \| DELETE` | `/automation/cron` | Manage root crontab schedules + `POST /automation/run` |
 | `GET \| POST \| PUT \| DELETE` | `/iot`, `POST /iot/ping` | IoT LAN device & MQTT broker monitoring |
 | `GET \| POST` | `/plugins` | Preset-allowlisted system plugins (`ram_flush`, `lan_probe`, `nand_health`, `dns_reload`, etc.) |
+| `GET \| POST` | `/sites` | List & create lightweight static sites (`/mnt/sda1/Data/sites`) or LAN reverse-proxy routes |
+| `PUT \| PATCH \| DELETE` | `/sites/{id}` | Toggle, update, or remove a hosted site/proxy entry |
 | `GET \| PUT` | `/config`, `GET /config/backups`, `POST /config/restore` | Direct UCI editor with `uci show` syntax validation, `.bak` backup & restore |
 | `GET` | `/system/backup` | Download sanitized `.tar.gz` config archive (includes sanitized `r3p.db` snapshot; add `?include_secrets=1` for full backup) |
 | `GET \| POST` | `/system/db` | Inspect embedded `/etc/r3p/r3p.db` bucket counts/size and run `sync` / `migrate` |

@@ -57,6 +57,7 @@ const navGroups = computed<NavGroup[]>(() => [
     titleKey: 'group_services',
     items: [
       { id: 'downloads', labelKey: 'nav_downloads', icon: 'M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4', to: '/downloads', badge: 'YT-DLP' },
+      { id: 'sites', labelKey: 'nav_sites', icon: 'M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9', to: '/sites', badge: 'HOST' },
       { id: 'nas', labelKey: 'nav_nas', icon: 'M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4', to: '/nas', badge: 'SHARE' },
       { id: 'explorer', labelKey: 'nav_explorer', icon: 'M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z', to: '/files', badge: 'TREE' },
       { id: 'apps', labelKey: 'nav_apps', icon: 'M4 5a1 1 0 011-1h14a1 1 0 011 1v2a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM4 13a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H5a1 1 0 01-1-1v-6zM16 13a1 1 0 011-1h2a1 1 0 011 1v6a1 1 0 01-1 1h-2a1 1 0 01-1-1v-6z', to: '/apps' },

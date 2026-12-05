@@ -271,3 +271,71 @@ func TestDownloaderGuardsSSRFOutputDirRetryAndSchedules(t *testing.T) {
 		t.Fatalf("retry while running status = %d, want 409", retryRec.Code)
 	}
 }
+
+func TestDownloaderCookies(t *testing.T) {
+	dir := t.TempDir()
+	origCfg := downloaderConfigFile
+	origCookies := downloaderCookiesFile
+	downloaderConfigFile = filepath.Join(dir, "downloader.json")
+	downloaderCookiesFile = filepath.Join(dir, "downloader-cookies.txt")
+	defer func() {
+		downloaderConfigFile = origCfg
+		downloaderCookiesFile = origCookies
+	}()
+
+	// Invalid Netscape format should be rejected
+	badReq := httptest.NewRequest(http.MethodPut, "/api/v1/download/cookies", bytes.NewReader([]byte(`{"cookiesText":"invalid cookie line"}`)))
+	badRec := httptest.NewRecorder()
+	handleDownloadCookies(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid cookie format, got %d", badRec.Code)
+	}
+
+	// Valid Netscape cookie file (including #HttpOnly_ prefix)
+	netscape := "# Netscape HTTP Cookie File\n" +
+		".facebook.com\tTRUE\t/\tTRUE\t1999999999\tc_user\t1000012345\n" +
+		"#HttpOnly_.facebook.com\tTRUE\t/\tTRUE\t1999999999\txs\tsecret_token\n" +
+		".tiktok.com\tTRUE\t/\tTRUE\t1999999999\tsessionid\tabc\n"
+	putBody, _ := json.Marshal(map[string]interface{}{"cookiesText": netscape})
+	putReq := httptest.NewRequest(http.MethodPut, "/api/v1/download/cookies", bytes.NewReader(putBody))
+	putRec := httptest.NewRecorder()
+	handleDownloadCookies(putRec, putReq)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT cookies status = %d body=%s", putRec.Code, putRec.Body.String())
+	}
+
+	// GET must never leak cookie values, only counts and domains
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/download/cookies", nil)
+	getRec := httptest.NewRecorder()
+	handleDownloadCookies(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET cookies status = %d", getRec.Code)
+	}
+	if bytes.Contains(getRec.Body.Bytes(), []byte("secret_token")) {
+		t.Fatalf("GET cookies leaked raw cookie secret!")
+	}
+	if !bytes.Contains(getRec.Body.Bytes(), []byte("facebook.com")) {
+		t.Fatalf("expected facebook.com in cookiesDomains, got %s", getRec.Body.String())
+	}
+
+	// parseCookiesForURL should match facebook.com and not example.com
+	fbCookies := parseCookiesForURL("https://www.facebook.com/groups/123/posts/456")
+	if len(fbCookies) != 2 {
+		t.Fatalf("expected 2 facebook cookies, got %d", len(fbCookies))
+	}
+	otherCookies := parseCookiesForURL("https://example.com/video")
+	if len(otherCookies) != 0 {
+		t.Fatalf("expected 0 cookies for example.com, got %d", len(otherCookies))
+	}
+
+	// DELETE clears file and disables flag
+	delReq := httptest.NewRequest(http.MethodDelete, "/api/v1/download/cookies", nil)
+	delRec := httptest.NewRecorder()
+	handleDownloadCookies(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("DELETE cookies status = %d", delRec.Code)
+	}
+	if _, err := os.Stat(downloaderCookiesFile); !os.IsNotExist(err) {
+		t.Fatalf("expected cookies file to be deleted")
+	}
+}

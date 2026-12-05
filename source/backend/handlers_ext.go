@@ -4246,6 +4246,7 @@ func isExcludedBackupPath(p string) bool {
 		"/etc/r3p/ai_memory.json",
 		"/etc/r3p/ddns.json",
 		"/etc/r3p/downloader.json",
+		"/etc/r3p/downloader-cookies.txt",
 		"/etc/r3p/saved-wifi.json",
 		"/etc/r3p/telegram.json",
 		"/etc/r3p/gdrive.json",

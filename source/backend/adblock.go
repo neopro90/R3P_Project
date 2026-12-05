@@ -2,10 +2,12 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"sort"
@@ -38,6 +40,8 @@ type AdblockConfig struct {
 	AutoUpdate        bool            `json:"auto_update"`         // Background auto-refresh
 	UpdateSchedule    string          `json:"update_schedule"`     // e.g. "0 3 * * *"
 	QueryLogging      bool            `json:"query_logging"`       // Enable dnsmasq log-queries
+	DoHEnabled        bool            `json:"doh_enabled"`         // Encrypt upstream DNS via local Go DoH forwarder (127.0.0.1#5053)
+	DoHUpstream       string          `json:"doh_upstream"`        // e.g. "https://cloudflare-dns.com/dns-query"
 	UpstreamDNS       []string        `json:"upstream_dns"`        // e.g. ["1.1.1.1", "8.8.8.8"]
 	Sources           []AdblockSource `json:"sources"`
 	Whitelist         []string        `json:"whitelist"`
@@ -313,6 +317,7 @@ func applyAdblockRuntime(cfg *AdblockConfig, downloadRemote bool) (int, error) {
 	cronMu.Unlock()
 
 	if !cfg.Enabled {
+		stopDoHForwarder()
 		_ = os.Remove(adblockHostsFile)
 		_ = os.Remove(adblockDnsmasqCfg)
 		firewallMu.Lock()
@@ -419,26 +424,19 @@ func applyAdblockRuntime(cfg *AdblockConfig, downloadRemote bool) (int, error) {
 		}
 	}
 
-	// Write single authoritative dnsmasq config in /tmp/dnsmasq.d (no duplicate addn-hosts loading)
+	// Write single authoritative dnsmasq config in /tmp/dnsmasq.d via streaming bufio.Writer
+	// to avoid large strings.Builder + []byte double allocations on 512MB MIPS RAM.
 	_ = os.MkdirAll("/tmp/dnsmasq.d", 0755)
-	var dconf strings.Builder
-	dconf.WriteString("# R3P AdBlock Dnsmasq Configuration & Wildcards\n")
-	for _, d := range allDomains {
-		if cfg.BlockMode == "nxdomain" {
-			dconf.WriteString("server=/" + d + "/\n")
-		} else {
-			dconf.WriteString("address=/" + d + "/0.0.0.0\n")
-			dconf.WriteString("address=/" + d + "/::\n")
+	_ = writeAdblockDnsmasqConfig(adblockDnsmasqCfg, allDomains, cfg.BlockMode, cfg.SafeSearch)
+
+	// Start or stop local Go DoH forwarder (127.0.0.1:5053)
+	if cfg.DoHEnabled {
+		if err := ensureDoHForwarderRunning(cfg.DoHUpstream); err != nil {
+			cfg.DoHEnabled = false
 		}
+	} else {
+		stopDoHForwarder()
 	}
-	if cfg.SafeSearch {
-		dconf.WriteString("cname=www.google.com,forcesafesearch.google.com\n")
-		dconf.WriteString("address=/forcesafesearch.google.com/216.239.38.120\n")
-		dconf.WriteString("address=/restrict.youtube.com/216.239.38.120\n")
-		dconf.WriteString("address=/strict.bing.com/204.79.197.220\n")
-	}
-	confBytes := []byte(dconf.String())
-	_ = atomicWriteFile(adblockDnsmasqCfg, confBytes, 0644)
 
 	dhcpMu.Lock()
 	_, _ = runCmd(4, "uci", "set", "dhcp.@dnsmasq[0].confdir=/tmp/dnsmasq.d")
@@ -454,15 +452,17 @@ func applyAdblockRuntime(cfg *AdblockConfig, downloadRemote bool) (int, error) {
 	} else {
 		_, _ = runCmd(4, "uci", "delete", "dhcp.@dnsmasq[0].logqueries")
 	}
-	var validUpstream []string
-	for _, srv := range cfg.UpstreamDNS {
-		if t := strings.TrimSpace(srv); netParseIP(t) {
-			validUpstream = append(validUpstream, t)
-		}
-	}
 	_, _ = runCmd(4, "uci", "delete", "dhcp.@dnsmasq[0].server")
-	for _, srv := range validUpstream {
-		_, _ = runCmd(4, "uci", "add_list", "dhcp.@dnsmasq[0].server="+srv)
+	if cfg.DoHEnabled {
+		_, _ = runCmd(4, "uci", "set", "dhcp.@dnsmasq[0].noresolv=1")
+		_, _ = runCmd(4, "uci", "add_list", "dhcp.@dnsmasq[0].server=127.0.0.1#5053")
+	} else {
+		_, _ = runCmd(4, "uci", "delete", "dhcp.@dnsmasq[0].noresolv")
+		for _, srv := range cfg.UpstreamDNS {
+			if t := strings.TrimSpace(srv); netParseIP(t) {
+				_, _ = runCmd(4, "uci", "add_list", "dhcp.@dnsmasq[0].server="+t)
+			}
+		}
 	}
 	_, _ = runCmd(5, "uci", "commit", "dhcp")
 	dhcpMu.Unlock()
@@ -692,6 +692,8 @@ func handleAdblockConfigPut(w http.ResponseWriter, r *http.Request) {
 		AutoUpdate        *bool    `json:"auto_update"`
 		UpdateSchedule    string   `json:"update_schedule"`
 		QueryLogging      *bool    `json:"query_logging"`
+		DoHEnabled        *bool    `json:"doh_enabled"`
+		DoHUpstream       *string  `json:"doh_upstream"`
 		UpstreamDNS       []string `json:"upstream_dns"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body); err != nil {
@@ -726,6 +728,20 @@ func handleAdblockConfigPut(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.QueryLogging != nil {
 		cfg.QueryLogging = *body.QueryLogging
+	}
+	if body.DoHEnabled != nil {
+		cfg.DoHEnabled = *body.DoHEnabled
+	}
+	if body.DoHUpstream != nil {
+		u := strings.TrimSpace(*body.DoHUpstream)
+		if u == "" {
+			u = defaultDoHUpstream
+		}
+		if err := validateDoHUpstreamURL(u); err != nil {
+			writeJSON(w, http.StatusBadRequest, false, err.Error())
+			return
+		}
+		cfg.DoHUpstream = u
 	}
 	if body.UpstreamDNS != nil {
 		var cleanDNS []string
@@ -1109,6 +1125,7 @@ var knownAdStreamSignatures = []struct {
 
 var adStreamSeenMu sync.Mutex
 var adStreamSeen = map[string]struct{}{}
+var adStreamSeenOrder []string
 
 func syncAdblockStreamsFromLogs() {
 	logOut, err := runCmd(3, "logread", "-l", "120", "-e", "dnsmasq")
@@ -1125,10 +1142,15 @@ func syncAdblockStreamsFromLogs() {
 			adStreamSeenMu.Unlock()
 			continue
 		}
-		if len(adStreamSeen) > 256 {
-			adStreamSeen = map[string]struct{}{}
+		if len(adStreamSeenOrder) >= 256 {
+			// Evict oldest 64 entries rather than wiping the entire cache
+			for i := 0; i < 64 && i < len(adStreamSeenOrder); i++ {
+				delete(adStreamSeen, adStreamSeenOrder[i])
+			}
+			adStreamSeenOrder = adStreamSeenOrder[64:]
 		}
 		adStreamSeen[line] = struct{}{}
+		adStreamSeenOrder = append(adStreamSeenOrder, line)
 		adStreamSeenMu.Unlock()
 
 		// Extract queried/blocked domain & client IP from dnsmasq syslog format:
@@ -1295,6 +1317,7 @@ func handleAdblockStreams(w http.ResponseWriter, r *http.Request) {
 		adStreamsMu.Unlock()
 		adStreamSeenMu.Lock()
 		adStreamSeen = make(map[string]struct{})
+		adStreamSeenOrder = nil
 		adStreamSeenMu.Unlock()
 		_, _ = runCmd(5, "sh", "-c", "> /var/log/messages 2>/dev/null; > /tmp/log/messages 2>/dev/null; /etc/init.d/log restart; dmesg -c >/dev/null 2>&1")
 		writeJSON(w, http.StatusOK, true, map[string]interface{}{
@@ -1304,5 +1327,141 @@ func handleAdblockStreams(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusMethodNotAllowed, false, "method not allowed")
 	}
+}
+
+// ─── Streaming Dnsmasq Config Writer & Lightweight Go DoH Forwarder ──────────
+
+const (
+	defaultDoHUpstream = "https://cloudflare-dns.com/dns-query"
+	dohListenAddr      = "127.0.0.1:5053"
+)
+
+func writeAdblockDnsmasqConfig(path string, domains []string, blockMode string, safeSearch bool) error {
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	if err != nil {
+		return err
+	}
+	bw := bufio.NewWriterSize(f, 32*1024)
+	_, _ = bw.WriteString("# R3P AdBlock Dnsmasq Configuration & Wildcards\n")
+	for _, d := range domains {
+		if blockMode == "nxdomain" {
+			_, _ = bw.WriteString("server=/" + d + "/\n")
+		} else {
+			_, _ = bw.WriteString("address=/" + d + "/0.0.0.0\n")
+			_, _ = bw.WriteString("address=/" + d + "/::\n")
+		}
+	}
+	if safeSearch {
+		_, _ = bw.WriteString("cname=www.google.com,forcesafesearch.google.com\n")
+		_, _ = bw.WriteString("address=/forcesafesearch.google.com/216.239.38.120\n")
+		_, _ = bw.WriteString("address=/restrict.youtube.com/216.239.38.120\n")
+		_, _ = bw.WriteString("address=/strict.bing.com/204.79.197.220\n")
+	}
+	if err := bw.Flush(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func validateDoHUpstreamURL(raw string) error {
+	u := strings.TrimSpace(raw)
+	if !strings.HasPrefix(u, "https://") {
+		return fmt.Errorf("DoH upstream phải sử dụng HTTPS (ví dụ: https://cloudflare-dns.com/dns-query)")
+	}
+	return validatePublicHTTPURL(context.Background(), u)
+}
+
+var (
+	dohMu       sync.Mutex
+	dohConn     *net.UDPConn
+	dohUpstream atomic.Value
+	dohClient   = newPublicHTTPClient(publicClientOptions{
+		Timeout:   6 * time.Second,
+		AllowHTTP: false,
+	})
+)
+
+func ensureDoHForwarderRunning(upstream string) error {
+	u := strings.TrimSpace(upstream)
+	if u == "" {
+		u = defaultDoHUpstream
+	}
+	if err := validateDoHUpstreamURL(u); err != nil {
+		return err
+	}
+	dohUpstream.Store(u)
+
+	dohMu.Lock()
+	defer dohMu.Unlock()
+	if dohConn != nil {
+		return nil
+	}
+	addr, err := net.ResolveUDPAddr("udp4", dohListenAddr)
+	if err != nil {
+		return err
+	}
+	conn, err := net.ListenUDP("udp4", addr)
+	if err != nil {
+		return err
+	}
+	dohConn = conn
+
+	go func(c *net.UDPConn) {
+		buf := make([]byte, 4096)
+		for {
+			n, clientAddr, rErr := c.ReadFromUDP(buf)
+			if rErr != nil {
+				return
+			}
+			pkt := make([]byte, n)
+			copy(pkt, buf[:n])
+			go forwardDoHPacket(c, clientAddr, pkt)
+		}
+	}(conn)
+	return nil
+}
+
+func stopDoHForwarder() {
+	dohMu.Lock()
+	if dohConn != nil {
+		_ = dohConn.Close()
+		dohConn = nil
+	}
+	dohMu.Unlock()
+}
+
+func forwardDoHPacket(conn *net.UDPConn, clientAddr *net.UDPAddr, query []byte) {
+	upstream, _ := dohUpstream.Load().(string)
+	if upstream == "" {
+		upstream = defaultDoHUpstream
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, upstream, bytes.NewReader(query))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/dns-message")
+	req.Header.Set("Accept", "application/dns-message")
+	resp, err := dohClient.Do(req)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return
+	}
+	ans, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil || len(ans) < 12 {
+		return
+	}
+	_, _ = conn.WriteToUDP(ans, clientAddr)
 }
 

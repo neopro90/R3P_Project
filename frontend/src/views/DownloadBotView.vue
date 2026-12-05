@@ -62,6 +62,14 @@ const debugResult = ref<any>(null)
 const telegramLogs = ref<TelegramLogItem[]>([])
 const debugNotice = ref<string | null>(null)
 
+const showCookiePanel = ref(false)
+const cookiesEnabled = ref(false)
+const cookiesConfigured = ref(false)
+const cookiesCount = ref(0)
+const cookiesDomains = ref<string[]>([])
+const cookiesText = ref('')
+const savingCookies = ref(false)
+
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let isUnmounted = false
 const downloadingFile = ref<string | null>(null)
@@ -112,6 +120,107 @@ async function fetchDownloadSettings() {
   } catch {
     // ignore
   }
+}
+
+async function fetchCookieStatus() {
+  try {
+    const res = await apiRequest<{
+      cookiesEnabled: boolean
+      cookiesConfigured: boolean
+      cookiesCount: number
+      cookiesDomains: string[]
+    }>('/download/cookies')
+    if (res) {
+      cookiesEnabled.value = !!res.cookiesEnabled
+      cookiesConfigured.value = !!res.cookiesConfigured
+      cookiesCount.value = res.cookiesCount || 0
+      cookiesDomains.value = res.cookiesDomains || []
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function saveCookies() {
+  const txt = cookiesText.value.trim()
+  if (!txt) {
+    notice.value = 'Vui lòng dán nội dung hoặc chọn file cookies.txt chuẩn Netscape!'
+    setTimeout(() => { notice.value = null }, 3500)
+    return
+  }
+  savingCookies.value = true
+  try {
+    const res = await apiRequest<{
+      cookiesEnabled: boolean
+      cookiesConfigured: boolean
+      cookiesCount: number
+      cookiesDomains: string[]
+      message?: string
+    }>('/download/cookies', {
+      method: 'PUT',
+      body: JSON.stringify({ cookiesText: txt, cookiesEnabled: true }),
+    })
+    cookiesEnabled.value = !!res?.cookiesEnabled
+    cookiesConfigured.value = !!res?.cookiesConfigured
+    cookiesCount.value = res?.cookiesCount || 0
+    cookiesDomains.value = res?.cookiesDomains || []
+    cookiesText.value = ''
+    notice.value = res?.message || 'Đã lưu cookie thành công!'
+    setTimeout(() => { notice.value = null }, 3500)
+  } catch (err: any) {
+    notice.value = 'Lỗi lưu cookie: ' + (err?.message || err)
+    setTimeout(() => { notice.value = null }, 4000)
+  } finally {
+    savingCookies.value = false
+  }
+}
+
+async function toggleCookiesEnabled() {
+  savingCookies.value = true
+  try {
+    const res = await apiRequest<{ cookiesEnabled: boolean }>('/download/cookies', {
+      method: 'PUT',
+      body: JSON.stringify({ cookiesEnabled: !cookiesEnabled.value }),
+    })
+    cookiesEnabled.value = !!res?.cookiesEnabled
+    notice.value = cookiesEnabled.value ? 'Đã bật sử dụng Cookie khi tải link.' : 'Đã tắt sử dụng Cookie.'
+    setTimeout(() => { notice.value = null }, 3000)
+  } catch (err: any) {
+    notice.value = 'Lỗi cập nhật trạng thái cookie: ' + (err?.message || err)
+    setTimeout(() => { notice.value = null }, 3500)
+  } finally {
+    savingCookies.value = false
+  }
+}
+
+async function clearCookies() {
+  savingCookies.value = true
+  try {
+    await apiRequest('/download/cookies', { method: 'DELETE' })
+    cookiesEnabled.value = false
+    cookiesConfigured.value = false
+    cookiesCount.value = 0
+    cookiesDomains.value = []
+    cookiesText.value = ''
+    notice.value = 'Đã xóa toàn bộ cookie của Downloader.'
+    setTimeout(() => { notice.value = null }, 3000)
+  } catch (err: any) {
+    notice.value = 'Lỗi xóa cookie: ' + (err?.message || err)
+    setTimeout(() => { notice.value = null }, 3500)
+  } finally {
+    savingCookies.value = false
+  }
+}
+
+function onCookieFileUpload(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  const reader = new FileReader()
+  reader.onload = () => {
+    cookiesText.value = String(reader.result || '')
+  }
+  reader.readAsText(file)
 }
 
 async function saveOutputDir() {
@@ -392,6 +501,7 @@ onMounted(() => {
   void fetchJobs().then(() => scheduleNextPoll())
   void fetchDownloadedFiles()
   void fetchDownloadSettings()
+  void fetchCookieStatus()
   void runDiagnostic(false)
   document.addEventListener('visibilitychange', handleVisibilityChange)
 })
@@ -643,6 +753,79 @@ onUnmounted(() => {
           </button>
         </div>
       </form>
+
+      <!-- Cookie Auth Bar for Non-Public Links -->
+      <div class="pt-2 border-t border-white/10 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 text-xs">
+            <span class="font-semibold text-amber-300">🍪 Cookie Xác Thực (Facebook riêng tư / nhóm kín / TikTok)</span>
+            <span
+              class="badge text-[10.5px]"
+              :class="cookiesConfigured ? (cookiesEnabled ? 'badge-green' : 'badge-gray') : 'badge-orange'"
+            >
+              {{ cookiesConfigured ? (cookiesEnabled ? `Đang bật (${cookiesCount} cookies)` : `Đã lưu (${cookiesCount}) · Đang tắt`) : 'Chưa nạp cookie' }}
+            </span>
+          </div>
+          <div class="flex items-center gap-2">
+            <button
+              v-if="cookiesConfigured"
+              type="button"
+              class="btn-secondary text-[11.5px] py-1 px-2.5"
+              :disabled="savingCookies"
+              @click="toggleCookiesEnabled"
+            >
+              {{ cookiesEnabled ? 'Tạm Tắt Cookie' : 'Bật Cookie' }}
+            </button>
+            <button
+              type="button"
+              class="btn-secondary text-[11.5px] py-1 px-2.5"
+              @click="showCookiePanel = !showCookiePanel"
+            >
+              {{ showCookiePanel ? 'Thu gọn' : '⚙️ Cấu Hình Cookie' }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="showCookiePanel" class="p-3 rounded-lg bg-black/30 border border-white/10 space-y-2.5 text-xs">
+          <div class="text-gray-300 leading-relaxed">
+            Xuất file <code class="mono text-sky-300">cookies.txt</code> chuẩn <strong>Netscape HTTP Cookie File</strong> từ trình duyệt (extension <em>Get cookies.txt LOCALLY</em>), sau đó chọn file hoặc dán nội dung bên dưới. Cookie được lưu bảo mật <code class="mono">0600</code> và không hiển thị lại.
+          </div>
+          <div v-if="cookiesDomains.length > 0" class="text-[11.5px] text-emerald-300 mono">
+            Domains đã nạp: {{ cookiesDomains.join(', ') }}
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="btn-secondary text-[11.5px] py-1 px-2.5 cursor-pointer">
+              📂 Chọn file cookies.txt
+              <input type="file" accept=".txt" class="hidden" @change="onCookieFileUpload" />
+            </label>
+            <button
+              v-if="cookiesConfigured"
+              type="button"
+              class="text-[11.5px] text-red-300 hover:text-red-200 px-2 py-1 cursor-pointer"
+              :disabled="savingCookies"
+              @click="clearCookies"
+            >
+              🗑️ Xóa Cookie Hiện Tại
+            </button>
+          </div>
+          <textarea
+            v-model="cookiesText"
+            rows="4"
+            class="w-full pro-input text-[11.5px] font-mono p-2 text-gray-200 placeholder-gray-500"
+            placeholder="# Netscape HTTP Cookie File&#10;.facebook.com	TRUE	/	TRUE	1799999999	c_user	..."
+          ></textarea>
+          <div class="flex justify-end">
+            <button
+              type="button"
+              class="btn-primary text-xs py-1.5 px-3"
+              :disabled="savingCookies || !cookiesText.trim()"
+              @click="saveCookies"
+            >
+              {{ savingCookies ? 'Đang lưu...' : '💾 Lưu & Kích Hoạt Cookie' }}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- Jobs Queue & Progress Table -->

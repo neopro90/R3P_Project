@@ -34,6 +34,11 @@ const router = createRouter({
       component: () => import('@/views/DownloadBotView.vue'),
     },
     {
+      path: '/sites',
+      name: 'sites',
+      component: () => import('@/views/WebSitesView.vue'),
+    },
+    {
       path: '/nas',
       name: 'nas',
       component: () => import('@/views/NasView.vue'),

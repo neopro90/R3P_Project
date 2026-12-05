@@ -253,9 +253,13 @@ case "$DEVNAME" in
             mount -o noatime,nodiratime "/dev/$DEVNAME" "$MNT" 2>/dev/null || mount "/dev/$DEVNAME" "$MNT" 2>/dev/null
             if mountpoint -q "$MNT"; then
                 ln -sfn "$MNT" /mnt/usb
-                mkdir -p "$MNT/downloads" "$MNT/share"
-                chmod 777 "$MNT/downloads" "$MNT/share" 2>/dev/null
+                mkdir -p "$MNT/downloads"
+                chmod 777 "$MNT/downloads" 2>/dev/null
                 [ -L "$MNT/Share" ] && rm -f "$MNT/Share" 2>/dev/null
+                if [ ! -d "$MNT/Share" ]; then
+                    mkdir -p "$MNT/share"
+                    chmod 777 "$MNT/share" 2>/dev/null
+                fi
                 if [ "$DEVNAME" = "sda1" ]; then
                     ln -sfn /mnt/sda1 /mnt/sda 2>/dev/null
                 elif [ "$DEVNAME" = "sda" ]; then
@@ -324,11 +328,13 @@ esac
 		_ = os.Remove("/mnt/sda")
 		_ = os.Symlink("/mnt/sda1", "/mnt/sda")
 		_ = os.MkdirAll("/mnt/sda1/downloads", 0755)
-		_ = os.MkdirAll("/mnt/sda1/share", 0755)
 		_ = os.Chmod("/mnt/sda1/downloads", 0777)
-		_ = os.Chmod("/mnt/sda1/share", 0777)
 		if linfo, statErr := os.Lstat("/mnt/sda1/Share"); statErr == nil && linfo.Mode()&os.ModeSymlink != 0 {
 			_ = os.Remove("/mnt/sda1/Share")
+		}
+		if _, err := os.Stat("/mnt/sda1/Share"); os.IsNotExist(err) {
+			_ = os.MkdirAll("/mnt/sda1/share", 0755)
+			_ = os.Chmod("/mnt/sda1/share", 0777)
 		}
 		ensureUsbNASShares()
 	}
@@ -766,11 +772,13 @@ func handleUSBMount(w http.ResponseWriter, r *http.Request) {
 	_ = os.Remove("/mnt/usb")
 	_ = os.Symlink(mntPoint, "/mnt/usb")
 	_ = os.MkdirAll(mntPoint+"/downloads", 0755)
-	_ = os.MkdirAll(mntPoint+"/share", 0755)
 	_ = os.Chmod(mntPoint+"/downloads", 0777)
-	_ = os.Chmod(mntPoint+"/share", 0777)
 	if linfo, statErr := os.Lstat(mntPoint + "/Share"); statErr == nil && linfo.Mode()&os.ModeSymlink != 0 {
 		_ = os.Remove(mntPoint + "/Share")
+	}
+	if _, err := os.Stat(mntPoint + "/Share"); os.IsNotExist(err) {
+		_ = os.MkdirAll(mntPoint+"/share", 0755)
+		_ = os.Chmod(mntPoint+"/share", 0777)
 	}
 	if mntPoint == "/mnt/sda1" {
 		_ = os.Remove("/mnt/sda")
@@ -992,11 +1000,13 @@ func handleUSBFormat(w http.ResponseWriter, r *http.Request) {
 		_ = os.Remove("/mnt/usb")
 		_ = os.Symlink(mntPoint, "/mnt/usb")
 		_ = os.MkdirAll(mntPoint+"/downloads", 0755)
-		_ = os.MkdirAll(mntPoint+"/share", 0755)
 		_ = os.Chmod(mntPoint+"/downloads", 0777)
-		_ = os.Chmod(mntPoint+"/share", 0777)
 		if linfo, statErr := os.Lstat(mntPoint + "/Share"); statErr == nil && linfo.Mode()&os.ModeSymlink != 0 {
 			_ = os.Remove(mntPoint + "/Share")
+		}
+		if _, err := os.Stat(mntPoint + "/Share"); os.IsNotExist(err) {
+			_ = os.MkdirAll(mntPoint+"/share", 0755)
+			_ = os.Chmod(mntPoint+"/share", 0777)
 		}
 		if mntPoint == "/mnt/sda1" {
 			_ = os.Remove("/mnt/sda")

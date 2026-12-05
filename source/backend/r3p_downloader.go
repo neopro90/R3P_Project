@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +33,7 @@ var (
 	downloaderConfigFile    = "/etc/r3p/downloader.json"
 	downloaderQueueFile     = "/etc/r3p/downloader-queue.json"
 	downloaderSchedulesFile = "/etc/r3p/downloader-schedules.json"
+	downloaderCookiesFile   = "/etc/r3p/downloader-cookies.txt"
 
 	legacyLocalConfigFile   = "/etc/r3p/local-downloader.json"
 	legacySdaDataDir        = "/mnt/sda1/download-host/data"
@@ -99,6 +101,7 @@ type DownloaderConfig struct {
 	DdnsDomain            string                 `json:"ddnsDomain"`
 	DdnsToken             string                 `json:"ddnsToken"`
 	WorkerName            string                 `json:"workerName"`
+	CookiesEnabled        bool                   `json:"cookiesEnabled"`
 	DownloadSettings      DownloadPolicySettings `json:"downloadSettings"`
 	SettingsRevision      int                    `json:"settingsRevision"`
 }
@@ -878,6 +881,7 @@ func publicDownloaderConfig() map[string]interface{} {
 	if len(cfg.TelegramAllowedChatId) >= 4 {
 		chatTail = cfg.TelegramAllowedChatId[len(cfg.TelegramAllowedChatId)-4:]
 	}
+	cookiesConfigured, cookiesCount, cookiesDomains := downloaderCookiesStatus()
 	return map[string]interface{}{
 		"systemId":                   cfg.SystemID,
 		"platform":                   "linux",
@@ -898,6 +902,10 @@ func publicDownloaderConfig() map[string]interface{} {
 		"ddnsEnabled":                cfg.DdnsEnabled,
 		"ddnsDomain":                 cfg.DdnsDomain,
 		"ddnsTokenConfigured":        cfg.DdnsToken != "",
+		"cookiesEnabled":             cfg.CookiesEnabled,
+		"cookiesConfigured":          cookiesConfigured,
+		"cookiesCount":               cookiesCount,
+		"cookiesDomains":             cookiesDomains,
 		"downloadSettings":           cfg.DownloadSettings,
 	}
 }
@@ -1102,6 +1110,11 @@ func startDownloadJob(job *DownloadJob) {
 		if hasFfmpeg && cfg.FfmpegPath != "" {
 			args = append(args, "--ffmpeg-location", cfg.FfmpegPath)
 		}
+		if cfg.CookiesEnabled {
+			if st, cErr := os.Stat(downloaderCookiesFile); cErr == nil && !st.IsDir() && st.Size() > 0 {
+				args = append(args, "--cookies", downloaderCookiesFile)
+			}
+		}
 		args = append(args, "--", job.URL)
 
 		bin := cfg.YtDlpPath
@@ -1282,6 +1295,14 @@ func tryDownloadSocialImagePost(ctx context.Context, rawURL, targetDir, tempDir 
 		},
 	}
 
+	dlMu.Lock()
+	cookiesEnabled := dlConfig.CookiesEnabled
+	dlMu.Unlock()
+	var activeCookies []*http.Cookie
+	if cookiesEnabled {
+		activeCookies = parseCookiesForURL(rawURL)
+	}
+
 	fetchMeta := func(ua string) (string, error) {
 		req, rErr := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if rErr != nil {
@@ -1290,6 +1311,9 @@ func tryDownloadSocialImagePost(ctx context.Context, rawURL, targetDir, tempDir 
 		req.Header.Set("User-Agent", ua)
 		req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
 		req.Header.Set("Accept-Language", "vi,en;q=0.9")
+		for _, ck := range activeCookies {
+			req.AddCookie(ck)
+		}
 		resp, dErr := client.Do(req)
 		if dErr != nil {
 			return "", dErr
@@ -1299,8 +1323,15 @@ func tryDownloadSocialImagePost(ctx context.Context, rawURL, targetDir, tempDir 
 		return string(bodyBytes), nil
 	}
 
-	// Try with mobile/crawler UAs that trigger Facebook's OpenGraph server rendering
-	htmlContent, _ := fetchMeta("WhatsApp/2.21.12.21 A")
+	// If authenticated cookies are present, try a desktop browser UA first to access non-public posts;
+	// otherwise fall back to mobile/crawler UAs that trigger Facebook's OpenGraph server rendering.
+	var htmlContent string
+	if len(activeCookies) > 0 {
+		htmlContent, _ = fetchMeta("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+	}
+	if !strings.Contains(htmlContent, "og:image") {
+		htmlContent, _ = fetchMeta("WhatsApp/2.21.12.21 A")
+	}
 	if !strings.Contains(htmlContent, "og:image") {
 		htmlContent, _ = fetchMeta("facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)")
 	}
@@ -1371,6 +1402,11 @@ func tryDownloadSocialImagePost(ctx context.Context, rawURL, targetDir, tempDir 
 		}
 		imgReq.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
 		imgReq.Header.Set("Referer", "https://www.facebook.com/")
+		if cookiesEnabled {
+			for _, ck := range parseCookiesForURL(imgURL) {
+				imgReq.AddCookie(ck)
+			}
+		}
 		imgResp, gErr := client.Do(imgReq)
 		if gErr != nil {
 			continue
@@ -2487,4 +2523,197 @@ func handleDownloadScheduleItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusMethodNotAllowed, false, "method not allowed")
+}
+
+// ─── Netscape Cookie Support for Non-Public Links (Facebook/TikTok/YouTube) ─
+
+const maxDownloaderCookieBytes = 256 * 1024
+
+// validateNetscapeCookies validates and normalizes a Netscape HTTP cookie file.
+// Returns the normalized file contents, number of cookie entries, and unique domains.
+func validateNetscapeCookies(raw string) (string, int, []string, error) {
+	norm := strings.ReplaceAll(raw, "\r\n", "\n")
+	norm = strings.TrimSpace(norm)
+	if norm == "" {
+		return "", 0, nil, fmt.Errorf("nội dung cookie trống")
+	}
+	if len(norm) > maxDownloaderCookieBytes {
+		return "", 0, nil, fmt.Errorf("file cookie vượt quá giới hạn 256 KB")
+	}
+
+	var outLines []string
+	outLines = append(outLines, "# Netscape HTTP Cookie File")
+	domainSeen := make(map[string]bool)
+	var domains []string
+	count := 0
+
+	for _, rawLine := range strings.Split(norm, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "#HttpOnly_") {
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) != 7 {
+			return "", 0, nil, fmt.Errorf("định dạng cookie không hợp lệ (cần chuẩn Netscape 7 cột phân tách bằng TAB)")
+		}
+		dom := strings.TrimSpace(strings.TrimPrefix(fields[0], "#HttpOnly_"))
+		name := strings.TrimSpace(fields[5])
+		if dom == "" || name == "" {
+			continue
+		}
+		outLines = append(outLines, line)
+		count++
+		cleanDom := strings.TrimPrefix(strings.ToLower(dom), ".")
+		if !domainSeen[cleanDom] {
+			domainSeen[cleanDom] = true
+			domains = append(domains, cleanDom)
+		}
+	}
+	if count == 0 {
+		return "", 0, nil, fmt.Errorf("không tìm thấy dòng cookie hợp lệ nào")
+	}
+	sort.Strings(domains)
+	return strings.Join(outLines, "\n") + "\n", count, domains, nil
+}
+
+func downloaderCookiesStatus() (bool, int, []string) {
+	b, err := os.ReadFile(downloaderCookiesFile)
+	if err != nil || len(b) == 0 {
+		return false, 0, []string{}
+	}
+	_, count, domains, vErr := validateNetscapeCookies(string(b))
+	if vErr != nil || count == 0 {
+		return false, 0, []string{}
+	}
+	return true, count, domains
+}
+
+func parseCookiesForURL(rawURL string) []*http.Cookie {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Host == "" {
+		return nil
+	}
+	host := strings.ToLower(u.Hostname())
+	b, err := os.ReadFile(downloaderCookiesFile)
+	if err != nil {
+		return nil
+	}
+	now := time.Now().Unix()
+	var cookies []*http.Cookie
+	for _, rawLine := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || (strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "#HttpOnly_")) {
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) != 7 {
+			continue
+		}
+		dom := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(fields[0], "#HttpOnly_")))
+		cleanDom := strings.TrimPrefix(dom, ".")
+		if host != cleanDom && !strings.HasSuffix(host, "."+cleanDom) {
+			continue
+		}
+		if exp, pErr := strconv.ParseInt(strings.TrimSpace(fields[4]), 10, 64); pErr == nil && exp > 0 && exp < now {
+			continue
+		}
+		cookies = append(cookies, &http.Cookie{
+			Name:  strings.TrimSpace(fields[5]),
+			Value: fields[6],
+		})
+	}
+	return cookies
+}
+
+// handleDownloadCookies handles GET, PUT, and DELETE at /api/v1/download/cookies.
+func handleDownloadCookies(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		dlMu.Lock()
+		enabled := dlConfig.CookiesEnabled
+		dlMu.Unlock()
+		configured, count, domains := downloaderCookiesStatus()
+		writeJSON(w, http.StatusOK, true, map[string]interface{}{
+			"cookiesEnabled":    enabled,
+			"cookiesConfigured": configured,
+			"cookiesCount":      count,
+			"cookiesDomains":    domains,
+		})
+	case http.MethodPut:
+		var body struct {
+			CookiesEnabled *bool   `json:"cookiesEnabled"`
+			CookiesText    *string `json:"cookiesText"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, maxDownloaderCookieBytes+4096)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, false, "Dữ liệu cookie không hợp lệ")
+			return
+		}
+		if body.CookiesText != nil && strings.TrimSpace(*body.CookiesText) != "" {
+			normalized, count, domains, vErr := validateNetscapeCookies(*body.CookiesText)
+			if vErr != nil {
+				writeJSON(w, http.StatusBadRequest, false, vErr.Error())
+				return
+			}
+			_ = os.MkdirAll(filepath.Dir(downloaderCookiesFile), 0755)
+			if err := atomicWriteFile(downloaderCookiesFile, []byte(normalized), 0600); err != nil {
+				writeJSON(w, http.StatusInternalServerError, false, "Không thể lưu file cookie: "+err.Error())
+				return
+			}
+			dlMu.Lock()
+			if body.CookiesEnabled != nil {
+				dlConfig.CookiesEnabled = *body.CookiesEnabled
+			} else {
+				dlConfig.CookiesEnabled = true
+			}
+			dlConfig.SettingsRevision++
+			saveDownloaderConfig()
+			enabled := dlConfig.CookiesEnabled
+			dlMu.Unlock()
+			writeJSON(w, http.StatusOK, true, map[string]interface{}{
+				"cookiesEnabled":    enabled,
+				"cookiesConfigured": true,
+				"cookiesCount":      count,
+				"cookiesDomains":    domains,
+				"message":           fmt.Sprintf("Đã lưu %d cookie cho %d domain!", count, len(domains)),
+			})
+			return
+		}
+		if body.CookiesEnabled != nil {
+			dlMu.Lock()
+			dlConfig.CookiesEnabled = *body.CookiesEnabled
+			dlConfig.SettingsRevision++
+			saveDownloaderConfig()
+			dlMu.Unlock()
+		}
+		configured, count, domains := downloaderCookiesStatus()
+		dlMu.Lock()
+		enabled := dlConfig.CookiesEnabled
+		dlMu.Unlock()
+		writeJSON(w, http.StatusOK, true, map[string]interface{}{
+			"cookiesEnabled":    enabled,
+			"cookiesConfigured": configured,
+			"cookiesCount":      count,
+			"cookiesDomains":    domains,
+		})
+	case http.MethodDelete:
+		_ = os.Remove(downloaderCookiesFile)
+		dlMu.Lock()
+		dlConfig.CookiesEnabled = false
+		dlConfig.SettingsRevision++
+		saveDownloaderConfig()
+		dlMu.Unlock()
+		writeJSON(w, http.StatusOK, true, map[string]interface{}{
+			"cookiesEnabled":    false,
+			"cookiesConfigured": false,
+			"cookiesCount":      0,
+			"cookiesDomains":    []string{},
+			"message":           "Đã xóa toàn bộ cookie của Downloader.",
+		})
+	default:
+		w.Header().Set("Allow", "GET, PUT, DELETE, OPTIONS")
+		writeJSON(w, http.StatusMethodNotAllowed, false, "method not allowed")
+	}
 }

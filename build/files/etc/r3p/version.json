@@ -1,9 +1,9 @@
 {
-    "version": "v1.1.35",
-    "revision": 35,
-    "released_at": "2026-11-29 21:24:00",
-    "repo_url": "https://github.com/neopro90/R3P_Project.git",
-    "branch": "main",
-    "commit_sha": "v1.1.35",
-    "changelog": "Fix login password dots placeholder, fix Samba dedicated user write permissions, fix speedtest upload and download"
+    "version":  "v1.1.36",
+    "revision":  36,
+    "released_at":  "2026-12-05 16:27:49",
+    "repo_url":  "https://github.com/neopro90/R3P_Project.git",
+    "branch":  "main",
+    "commit_sha":  "v1.1.36",
+    "changelog":  "Downloader Netscape cookies, Web/Blog Host \u0026 Reverse Proxy, AdBlock DoH \u0026 streaming writer, distinct Hass themes, preserve /mnt/sda1/Share"
 }

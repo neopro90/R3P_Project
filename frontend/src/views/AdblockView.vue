@@ -26,6 +26,8 @@ interface AdblockConfig {
   auto_update: boolean
   update_schedule: string
   query_logging: boolean
+  doh_enabled?: boolean
+  doh_upstream?: string
   upstream_dns: string[]
   sources: AdblockSource[]
   whitelist: string[]
@@ -43,6 +45,8 @@ const config = ref<AdblockConfig>({
   auto_update: true,
   update_schedule: '0 3 * * *',
   query_logging: false,
+  doh_enabled: false,
+  doh_upstream: 'https://cloudflare-dns.com/dns-query',
   upstream_dns: ['1.1.1.1', '8.8.8.8'],
   sources: [],
   whitelist: [],
@@ -263,6 +267,8 @@ async function saveGlobalConfig() {
         auto_update: config.value.auto_update,
         update_schedule: config.value.update_schedule,
         query_logging: config.value.query_logging,
+        doh_enabled: Boolean(config.value.doh_enabled),
+        doh_upstream: config.value.doh_upstream || 'https://cloudflare-dns.com/dns-query',
         upstream_dns: dnsArr,
       }),
     })
@@ -763,6 +769,25 @@ onMounted(() => {
             <div>
               <div class="font-semibold text-amber-300">Chia sẻ AdBlock DNS cho mạng LAN upstream (Chỉ RFC1918)</div>
               <div class="text-[11px] text-gray-400">Cho phép router chính / subnet nội bộ (192.168.x.x, 10.x.x.x, 172.16.x.x) gửi DNS qua cổng 53 mà không mở ra Internet công cộng.</div>
+            </div>
+          </label>
+
+          <label class="flex items-start gap-2.5 p-2.5 rounded bg-black/30 border border-white/5 cursor-pointer hover:border-sky-500/30 md:col-span-2">
+            <input v-model="config.doh_enabled" type="checkbox" class="mt-0.5 rounded" />
+            <div class="flex-1 space-y-1.5">
+              <div class="font-semibold text-sky-300">Mã hóa DNS-over-HTTPS (DoH Forwarder nội bộ Go 127.0.0.1#5053)</div>
+              <div class="text-[11px] text-gray-400">Mã hóa toàn bộ truy vấn DNS đi ra Internet qua HTTPS (chống nhà mạng nghe lén/chặn DNS).</div>
+              <select
+                v-if="config.doh_enabled"
+                v-model="config.doh_upstream"
+                class="w-full pro-input mono text-[11.5px] mt-1"
+                @click.stop
+              >
+                <option value="https://cloudflare-dns.com/dns-query">Cloudflare DoH (https://cloudflare-dns.com/dns-query)</option>
+                <option value="https://dns.google/dns-query">Google DoH (https://dns.google/dns-query)</option>
+                <option value="https://dns.quad9.net/dns-query">Quad9 DoH (https://dns.quad9.net/dns-query)</option>
+                <option value="https://dns.adguard-dns.com/dns-query">AdGuard DoH (https://dns.adguard-dns.com/dns-query)</option>
+              </select>
             </div>
           </label>
         </div>

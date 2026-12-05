@@ -2170,6 +2170,7 @@ func main() {
 	mux.HandleFunc("/api/v1/download/jobs/", cors(handleDownloadJobItem, "POST", "DELETE"))
 	mux.HandleFunc("/api/v1/download/debug", cors(handleDownloadDebug, "GET", "POST"))
 	mux.HandleFunc("/api/v1/download/config", cors(handleDownloadConfig, "GET", "PUT"))
+	mux.HandleFunc("/api/v1/download/cookies", cors(handleDownloadCookies, "GET", "PUT", "DELETE"))
 	mux.HandleFunc("/api/v1/download/telegram/log", cors(handleDownloadTelegramLog, "GET", "DELETE"))
 	mux.HandleFunc("/api/v1/download/telegram/test", cors(handleDownloadTelegramTest, "POST"))
 	mux.HandleFunc("/api/v1/download/telegram/check", cors(handleDownloadTelegramCheck, "POST"))
@@ -2207,6 +2208,8 @@ func main() {
 	mux.HandleFunc("/api/v1/iot", cors(handleIoT, "GET", "POST", "PUT", "DELETE"))
 	mux.HandleFunc("/api/v1/iot/ping", cors(handleIoTPing, "POST"))
 	mux.HandleFunc("/api/v1/plugins", cors(handlePlugins, "GET", "POST"))
+	mux.HandleFunc("/api/v1/sites", cors(handleWebSites, "GET", "POST"))
+	mux.HandleFunc("/api/v1/sites/", cors(handleWebSiteItem, "PUT", "PATCH", "DELETE"))
 	mux.HandleFunc("/api/v1/config", cors(handleUCIConfig, "GET", "PUT"))
 	mux.HandleFunc("/api/v1/config/backups", cors(handleUCIConfigBackups, "GET"))
 	mux.HandleFunc("/api/v1/config/restore", cors(handleUCIConfigRestore, "POST"))
@@ -2219,8 +2222,8 @@ func main() {
 		writeJSON(w, http.StatusNotFound, false, "API endpoint not found: "+r.URL.Path)
 	})
 
-	// Static file server — catch-all; must be last
-	mux.Handle("/", spaHandler{dir: staticDir})
+	// Static file server & hosted sites/proxy — catch-all; must be last
+	mux.Handle("/", webSitesMiddleware(spaHandler{dir: staticDir}))
 
 	srv := &http.Server{
 		Addr:           listenAddr,
