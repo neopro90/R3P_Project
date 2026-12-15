@@ -32,16 +32,16 @@ import (
 	"time"
 )
 
-var Version = "v1.1.37"
+var Version = "v1.1.38"
 
-// RevisionStr can be overridden via -ldflags="-X main.RevisionStr=37"
-var RevisionStr = "37"
+// RevisionStr can be overridden via -ldflags="-X main.RevisionStr=38"
+var RevisionStr = "38"
 
 func currentRevision() int {
 	if n, err := strconv.Atoi(strings.TrimSpace(RevisionStr)); err == nil && n > 0 {
 		return n
 	}
-	return 37
+	return 38
 }
 
 // BuildDate is injected at compile time via -ldflags="-X main.BuildDate=..."

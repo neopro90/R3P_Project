@@ -36,6 +36,11 @@ const allowedWidgets: DashboardWidgetId[] = [
 const allowedThemes: ThemeMode[] = ['dark', 'light', 'system']
 const allowedAccents: AccentColor[] = ['blue', 'teal', 'purple', 'green', 'orange']
 const allowedHassStyles: HassThemeStyle[] = ['hass-classic', 'hass-mushroom', 'hass-neon']
+const hassStyleAccents: Record<HassThemeStyle, AccentColor> = {
+  'hass-classic': 'blue',
+  'hass-mushroom': 'purple',
+  'hass-neon': 'green',
+}
 
 export { allowedAccents }
 
@@ -571,7 +576,10 @@ export function useUiPreferences() {
   }
 
   function setHassStyle(style: HassThemeStyle) {
-    state.hassStyle = style
+    const next = allowedHassStyles.includes(style) ? style : 'hass-mushroom'
+    const changed = next !== state.hassStyle
+    state.hassStyle = next
+    if (changed) state.accent = hassStyleAccents[next]
     applyTheme()
   }
 
@@ -588,7 +596,9 @@ export function useUiPreferences() {
 
   function cycleHassStyle() {
     const idx = allowedHassStyles.indexOf(state.hassStyle)
-    state.hassStyle = allowedHassStyles[(idx + 1) % allowedHassStyles.length] || 'hass-mushroom'
+    const next = allowedHassStyles[(idx + 1) % allowedHassStyles.length] || 'hass-mushroom'
+    state.hassStyle = next
+    state.accent = hassStyleAccents[next]
     applyTheme()
   }
 

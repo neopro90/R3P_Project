@@ -1,4 +1,4 @@
-# R3P Home Server OS (`v1.1.37` / Rev 37)
+# R3P Home Server OS (`v1.1.38` / Rev 38)
 
 Production embedded OS stack built on **OpenWrt 25.12.5 (ramips/mt7621)** for the **Xiaomi Mi Router 3 Pro (R3P)** (MediaTek MT7621AT 880 MHz Dual-Core MIPS32 LE, 512 MB DDR3 RAM, 256 MB SLC NAND, Dual-Band MT7615N 4x4 Wi-Fi, 1x USB 3.0).
 
@@ -34,7 +34,7 @@ go test -count=1 ./...
 
 # 3. Cross-compile static MIPSLE binary & package OTA update bundle + SHA256
 $env:GOOS='linux'; $env:GOARCH='mipsle'; $env:GOMIPS='softfloat'; $env:CGO_ENABLED='0'
-go build -ldflags="-s -w -X main.Version=v1.1.37 -X main.RevisionStr=37 -X main.BuildDate=$(Get-Date -Format 'yyyy-MM-ddTHH:mm:ssZ')" -trimpath -o d:\R3P_Project\build\artifacts\r3p-api .
+go build -ldflags="-s -w -X main.Version=v1.1.38 -X main.RevisionStr=38 -X main.BuildDate=$(Get-Date -Format 'yyyy-MM-ddTHH:mm:ssZ')" -trimpath -o d:\R3P_Project\build\artifacts\r3p-api .
 python d:\R3P_Project\scripts\package-and-deploy.py
 ```
 

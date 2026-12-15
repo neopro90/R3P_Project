@@ -61,10 +61,15 @@ const themeOptions: Array<{ value: ThemeMode; label: string; icon: string }> = [
   { value: 'system', label: 'Theo hệ thống', icon: '💻' },
 ]
 
-const hassThemes: Array<{ id: HassThemeStyle; icon: string; label: string }> = [
-  { id: 'hass-classic', icon: '🏠', label: 'Cổ điển' },
-  { id: 'hass-mushroom', icon: '🍄', label: 'Mushroom' },
-  { id: 'hass-neon', icon: '⚡', label: 'Năng lượng' },
+const hassThemes: Array<{
+  id: HassThemeStyle
+  preview: 'classic' | 'mushroom' | 'neon'
+  label: string
+  description: string
+}> = [
+  { id: 'hass-classic', preview: 'classic', label: 'Cổ điển', description: 'Phẳng, gọn, góc nhỏ' },
+  { id: 'hass-mushroom', preview: 'mushroom', label: 'Mushroom', description: 'Kính mờ, bo tròn' },
+  { id: 'hass-neon', preview: 'neon', label: 'Neon', description: 'Lưới phát sáng, góc vuông' },
 ]
 
 const accentOptions: Array<{ id: AccentColor; label: string; hex: string }> = [
@@ -293,19 +298,25 @@ onUnmounted(() => {
           </div>
 
           <div class="app-popover-section">
-            <span class="app-popover-label">Kiểu giao diện (Hass)</span>
-            <div class="app-preset flex flex-wrap gap-2" role="group" aria-label="Kiểu giao diện">
+            <span class="app-popover-label">Phong cách giao diện</span>
+            <div class="app-preset theme-preset-grid" role="group" aria-label="Phong cách giao diện">
               <button
                 v-for="theme in hassThemes"
                 :key="theme.id"
                 type="button"
                 :aria-pressed="prefs.state.hassStyle === theme.id"
+                :aria-label="`${theme.label}: ${theme.description}`"
+                :title="`${theme.label} — ${theme.description}`"
+                class="theme-preset-card"
                 @click="prefs.setHassStyle(theme.id)"
               >
-                <span aria-hidden="true">{{ theme.icon }}</span>
-                <span>{{ theme.label }}</span>
+                <span class="theme-preview" :class="`theme-preview-${theme.preview}`" aria-hidden="true"></span>
+                <span class="text-[11.5px] font-bold leading-tight">{{ theme.label }}</span>
               </button>
             </div>
+            <p class="app-popover-hint">
+              Mỗi phong cách có màu nhấn và bề mặt riêng. Có thể chỉnh lại màu nhấn bên dưới.
+            </p>
           </div>
 
           <div class="app-popover-section">

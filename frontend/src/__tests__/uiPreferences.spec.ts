@@ -40,6 +40,11 @@ describe('useUiPreferences composable', () => {
 
     prefs.setHassStyle('hass-neon')
     expect(document.documentElement.dataset.hass).toBe('hass-neon')
+    expect(prefs.state.accent).toBe('green')
+    expect(document.documentElement.dataset.accent).toBe('green')
+
+    prefs.setHassStyle('hass-mushroom')
+    expect(prefs.state.accent).toBe('purple')
 
     prefs.cycleLang()
     expect(prefs.state.lang).toBe('en')

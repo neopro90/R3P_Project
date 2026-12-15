@@ -47,6 +47,15 @@ const volumes = ref<DiskVolume[]>([])
 const recentLogs = ref<string[]>([])
 const clearingLogs = ref(false)
 
+const quickActions = [
+  { to: '/system', icon: '⚙', label: 'Hệ thống' },
+  { to: '/access', icon: '👤', label: 'Tài khoản' },
+  { to: '/firewall', icon: '🛡', label: 'Tường lửa' },
+  { to: '/ai', icon: '✨', label: 'AI & Telegram' },
+  { to: '/downloads', icon: '⬇', label: 'Tải xuống' },
+  { to: '/apps', icon: '🧩', label: 'Ứng dụng' },
+] as const
+
 const adblockEnabled = ref(false)
 const adblockRules = ref(0)
 const adblockBlocked = ref(0)
@@ -348,7 +357,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="view-shell h-full overflow-y-auto p-2 space-y-2">
+  <div class="view-shell dashboard-shell h-full overflow-y-auto p-2 flex flex-col gap-2">
     <!-- Toast Notice -->
     <div
       v-if="actionNotice"
@@ -360,7 +369,7 @@ onUnmounted(() => {
     </div>
 
     <!-- Compact System Telemetry Header -->
-    <div class="flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-surface)] border rounded-xl px-3 py-2 text-xs" style="border-color: var(--border-subtle)">
+    <div class="shrink-0 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-surface)] border rounded-xl px-3 py-2 text-xs" style="border-color: var(--border-subtle)">
       <div class="flex items-center gap-2 min-w-0">
         <span
           class="w-2 h-2 rounded-full shrink-0"
@@ -389,7 +398,7 @@ onUnmounted(() => {
 
     <div
       v-if="dashboardError"
-      class="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs"
+      class="shrink-0 flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs"
       style="background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--accent-danger)"
       role="alert"
     >
@@ -398,7 +407,7 @@ onUnmounted(() => {
     </div>
 
     <!-- ROW 1: 4 COMPACT TELEMETRY GAUGES -->
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">
+    <div class="shrink-0 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">
       <!-- 1. CPU Load & Sparkline -->
       <div class="surface-panel p-2.5 flex flex-col justify-between">
         <div class="flex items-center justify-between text-xs mb-1">
@@ -610,7 +619,7 @@ onUnmounted(() => {
     </div>
 
     <!-- ROW 2: LIVE PORTS & WIRELESS, PROCD SERVICES, HARDWARE/ADBLOCK -->
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-2">
+    <div class="shrink-0 grid grid-cols-1 lg:grid-cols-3 gap-2">
       <!-- 1. Live Ports & Wireless Radios Matrix -->
       <div class="bg-[var(--bg-surface)] border border-white/10 rounded p-2.5 flex flex-col justify-between">
         <div class="flex items-center justify-between pb-1.5 mb-1.5 border-b border-white/10">
@@ -745,10 +754,10 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- ROW 3: ACTIVE CLIENTS & LIVE SYSTEM LOG -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-2">
+    <!-- ROW 3: ACTIVE CLIENTS & QUICK ACTIONS -->
+    <div class="shrink-0 grid grid-cols-1 lg:grid-cols-3 gap-2">
       <!-- Connected DHCP Clients Table -->
-      <div class="surface-panel p-2.5 flex flex-col justify-between">
+      <div class="surface-panel p-2.5 flex flex-col justify-between lg:col-span-2">
         <div class="flex items-center justify-between pb-1.5 mb-1.5 border-b border-white/10">
           <span class="font-bold text-gray-200 text-xs uppercase tracking-wider flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
@@ -757,7 +766,7 @@ onUnmounted(() => {
           <RouterLink to="/access" class="text-[11px] text-sky-400 hover:underline font-semibold">DHCP & thuê IP →</RouterLink>
         </div>
 
-        <div class="overflow-x-auto h-44">
+        <div class="overflow-auto h-48">
           <table class="w-full text-left text-xs border-collapse">
             <thead>
               <tr class="border-b border-white/10 text-[10.5px] uppercase text-gray-400 font-bold tracking-wider">
@@ -786,8 +795,31 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- Live Kernel & Daemon Log Feed -->
-      <div class="surface-panel p-2.5 flex flex-col justify-between">
+      <!-- Quick navigation shortcuts -->
+      <div class="surface-panel p-2.5 flex flex-col">
+        <div class="flex items-center justify-between pb-1.5 mb-1.5 border-b border-white/10">
+          <span class="font-bold text-gray-200 text-xs uppercase tracking-wider flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-violet-400"></span>
+            Truy cập nhanh
+          </span>
+          <span class="text-[10px] font-bold uppercase tracking-wider text-gray-500">Lối tắt</span>
+        </div>
+        <div class="dashboard-quick-grid">
+          <RouterLink
+            v-for="quick in quickActions"
+            :key="quick.to"
+            :to="quick.to"
+            class="dashboard-quick-link"
+          >
+            <span class="text-base leading-none shrink-0" aria-hidden="true">{{ quick.icon }}</span>
+            <span class="min-w-0 truncate">{{ quick.label }}</span>
+          </RouterLink>
+        </div>
+      </div>
+    </div>
+
+    <!-- ROW 4: LIVE KERNEL & DAEMON LOG (grows to fill the remaining viewport) -->
+    <div class="surface-panel dashboard-grow p-2.5 flex flex-col min-h-0">
         <div class="flex items-center justify-between pb-1.5 mb-1.5 border-b border-white/10">
           <div class="flex items-center gap-2 min-w-0">
             <span class="font-bold text-gray-200 text-xs uppercase tracking-wider flex items-center gap-1.5">
@@ -806,13 +838,12 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <div class="bg-black/60 rounded border border-white/5 p-2 font-mono text-[11px] text-gray-300 overflow-y-auto h-44 space-y-0.5">
+        <div class="bg-black/60 rounded border border-white/5 p-2 font-mono text-[11px] text-gray-300 overflow-y-auto flex-1 min-h-[8rem] space-y-0.5">
           <div v-if="!recentLogs.length" class="text-gray-500 py-3 text-center">Bộ đệm log trống sạch sẽ.</div>
           <div v-for="(line, idx) in recentLogs" :key="idx" class="leading-snug hover:bg-white/[0.04] px-1 rounded truncate">
             <span class="text-sky-400 select-none font-bold">›</span> {{ line }}
           </div>
         </div>
-      </div>
     </div>
   </div>
 </template>

@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 > **Historical note (2026-12-15):** releases v1.1.27–v1.1.35 were tagged in Git but were not consistently recorded in this file. Their details may be incomplete; consult `git log` and the release tags. The entries below are not a complete history.
 
+## [v1.1.38] - 2026-12-15 (Revision 38)
+
+### Fixed
+- **Dashboard tall-viewport layout:** the dashboard no longer leaves a large empty pane under the cards on tall desktop screens. The live log is now a full-width final row that grows to fill the remaining height; 1440×1000 and 1842×1285 were checked with the dashboard fitting the viewport.
+- **Clients table:** the connected-device table now shows all current rows instead of clipping the fifth lease with a partial row.
+
+### Changed
+- **Hass themes are now structurally distinct:** Classic is flat/compact with 6–8px surfaces, Mushroom is frosted glass with 16px cards/pill controls and violet glow, and Neon is a square-cornered green HUD with a grid background, glow borders and monospace headings. Both dark and light modes are covered.
+- **Theme selection:** choosing a style applies its signature accent (Classic blue, Mushroom violet, Neon green) and the appearance menu now shows a visual preview and short description for each style. Accent swatches remain available for manual overrides.
+- **Dashboard shortcuts:** added a compact "Truy cập nhanh" card with links to System, Access, Firewall, AI/Telegram, Downloads and Apps.
+
+### Tests
+- Frontend: `npm test` 22/22 and `npm run build` passed. Theme preference tests now assert the style-signature accent behaviour.
+- Live UI regression: 17 routes captured in the default theme, plus light-mode dashboard/System checks; no H1 truncation.
+
 ## [v1.1.37] - 2026-12-15 (Revision 37)
 
 ### Security
