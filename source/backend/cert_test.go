@@ -63,3 +63,47 @@ func TestGenerateSelfSignedCertificateRejectsPartialPair(t *testing.T) {
 		t.Fatalf("unexpected key file state: %v", err)
 	}
 }
+
+func TestCertificateDDNSHostname(t *testing.T) {
+	cases := []struct {
+		provider string
+		domain   string
+		want     string
+	}{
+		{"duckdns", "r3pminisever", "r3pminisever.duckdns.org"},
+		{"duckdns", "r3pminisever.duckdns.org", "r3pminisever.duckdns.org"},
+		{"duckdns", "https://r3pminisever.duckdns.org/", "r3pminisever.duckdns.org"},
+		{"duckdns", "bad/domain", ""},
+		{"duckdns", "-bad", ""},
+		{"noip", "r3p.example.com", "r3p.example.com"},
+		{"", "r3p.example.com", ""},
+		{"custom", "singlelabel", ""},
+	}
+	for _, tc := range cases {
+		if got := certificateDDNSHostname(tc.provider, tc.domain); got != tc.want {
+			t.Errorf("certificateDDNSHostname(%q, %q) = %q, want %q", tc.provider, tc.domain, got, tc.want)
+		}
+	}
+}
+
+func TestCertificateDNSNamesIncludeConfiguredDDNS(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ddns.json")
+	if err := os.WriteFile(path, []byte(`{"provider":"duckdns","domain":"r3pminisever","token":"must-not-leak"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	names := certificateDNSNamesFromDDNSFile(path, "R3P-Router")
+	want := map[string]bool{"localhost": true, "R3P-Router": true, "r3pminisever.duckdns.org": true}
+	if len(names) != len(want) {
+		t.Fatalf("DNS names = %v, want exactly %v", names, want)
+	}
+	for _, name := range names {
+		if !want[name] {
+			t.Fatalf("unexpected DNS name %q in %v", name, names)
+		}
+	}
+
+	missing := certificateDNSNamesFromDDNSFile(filepath.Join(t.TempDir(), "missing.json"), "R3P-Router")
+	if len(missing) != 2 {
+		t.Fatalf("missing DDNS config DNS names = %v, want localhost + hostname", missing)
+	}
+}

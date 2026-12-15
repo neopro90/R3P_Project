@@ -227,6 +227,7 @@ func (a *authenticator) createSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	authenticated := false
+	shadowAuthenticated := false
 	if body.Token != "" {
 		providedHash := sha256.Sum256([]byte(body.Token))
 		a.mu.Lock()
@@ -247,7 +248,10 @@ func (a *authenticator) createSession(w http.ResponseWriter, r *http.Request) {
 			if subtle.ConstantTimeCompare(providedHash[:], expectedHash[:]) == 1 {
 				authenticated = true
 			} else if (user == "" || user == "root" || user == "admin") && shadowPath != "" {
-				authenticated = verifyShadowPassword(shadowPath, "root", body.Password)
+				if verifyShadowPassword(shadowPath, "root", body.Password) {
+					authenticated = true
+					shadowAuthenticated = true
+				}
 			}
 		}
 	}
@@ -255,6 +259,15 @@ func (a *authenticator) createSession(w http.ResponseWriter, r *http.Request) {
 	if !authenticated {
 		a.recordLoginFailure(ip, now)
 		writeJSON(w, http.StatusUnauthorized, false, "invalid credentials")
+		return
+	}
+	// Preserve LAN/first-boot provisioning, but do not let a shipped weak/default
+	// root password be used against the API from a public/remote network. A
+	// successful password login via /etc/shadow is checked here; API-token
+	// logins (body.token, or a password equal to the API token) are not blocked.
+	if shadowAuthenticated && !isLocalOrPrivateRemoteIP(ip) && isWeakRootPassword(body.Password) {
+		a.recordLoginFailure(ip, now)
+		writeJSON(w, http.StatusForbidden, false, "default or weak root password is not allowed from a remote network; change the root password from the LAN first")
 		return
 	}
 	a.clearLoginFailures(ip)
@@ -339,50 +352,103 @@ func (a *authenticator) removeExpiredSessionsLocked(now time.Time) {
 	}
 }
 
+// invalidateAllSessions revokes every active session. Used after a root
+// credential change so old cookies cannot keep admin access.
+func (a *authenticator) invalidateAllSessions() {
+	a.mu.Lock()
+	a.sessions = make(map[string]time.Time)
+	a.mu.Unlock()
+}
+
+// isLocalOrPrivateRemoteIP reports whether remoteIP is loopback, RFC1918/ULA
+// private, or link-local. Unparseable addresses are treated as remote (fail
+// closed for the weak-password guard).
+func isLocalOrPrivateRemoteIP(remoteIP string) bool {
+	ip := net.ParseIP(strings.TrimSpace(remoteIP))
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+}
+
+const minRootPasswordLength = 12
+
+// isWeakRootPassword flags the shipped/common default passwords and anything
+// shorter than the new-password minimum. It is only enforced for remote
+// password logins; LAN provisioning with an existing weak password is allowed.
+func isWeakRootPassword(password string) bool {
+	pw := strings.ToLower(strings.TrimSpace(password))
+	if pw == "" {
+		return true
+	}
+	if len(pw) < minRootPasswordLength {
+		return true
+	}
+	switch pw {
+	case "root", "admin", "password", "admin1234", "r3pminisever",
+		"12345678", "1234567890", "toor", "changeme", "qwertyuiop":
+		return true
+	}
+	return false
+}
+
 func sameHostOrigin(origin, requestHost string) bool {
 	originURL, err := url.Parse(origin)
-	if err != nil || (originURL.Scheme != "http" && originURL.Scheme != "https") ||
+	if err != nil || (strings.ToLower(originURL.Scheme) != "http" && strings.ToLower(originURL.Scheme) != "https") ||
 		originURL.User != nil || (originURL.Path != "" && originURL.Path != "/") ||
 		originURL.RawQuery != "" || originURL.Fragment != "" {
 		return false
 	}
 	requestURL, err := url.Parse("//" + requestHost)
-	if err != nil || requestURL.Hostname() == "" {
+	if err != nil || requestURL.Hostname() == "" || requestURL.User != nil ||
+		requestURL.Path != "" || requestURL.RawQuery != "" || requestURL.Fragment != "" {
 		return false
 	}
-	return strings.EqualFold(
+	if !strings.EqualFold(
 		strings.TrimSuffix(originURL.Hostname(), "."),
 		strings.TrimSuffix(requestURL.Hostname(), "."),
-	)
+	) {
+		return false
+	}
+	// Compare the effective ports too. A same hostname on a different port is
+	// a different web origin and must not be allowed to read credentialed API
+	// responses through CORS.
+	originPort := originURL.Port()
+	if originPort == "" {
+		if strings.EqualFold(originURL.Scheme, "https") {
+			originPort = "443"
+		} else {
+			originPort = "80"
+		}
+	}
+	requestPort := requestURL.Port()
+	if requestPort == "" {
+		if strings.EqualFold(originURL.Scheme, "https") {
+			requestPort = "443"
+		} else {
+			requestPort = "80"
+		}
+	}
+	return originPort == requestPort
 }
 
 func sameOriginForRequest(origin string, r *http.Request) bool {
-	if r == nil || !sameHostOrigin(origin, r.Host) {
+	if r == nil {
 		return false
 	}
 	originURL, err := url.Parse(origin)
 	if err != nil {
 		return false
 	}
-	if r.TLS != nil && originURL.Scheme != "https" {
+	requestScheme := "http"
+	if r.TLS != nil {
+		requestScheme = "https"
+	}
+	if !strings.EqualFold(originURL.Scheme, requestScheme) {
 		return false
 	}
-	if op := originURL.Port(); op != "" {
-		reqURL, err := url.Parse("//" + r.Host)
-		if err != nil {
-			return false
-		}
-		rp := reqURL.Port()
-		if rp == "" {
-			if r.TLS != nil {
-				rp = "443"
-			} else {
-				rp = "80"
-			}
-		}
-		if op != rp {
-			return false
-		}
-	}
-	return true
+	// sameHostOrigin now validates the URL shape, hostname and effective port;
+	// the scheme was checked above against the actual request transport.
+	return sameHostOrigin(origin, r.Host)
 }

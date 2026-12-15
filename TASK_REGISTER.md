@@ -2,6 +2,14 @@
 
 This register records the execution of every task in the project in strict accordance with Section 22 of `MASTER EXECUTION PROMPT — R3P HOME SERVER OS.md`.
 
+> **Reconciliation note (2026-12-15):** this file is a historical execution log, not current release evidence.
+>
+> - Task IDs 043–049 and their descriptions below use a local release-work numbering and do not correspond one-to-one with the task IDs in `MASTER_CHECKLIST.md`; use `MASTER_CHECKLIST.md` for phase/task status.
+> - References to `source/frontend/` and to build scripts in `deployment/scripts/` reflect the initial layout. The frontend now lives at `frontend/`; build scripts live in `scripts/` (the scripts in `deployment/scripts/` are live-deployment helpers).
+> - `releases/v1.0.0-rc1/` contains BOM, manifest, profiles and checksums only; the v1.0.0-rc1 firmware images are under `releases/firmware-bin/`.
+> - The "13 tabs" figure describes the UI at that time; current releases have additional views.
+> - Several PASS entries record manual spot checks without repeatable logs. Treat them as historical claims and re-run the checks before a release.
+
 ---
 
 ---

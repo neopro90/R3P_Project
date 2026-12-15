@@ -2,6 +2,8 @@
 import { ref, onMounted, nextTick } from 'vue'
 import { apiRequest } from '@/services/api'
 import { useUiPreferences } from '@/composables/useUiPreferences'
+import { confirmAction } from '@/composables/useConfirm'
+import MarkdownLite from '@/components/ui/MarkdownLite.vue'
 
 const { t } = useUiPreferences()
 
@@ -71,8 +73,8 @@ const config = ref<AIConfig>({
   api_key: '',
   base_url: '',
   model: 'gemini-3.1-flash-lite',
-  allow_exec: true,
-  auto_execute: true,
+  allow_exec: false,
+  auto_execute: false,
   telegram_ai_enabled: true,
   auto_remember: true,
   active_session_id: 'default',
@@ -256,7 +258,12 @@ async function deleteSession(id: string) {
     errorMsg.value = 'Không thể xóa phiên duy nhất còn lại.'
     return
   }
-  if (!confirm('Bạn có chắc chắn muốn xóa phiên trò chuyện này?')) return
+  if (!(await confirmAction({
+    title: 'Xóa phiên trò chuyện',
+    message: 'Bạn có chắc chắn muốn xóa phiên trò chuyện này? Lịch sử của phiên sẽ bị xóa.',
+    confirmLabel: 'Xóa phiên',
+    danger: true,
+  }))) return
   loading.value = true
   try {
     const res = await apiRequest<{
@@ -305,7 +312,12 @@ async function saveBlueprint() {
 }
 
 async function resetBlueprint() {
-  if (!confirm('Khôi phục bản thiết kế hệ thống về nội dung mặc định của nhà sản xuất?')) return
+  if (!(await confirmAction({
+    title: 'Khôi phục Blueprint mặc định',
+    message: 'Khôi phục bản thiết kế hệ thống về nội dung mặc định? Nội dung hiện tại sẽ bị thay thế.',
+    confirmLabel: 'Khôi phục',
+    danger: true,
+  }))) return
   savingBlueprint.value = true
   blueprintFeedback.value = ''
   try {
@@ -412,13 +424,23 @@ async function saveCommandItem() {
 }
 
 async function deleteCommandItem(category: string, index: number) {
-  if (!confirm('Bạn có chắc muốn xóa lệnh này không?')) return
+  if (!(await confirmAction({
+    title: 'Xóa lệnh kiểm tra',
+    message: 'Bạn có chắc muốn xóa lệnh này khỏi bảng lệnh?',
+    confirmLabel: 'Xóa lệnh',
+    danger: true,
+  }))) return
   quickCommandGroups.value[category]?.splice(index, 1)
   await persistQuickCommands()
 }
 
 async function resetDefaultCommands() {
-  if (!confirm('Khôi phục toàn bộ bảng lệnh kiểm tra về mặc định ban đầu?')) return
+  if (!(await confirmAction({
+    title: 'Khôi phục bảng lệnh mặc định',
+    message: 'Khôi phục toàn bộ bảng lệnh kiểm tra về mặc định ban đầu? Các lệnh tùy chỉnh sẽ bị thay thế.',
+    confirmLabel: 'Khôi phục',
+    danger: true,
+  }))) return
   try {
     const res = await apiRequest<{ commands: Record<string, QuickCommandItem[]> }>('/ai/quick-commands', {
       method: 'POST',
@@ -480,6 +502,12 @@ async function addMemory() {
 }
 
 async function deleteMemory(id: string) {
+  if (!(await confirmAction({
+    title: 'Xóa ghi nhớ AI',
+    message: 'Xóa ghi nhớ dài hạn này khỏi bộ nhớ AI?',
+    confirmLabel: 'Xóa ghi nhớ',
+    danger: true,
+  }))) return
   try {
     const res = await apiRequest<{ memories: AIMemoryEntry[] }>(`/ai/memory?id=${encodeURIComponent(id)}`, {
       method: 'DELETE',
@@ -491,6 +519,12 @@ async function deleteMemory(id: string) {
 }
 
 async function saveConfiguration(clearKey = false) {
+  if (clearKey && !(await confirmAction({
+    title: 'Xóa API Key đã lưu',
+    message: 'Xóa API Key đã lưu của Trợ lý AI? Các tính năng AI sẽ ngừng hoạt động cho đến khi bạn nhập key mới.',
+    confirmLabel: 'Xóa API Key',
+    danger: true,
+  }))) return
   savingConfig.value = true
   feedback.value = ''
   errorMsg.value = ''
@@ -543,7 +577,7 @@ async function sendMessage(textToSend?: string) {
       body: JSON.stringify({
         session_id: activeSessionId.value,
         message: text,
-        execute: config.value.allow_exec,
+        execute: config.value.auto_execute,
       }),
     })
 
@@ -608,7 +642,7 @@ async function sendMessage(textToSend?: string) {
             body: JSON.stringify({
               session_id: activeSessionId.value,
               browser_reply: rawContent,
-              execute: config.value.allow_exec,
+              execute: config.value.auto_execute,
               prev_commands: prevCommands,
               bridge_turn: bridgeTurn,
             }),
@@ -651,12 +685,24 @@ async function sendMessage(textToSend?: string) {
   }
 }
 
-function executeQuickCommand(cmd: string) {
+async function executeQuickCommand(cmd: string) {
+  const confirmed = await confirmAction({
+    title: 'Chạy lệnh trên router',
+    message: `Lệnh sau sẽ được gửi tới phiên AI/root shell:\n\n${cmd}\n\nChỉ tiếp tục nếu bạn hiểu rõ tác động của lệnh.`,
+    confirmLabel: 'Chạy lệnh',
+    danger: true,
+  })
+  if (!confirmed) return
   void sendMessage(cmd)
 }
 
 async function clearChat() {
-  if (!confirm('Bạn có muốn xóa sạch lịch sử trong phiên này?')) return
+  if (!(await confirmAction({
+    title: 'Xóa lịch sử trò chuyện',
+    message: 'Bạn có muốn xóa sạch lịch sử trong phiên này? Thao tác không thể hoàn tác.',
+    confirmLabel: 'Xóa lịch sử',
+    danger: true,
+  }))) return
   errorMsg.value = ''
   try {
     await apiRequest('/ai/chat', { method: 'DELETE' })
@@ -677,14 +723,14 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="h-full flex flex-col space-y-3 p-2 sm:p-3 bg-[#070a12] overflow-hidden max-w-full">
+  <div class="view-shell h-full flex flex-col space-y-3 p-2 sm:p-3 bg-[var(--bg-base)] overflow-hidden max-w-full">
     <!-- Top Configuration Accordion Bar -->
     <div class="pro-card p-2 shrink-0">
-      <div class="flex items-center justify-between">
+      <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
           <span class="text-lg">🤖</span>
           <div>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <span class="text-xs font-bold text-gray-200 uppercase tracking-wider">{{ t('ai_config_heading') }}</span>
               <span
                 class="badge text-[9.5px]"
@@ -692,7 +738,7 @@ onMounted(async () => {
               >
                 {{ config.has_api_key ? t('ai_key_ready') : t('ai_key_missing') }}
               </span>
-              <span class="badge badge-blue text-[9.5px]">MODEL: {{ config.model }}</span>
+              <span class="badge badge-blue text-[9.5px]">MÔ HÌNH: {{ config.model }}</span>
             </div>
             <div class="text-[10.5px] text-gray-500 truncate hidden sm:block">
               {{ t('ai_subtitle') }}
@@ -700,7 +746,7 @@ onMounted(async () => {
           </div>
         </div>
 
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex flex-wrap items-center gap-2">
           <button
             type="button"
             class="btn-secondary py-1 px-2.5 text-xs flex items-center gap-1.5"
@@ -713,7 +759,7 @@ onMounted(async () => {
             type="button"
             class="btn-primary py-1 px-2.5 min-w-[144px] text-xs flex items-center gap-1.5"
             @click="showConfig = !showConfig"
-          >
+           :aria-expanded="showConfig">
             <span>⚙️</span>
             <span>{{ showConfig ? 'Thu Gọn Cài Đặt' : 'Mở Cấu Hình API' }}</span>
           </button>
@@ -734,7 +780,7 @@ onMounted(async () => {
         <div class="grid grid-cols-1 md:grid-cols-4 gap-2.5">
           <div>
             <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">Nhà Cung Cấp (Provider)</label>
-            <select v-model="config.provider" class="w-full pro-input text-xs" @change="onProviderChange">
+            <select v-model="config.provider" class="w-full pro-input text-xs" @change="onProviderChange" aria-label="Nhà Cung Cấp (Provider)">
               <option value="gemini">Google Gemini (Khuyên dùng)</option>
               <option value="openai">OpenAI (GPT-4o / o3-mini)</option>
               <option value="deepseek">DeepSeek (V3 / R1)</option>
@@ -752,8 +798,7 @@ onMounted(async () => {
                 type="text"
                 list="ai-models-list"
                 class="w-full pro-input mono text-xs"
-                placeholder="gemini-3.1-flash-lite..."
-              />
+                placeholder="gemini-3.1-flash-lite..." aria-label="Mô Hình (Model)" />
               <datalist id="ai-models-list">
                 <option v-for="m in (providerModels[config.provider] || [])" :key="m" :value="m">{{ m }}</option>
               </datalist>
@@ -808,13 +853,12 @@ onMounted(async () => {
                 v-model="config.api_key"
                 :type="showApiKey ? 'text' : 'password'"
                 class="w-full pro-input mono text-xs"
-                :placeholder="config.has_api_key ? 'Đã lưu API Key (nhập key mới để thay đổi)' : 'Dán API Key tại đây...'"
-              />
+                :placeholder="config.has_api_key ? 'Đã lưu API Key (nhập key mới để thay đổi)' : 'Dán API Key tại đây...'" aria-label="API Key (Nhập key để lưu vào hệ thống)" />
               <button
                 type="button"
                 class="btn-secondary py-1.5 px-2 min-w-[46px] text-xs shrink-0"
                 @click="showApiKey = !showApiKey"
-              >
+               :aria-expanded="showApiKey">
                 {{ showApiKey ? 'Ẩn' : 'Hiện' }}
               </button>
             </div>
@@ -822,14 +866,27 @@ onMounted(async () => {
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/5">
-          <div class="flex items-center gap-4 text-xs">
-            <label class="flex items-center gap-1.5 text-gray-300 cursor-pointer select-none">
-              <input v-model="config.allow_exec" type="checkbox" class="rounded accent-sky-500" />
-              <span>Cấp toàn quyền Root tự động thực thi lệnh</span>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs max-w-3xl">
+            <label class="flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer select-none" style="background: var(--bg-surface); border-color: var(--border-subtle)">
+              <input v-model="config.allow_exec" type="checkbox" class="mt-0.5 rounded accent-sky-500 shrink-0" />
+              <span>
+                <strong class="block">Cho phép chạy lệnh trực tiếp</strong>
+                <span class="block mt-0.5" style="color: var(--text-muted)">Cho phép lệnh <code>!lệnh</code> / <code>/sh</code> do quản trị viên gửi từ Web hoặc chat Telegram được phép. Không ảnh hưởng tới lệnh do AI tự đề xuất.</span>
+              </span>
             </label>
-            <label class="flex items-center gap-1.5 text-gray-300 cursor-pointer select-none">
-              <input v-model="config.telegram_ai_enabled" type="checkbox" class="rounded accent-emerald-500" />
-              <span>Bật phản hồi AI qua Telegram Bot</span>
+            <label class="flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer select-none" style="background: var(--bg-surface); border-color: var(--border-subtle)">
+              <input v-model="config.auto_execute" type="checkbox" class="mt-0.5 rounded accent-sky-500 shrink-0" />
+              <span>
+                <strong class="block">AI tự động thực thi lệnh / tool</strong>
+                <span class="block mt-0.5" style="color: var(--text-muted)">Cho phép mô hình tự động chạy các lệnh và khối tool do AI đề xuất. Nên tắt nếu không cần thiết.</span>
+              </span>
+            </label>
+            <label class="flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer select-none md:col-span-2" style="background: var(--bg-surface); border-color: var(--border-subtle)">
+              <input v-model="config.telegram_ai_enabled" type="checkbox" class="mt-0.5 rounded accent-emerald-500 shrink-0" />
+              <span>
+                <strong class="block">Bật phản hồi AI qua Telegram Bot</strong>
+                <span class="block mt-0.5" style="color: var(--text-muted)">Tin nhắn Telegram hợp lệ sẽ được chuyển cho Trợ lý AI. Quyền chạy lệnh vẫn phụ thuộc hai tuỳ chọn ở trên.</span>
+              </span>
             </label>
           </div>
 
@@ -878,26 +935,33 @@ onMounted(async () => {
           </div>
 
           <div class="flex items-center gap-1.5 overflow-x-auto py-1">
-            <button
+            <div
               v-for="sess in sessions"
               :key="sess.id"
-              type="button"
-              class="px-3 py-1.5 rounded-lg border text-[13px] font-semibold whitespace-nowrap transition flex items-center gap-1.5 shrink-0"
+              class="rounded-lg border whitespace-nowrap transition flex items-center shrink-0"
               :class="activeSessionId === sess.id
                 ? 'bg-sky-500/20 border-sky-500/50 text-sky-300'
                 : 'bg-black/25 border-white/10 text-gray-300 hover:text-gray-100'"
-              @click="switchSession(sess.id)"
             >
-              <span>{{ sess.title }}</span>
-              <span
+              <button
+                type="button"
+                class="px-3 py-1.5 text-[13px] font-semibold rounded-l-lg"
+                :aria-current="activeSessionId === sess.id ? 'true' : undefined"
+                @click="switchSession(sess.id)"
+              >
+                {{ sess.title }}
+              </button>
+              <button
                 v-if="sessions.length > 1 && activeSessionId === sess.id"
-                class="text-rose-400 hover:text-rose-200 ml-1 font-bold"
+                type="button"
+                class="text-rose-400 hover:text-rose-200 font-bold px-2 py-1.5 rounded-r-lg"
+                :aria-label="`Xóa phiên ${sess.title}`"
                 title="Xóa phiên này"
-                @click.stop="deleteSession(sess.id)"
+                @click="deleteSession(sess.id)"
               >
                 ✕
-              </span>
-            </button>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -933,7 +997,7 @@ onMounted(async () => {
               </div>
               <button
                 type="button"
-                class="text-gray-400 hover:text-rose-400 opacity-0 group-hover:opacity-100 transition shrink-0 font-bold px-1"
+                class="text-gray-400 hover:text-rose-400 transition shrink-0 font-bold px-2 min-h-[32px]"
                 title="Xóa ghi nhớ"
                 @click="deleteMemory(m.id)"
               >
@@ -1080,7 +1144,7 @@ onMounted(async () => {
         </div>
 
         <!-- Chat Messages Container -->
-        <div ref="chatContainer" class="flex-1 p-3.5 overflow-y-auto space-y-3.5 bg-[#080b13]">
+        <div ref="chatContainer" class="flex-1 p-3.5 overflow-y-auto space-y-3.5 bg-[var(--bg-surface)]">
           <div
             v-for="(msg, idx) in history"
             :key="idx"
@@ -1105,7 +1169,8 @@ onMounted(async () => {
                 ? 'bg-sky-600/20 border border-sky-500/40 text-gray-100 rounded-tr-none'
                 : 'bg-black/40 border border-white/10 text-gray-100 rounded-tl-none space-y-2.5'"
             >
-              <div class="whitespace-pre-wrap break-words select-text font-sans">{{ msg.content }}</div>
+              <MarkdownLite v-if="msg.role !== 'user'" :text="msg.content" />
+              <div v-else class="whitespace-pre-wrap break-words select-text font-sans">{{ msg.content }}</div>
 
               <!-- Executed Shell Command Results (Logs) -->
               <div v-if="msg.commands && msg.commands.length > 0" class="mt-2.5 space-y-2 pt-2.5 border-t border-white/10">
@@ -1143,8 +1208,7 @@ onMounted(async () => {
                 type="text"
                 class="w-full pro-input py-2.5 pl-3.5 pr-14 text-[13.5px] font-sans"
                 placeholder="Nhập yêu cầu bằng tiếng Việt (hoặc gõ !lệnh để chạy root shell trực tiếp)..."
-                :disabled="sending"
-              />
+                :disabled="sending" aria-label="Nhập yêu cầu bằng tiếng Việt (hoặc gõ !lệnh để chạy root shell trực tiếp)..." />
               <span
                 v-if="promptInput.startsWith('!')"
                 class="absolute right-3 top-2.5 text-[11px] font-bold text-amber-400 mono px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30"
@@ -1170,15 +1234,20 @@ onMounted(async () => {
     <!-- System Blueprint Modal (/etc/r3p/SYSTEM_BLUEPRINT.md) -->
     <div
       v-if="showBlueprintModal"
-      class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-3"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="blueprint-dialog-title"
+      v-modal="{ onClose: () => (showBlueprintModal = false) }"
+      @click.self="showBlueprintModal = false"
     >
-      <div class="pro-card max-w-4xl w-full max-h-[92vh] flex flex-col border-sky-500/40 p-4 space-y-3 shadow-2xl">
+      <div class="modal-panel max-w-4xl w-full max-h-[92vh] p-4 space-y-3">
         <!-- Header with Title & Mode Switcher -->
         <div class="flex items-center justify-between border-b border-white/10 pb-2.5">
           <div class="flex items-center gap-2.5">
             <span class="text-xl">📜</span>
             <div>
-              <h3 class="text-sm font-bold text-gray-100 uppercase tracking-wide flex items-center gap-2">
+              <h3 id="blueprint-dialog-title" class="text-sm font-bold text-gray-100 uppercase tracking-wide flex items-center gap-2">
                 <span>Bản Thiết Kế Hệ Thống</span>
                 <span class="badge badge-blue text-[10px] font-mono">SYSTEM_BLUEPRINT.md</span>
               </h3>
@@ -1206,7 +1275,7 @@ onMounted(async () => {
                 ✏️ Chỉnh Sửa Trực Tiếp
               </button>
             </div>
-            <button class="text-gray-400 hover:text-white text-base px-2 py-1 cursor-pointer" @click="showBlueprintModal = false">✕</button>
+            <button type="button" class="text-gray-400 hover:text-white text-base px-2 py-1 cursor-pointer" aria-label="Đóng hộp thoại" @click="showBlueprintModal = false">✕</button>
           </div>
         </div>
 
@@ -1235,8 +1304,7 @@ onMounted(async () => {
             v-model="systemBlueprint"
             rows="18"
             class="w-full flex-1 p-3.5 bg-black/70 font-mono text-[12.5px] text-emerald-300 border border-white/10 rounded-lg focus:outline-none focus:border-sky-500 leading-relaxed resize-none shadow-inner"
-            placeholder="Nội dung file Markdown /etc/r3p/SYSTEM_BLUEPRINT.md..."
-          ></textarea>
+            placeholder="Nội dung file Markdown /etc/r3p/SYSTEM_BLUEPRINT.md..." aria-label="Nội dung file Markdown /etc/r3p/SYSTEM_BLUEPRINT.md..."></textarea>
           <div
             v-else
             class="flex-1 overflow-y-auto p-3.5 bg-black/40 rounded-lg border border-white/5"
@@ -1302,20 +1370,25 @@ onMounted(async () => {
     <!-- Modal Thêm / Chỉnh Sửa Lệnh Kiểm Tra Sẵn Có -->
     <div
       v-if="showCommandModal"
-      class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-3"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="command-dialog-title"
+      v-modal="{ onClose: () => (showCommandModal = false) }"
+      @click.self="showCommandModal = false"
     >
-      <div class="pro-card max-w-md w-full border-sky-500/40 p-4 space-y-3 shadow-2xl">
+      <div class="modal-panel max-w-md p-4 space-y-3">
         <div class="flex items-center justify-between border-b border-white/10 pb-2">
-          <h3 class="text-sm font-bold text-gray-100 flex items-center gap-1.5">
+          <h3 id="command-dialog-title" class="text-sm font-bold text-gray-100 flex items-center gap-1.5">
             <span>⚡</span>
             <span>{{ isEditingCommand ? 'Chỉnh Sửa Lệnh Kiểm Tra' : 'Thêm Lệnh Kiểm Tra Mới' }}</span>
           </h3>
-          <button class="text-gray-400 hover:text-white text-base cursor-pointer" @click="showCommandModal = false">✕</button>
+          <button type="button" class="text-gray-400 hover:text-white text-base cursor-pointer" aria-label="Đóng hộp thoại" @click="showCommandModal = false">✕</button>
         </div>
 
         <div>
           <label class="block text-xs font-semibold text-gray-400 mb-1">Danh mục lệnh:</label>
-          <select v-model="commandForm.category" class="w-full pro-input text-xs">
+          <select v-model="commandForm.category" class="w-full pro-input text-xs" aria-label="Danh mục lệnh:">
             <option value="quick">🩺 Kiểm tra tổng quan</option>
             <option value="network">📡 Mạng & Wi-Fi</option>
             <option value="storage">💾 Lưu trữ & USB</option>
@@ -1331,8 +1404,7 @@ onMounted(async () => {
             v-model="commandForm.label"
             type="text"
             class="w-full pro-input text-xs"
-            placeholder="Ví dụ: 🌐 Kiểm tra IP Public ngoài Internet"
-          />
+            placeholder="Ví dụ: 🌐 Kiểm tra IP Public ngoài Internet" aria-label="Tiêu đề / Tên mô tả lệnh:" />
         </div>
 
         <div>
@@ -1340,9 +1412,8 @@ onMounted(async () => {
           <textarea
             v-model="commandForm.cmd"
             rows="3"
-            class="w-full bg-[#070b12] text-gray-200 text-xs p-2.5 rounded-lg border border-white/10 focus:border-sky-500 focus:outline-none mono leading-relaxed"
-            placeholder="!curl -s ifconfig.me"
-          ></textarea>
+            class="w-full bg-[var(--bg-surface)] text-gray-200 text-xs p-2.5 rounded-lg border border-white/10 focus:border-sky-500 focus:outline-none mono leading-relaxed"
+            placeholder="!curl -s ifconfig.me" aria-label="Đoạn lệnh Shell (bắt đầu bằng !):"></textarea>
           <p class="text-[11px] text-gray-400 mt-1">
             Gõ tiền tố <code class="mono text-emerald-400">!</code> để gửi trực tiếp đến shell Linux của Router.
           </p>
@@ -1365,17 +1436,22 @@ onMounted(async () => {
     <!-- New Memory Modal -->
     <div
       v-if="showNewMemoryModal"
-      class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-3"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="memory-dialog-title"
+      v-modal="{ onClose: () => (showNewMemoryModal = false) }"
+      @click.self="showNewMemoryModal = false"
     >
-      <div class="pro-card max-w-md w-full border-sky-500/40 p-4 space-y-3">
+      <div class="modal-panel max-w-md p-4 space-y-3">
         <div class="flex items-center justify-between border-b border-white/10 pb-2">
-          <h3 class="text-sm font-bold text-gray-200">Thêm Ghi Nhớ Dài Hạn Cho AI</h3>
-          <button type="button" class="text-gray-400 hover:text-white cursor-pointer" @click="showNewMemoryModal = false">✕</button>
+          <h3 id="memory-dialog-title" class="text-sm font-bold text-gray-200">Thêm Ghi Nhớ Dài Hạn Cho AI</h3>
+          <button type="button" class="text-gray-400 hover:text-white cursor-pointer" aria-label="Đóng hộp thoại" @click="showNewMemoryModal = false">✕</button>
         </div>
 
         <div>
           <label class="block text-xs font-semibold text-gray-400 mb-1">Phân loại ghi nhớ:</label>
-          <select v-model="newMemoryCategory" class="w-full pro-input text-xs">
+          <select v-model="newMemoryCategory" class="w-full pro-input text-xs" aria-label="Phân loại ghi nhớ:">
             <option value="system_rule">Quy tắc hệ thống (System Rule)</option>
             <option value="preference">Sở thích người dùng (Preference)</option>
             <option value="network_note">Ghi chú mạng / IP (Network Note)</option>
@@ -1388,9 +1464,8 @@ onMounted(async () => {
           <textarea
             v-model="newMemoryContent"
             rows="4"
-            class="w-full bg-[#070b12] text-gray-200 text-xs p-2.5 rounded-lg border border-white/10 focus:border-sky-500 focus:outline-none"
-            placeholder="Ví dụ: Ổ lưu trữ ngoài USB (Storage) là ext4 dùng lưu media tải về..."
-          ></textarea>
+            class="w-full bg-[var(--bg-surface)] text-gray-200 text-xs p-2.5 rounded-lg border border-white/10 focus:border-sky-500 focus:outline-none"
+            placeholder="Ví dụ: Ổ lưu trữ ngoài USB (Lưu trữ) là ext4 dùng lưu media tải về..." aria-label="Nội dung ghi nhớ:"></textarea>
         </div>
 
         <div class="flex justify-end gap-2 pt-2">

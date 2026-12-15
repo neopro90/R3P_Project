@@ -4,6 +4,7 @@ import { useNetworkStore } from '@/stores/network'
 import { useSystemStore } from '@/stores/system'
 import { apiRequest } from '@/services/api'
 import { useUiPreferences } from '@/composables/useUiPreferences'
+import { confirmAction } from '@/composables/useConfirm'
 
 const { t } = useUiPreferences()
 
@@ -237,6 +238,8 @@ async function loadNetworkDetails() {
       routes.value = det.routes || []
       dnsServers.value = det.dns_servers || []
       arpTable.value = det.arp_table || []
+    } else {
+      showError('Không tải được bảng định tuyến, DNS hoặc ARP từ router. Bấm "Tải lại" để thử lại.')
     }
     if (cfgRes) {
       ifaceConfigs.value = (cfgRes.interfaces || []).map((it) => ({
@@ -254,15 +257,23 @@ async function loadNetworkDetails() {
       if (cfgRes.active_dns?.length) {
         quickGatewayForm.value.dns_string = cfgRes.active_dns.join(' ')
       }
+    } else {
+      showError('Không tải được cấu hình giao diện mạng từ router. Bấm "Tải lại" để thử lại.')
     }
   } catch (err: any) {
-    console.warn('Could not load network details:', err)
+    showError('Không tải được chi tiết mạng: ' + (err?.message || err))
   } finally {
     loading.value = false
   }
 }
 
 async function saveQuickGateway() {
+  if (!(await confirmAction({
+    title: 'Áp dụng Gateway / DNS',
+    message: 'Lưu và áp dụng Default Gateway, cổng định tuyến và DNS mới? Thay đổi có thể làm mất kết nối quản trị tạm thời.',
+    confirmLabel: 'Lưu & áp dụng',
+    danger: true,
+  }))) return
   savingGateway.value = true
   notice.value = null
   errorMsg.value = null
@@ -296,6 +307,12 @@ async function saveQuickGateway() {
 }
 
 async function saveInterfaceConfig(cfg: NetworkInterfaceConfig) {
+  if (!(await confirmAction({
+    title: `Lưu cấu hình ${cfg.name.toUpperCase()}`,
+    message: `Lưu và áp dụng cấu hình cho cổng ${cfg.name.toUpperCase()}? Thay đổi IP/PPPoE/DHCP có thể làm mất kết nối mạng hoặc quản trị tạm thời.`,
+    confirmLabel: 'Lưu & áp dụng',
+    danger: true,
+  }))) return
   savingIface.value = cfg.name
   notice.value = null
   errorMsg.value = null
@@ -325,6 +342,16 @@ async function saveInterfaceConfig(cfg: NetworkInterfaceConfig) {
 }
 
 async function triggerInterfaceAction(name: string, action: 'ifup' | 'ifdown' | 'reload') {
+  if (!(await confirmAction({
+    title: 'Thao tác giao diện mạng',
+    message: action === 'ifdown'
+      ? `Ngắt giao diện ${name.toUpperCase()}? Kết nối qua giao diện này sẽ bị gián đoạn.`
+      : action === 'reload'
+        ? 'Nạp lại toàn bộ stack mạng? Router có thể mất kết nối tạm thời.'
+        : `Kết nối lại giao diện ${name.toUpperCase()}?`,
+    confirmLabel: action === 'ifdown' ? 'Ngắt' : action === 'reload' ? 'Nạp lại' : 'Kết nối lại',
+    danger: action !== 'ifup',
+  }))) return
   notice.value = `Đang thực thi ${action} trên interface ${name.toUpperCase()}…`
   try {
     const res = await apiRequest<{ message: string }>('/network/interfaces-config/action', {
@@ -387,13 +414,13 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto p-3 space-y-3 bg-[#080b11]">
+  <div class="view-shell h-full overflow-y-auto p-3 space-y-3 bg-[var(--bg-base)]">
     <!-- Floating Non-Shifting Notices -->
-    <div v-if="notice" class="r3p-toast r3p-toast-success">
+    <div v-if="notice" class="r3p-toast r3p-toast-success" role="status" aria-live="polite">
       <span class="r3p-toast-text">✓ {{ notice }}</span>
       <button type="button" class="text-xs opacity-80 hover:opacity-100 px-1 cursor-pointer" @click="notice = null">✕</button>
     </div>
-    <div v-if="errorMsg" class="r3p-toast r3p-toast-error">
+    <div v-if="errorMsg" class="r3p-toast r3p-toast-error" role="status" aria-live="polite">
       <span class="r3p-toast-text">⚠ {{ errorMsg }}</span>
       <button type="button" class="text-xs opacity-80 hover:opacity-100 px-1 cursor-pointer" @click="errorMsg = null">✕</button>
     </div>
@@ -414,17 +441,17 @@ onMounted(() => {
         <div class="mono text-[15px] font-bold text-sky-400 mt-1">
           {{ ifaceConfigs.find(i => i.name === 'lan')?.ipaddr || systemStore.lanIp || '—' }}
         </div>
-        <div class="text-[11px] text-gray-500 font-medium">Bridge br-lan (DSA Switch)</div>
+        <div class="text-[11px] text-gray-500 font-medium">Cầu br-lan (DSA Switch)</div>
       </div>
 
       <div class="stat-mini">
         <div class="flex items-center justify-between">
-          <span class="text-[11px] text-gray-400 font-bold uppercase tracking-wider">Default IP Gateway</span>
+          <span class="text-[11px] text-gray-400 font-bold uppercase tracking-wider">Gateway IP mặc định</span>
           <button
             type="button"
             class="text-[11px] text-emerald-400 hover:underline font-bold cursor-pointer"
             @click="showEditGateway = !showEditGateway"
-          >
+           :aria-expanded="showEditGateway">
             {{ showEditGateway ? '✕ Đóng' : '✎ Sửa Gateway' }}
           </button>
         </div>
@@ -436,37 +463,37 @@ onMounted(() => {
 
       <div class="stat-mini">
         <div class="flex items-center justify-between">
-          <span class="text-[11px] text-gray-400 font-bold uppercase tracking-wider">DNS Resolvers</span>
+          <span class="text-[11px] text-gray-400 font-bold uppercase tracking-wider">Máy chủ DNS</span>
           <button
             type="button"
             class="text-[11px] text-purple-400 hover:underline font-bold cursor-pointer"
             @click="showEditGateway = !showEditGateway"
-          >
+           :aria-expanded="showEditGateway">
             ✎ Sửa DNS
           </button>
         </div>
         <div class="mono text-[15px] font-bold text-purple-400 truncate mt-1">
           {{ dnsServers.length ? dnsServers.join(' · ') : '—' }}
         </div>
-        <div class="text-[11px] text-gray-500 font-medium">Active /etc/resolv.conf</div>
+        <div class="text-[11px] text-gray-500 font-medium">Đang dùng /etc/resolv.conf</div>
       </div>
 
       <div class="stat-mini">
         <div class="flex items-center justify-between">
-          <span class="text-[11px] text-gray-400 font-bold uppercase tracking-wider">ARP & Interfaces</span>
+          <span class="text-[11px] text-gray-400 font-bold uppercase tracking-wider">ARP & Giao diện</span>
           <button type="button" class="text-[11px] text-amber-400 hover:underline font-bold cursor-pointer" @click="loadNetworkDetails">↻ Làm mới</button>
         </div>
         <div class="mono text-[15px] font-bold text-amber-400 mt-1">
           {{ network.interfaces.length }} Ifaces · {{ arpTable.length }} ARP
         </div>
-        <div class="text-[11px] text-gray-500 font-medium">Kernel Netifd & Switch</div>
+        <div class="text-[11px] text-gray-500 font-medium">Netifd & Switch (kernel)</div>
       </div>
     </div>
 
     <!-- Quick Edit IP Gateway & DNS Panel -->
     <form
       v-if="showEditGateway"
-      class="pro-card border border-emerald-500/40 bg-[#0c1624] space-y-2.5"
+      class="pro-card border border-emerald-500/40 bg-[var(--bg-surface)] space-y-2.5"
       @submit.prevent="saveQuickGateway"
     >
       <div class="pro-card-header">
@@ -480,12 +507,11 @@ onMounted(() => {
             v-model="quickGatewayForm.gateway"
             type="text"
             class="w-full pro-input mono"
-            placeholder="VD: 192.168.1.1 hoặc 192.168.2.254"
-          />
+            placeholder="VD: 192.168.1.1 hoặc 192.168.2.254" aria-label="Địa Chỉ IP Default Gateway (Modem / Router Chính)" />
         </div>
         <div>
-          <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Cổng Định Tuyến (Uplink Interface)</label>
-          <select v-model="quickGatewayForm.device" class="w-full pro-input mono">
+          <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Cổng Định Tuyến (Uplink Giao diện)</label>
+          <select v-model="quickGatewayForm.device" class="w-full pro-input mono" aria-label="Cổng Định Tuyến (Uplink Giao diện)">
             <option value="br-lan">br-lan (Khi nối dây vào cổng LAN)</option>
             <option value="wan">wan (Khi nối dây vào cổng WAN)</option>
             <option value="phy0-sta0">phy0-sta0 (Wi-Fi Client 2.4GHz)</option>
@@ -499,8 +525,7 @@ onMounted(() => {
             v-model="quickGatewayForm.dns_string"
             type="text"
             class="w-full pro-input mono"
-            placeholder="1.1.1.1 8.8.8.8"
-          />
+            placeholder="1.1.1.1 8.8.8.8" aria-label="DNS Servers (Cách nhau bởi khoảng trắng)" />
         </div>
       </div>
       <div class="flex justify-end gap-2 pt-1">
@@ -515,8 +540,8 @@ onMounted(() => {
     <div ref="ifaceSectionRef" class="pro-card border border-sky-500/30">
       <div class="pro-card-header flex flex-wrap items-center justify-between gap-2.5">
         <div class="flex items-center gap-2 min-w-0">
-          <span class="pro-card-title truncate">Cổng Mạng Vật Lý & Logic (UCI Network)</span>
-          <span class="badge badge-blue">4 INTERFACES</span>
+        <span class="pro-card-title">Cổng Mạng Vật Lý & Logic (UCI Network)</span>
+          <span class="badge badge-blue">4 giao diện</span>
         </div>
 
         <!-- Inline Speedtest Control Toolbar -->
@@ -527,8 +552,7 @@ onMounted(() => {
             <select
               v-model="selectedSpeedTestIface"
               :disabled="testingSpeed"
-              class="bg-transparent text-sky-400 font-bold text-xs mono focus:outline-none cursor-pointer"
-            >
+              class="bg-transparent text-sky-400 font-bold text-xs mono focus:outline-none cursor-pointer" aria-label="Cổng:">
               <option
                 v-for="ch in speedtestChoices"
                 :key="ch.name"
@@ -542,12 +566,11 @@ onMounted(() => {
 
           <!-- Server Selector -->
           <div class="flex items-center gap-1.5 bg-black/40 border border-white/10 rounded-lg px-2 py-1">
-            <span class="text-[11px] text-gray-300">Server:</span>
+            <span class="text-[11px] text-gray-300">Máy chủ:</span>
             <select
               v-model="selectedSpeedServer"
               :disabled="testingSpeed"
-              class="bg-transparent text-emerald-400 font-bold text-xs mono focus:outline-none cursor-pointer"
-            >
+              class="bg-transparent text-emerald-400 font-bold text-xs mono focus:outline-none cursor-pointer" aria-label="Máy chủ:">
               <option value="auto" class="bg-gray-900 text-white">⚡ Tự Động (VNPT/Viettel)</option>
               <option value="vnpt" class="bg-gray-900 text-white">🇻🇳 VNPT-NET TP.HCM</option>
               <option value="viettel" class="bg-gray-900 text-white">🇻🇳 Viettel Network TP.HCM</option>
@@ -603,9 +626,7 @@ onMounted(() => {
             class="btn-secondary text-[11px] py-1 px-2.5"
             title="Khởi động lại toàn bộ stack mạng UCI"
             @click="triggerInterfaceAction('all', 'reload')"
-          >
-            🔄 Reload
-          </button>
+          > 🔄 Nạp lại </button>
         </div>
       </div>
 
@@ -616,7 +637,7 @@ onMounted(() => {
           class="p-2.5 rounded bg-black/40 border border-white/10 space-y-1.5 min-w-0"
         >
           <!-- Card Header -->
-          <div class="flex items-center justify-between border-b border-white/10 pb-1.5 gap-2">
+          <div class="flex flex-wrap items-center justify-between border-b border-white/10 pb-1.5 gap-2">
             <div class="flex items-center gap-2 min-w-0">
               <span
                 class="w-2.5 h-2.5 rounded-full shrink-0"
@@ -628,9 +649,9 @@ onMounted(() => {
                 <span class="text-[10px] text-gray-500 mono">({{ cfg.device }})</span>
               </div>
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
+            <div class="flex flex-wrap items-center gap-1.5">
               <span class="badge text-[10px]" :class="cfg.live_up ? 'badge-green' : 'badge-gray'">
-                {{ cfg.live_up ? `UP (${cfg.live_ipv4 || 'Active'})` : 'STANDBY' }}
+                {{ cfg.live_up ? `UP (${cfg.live_ipv4 || 'Đang hoạt động'})` : 'CHỜ SẴN SÀNG' }}
               </span>
               <button
                 type="button"
@@ -650,7 +671,7 @@ onMounted(() => {
                 <div class="mono font-bold text-sky-400 uppercase truncate">{{ cfg.proto }}</div>
               </div>
               <div class="min-w-0 bg-white/5 rounded p-1.5 border border-white/5">
-                <div class="text-gray-400 text-[10px] uppercase font-semibold">IPv4 Address</div>
+                <div class="text-gray-400 text-[10px] uppercase font-semibold">Địa chỉ IPv4</div>
                 <div class="mono font-bold text-gray-100 truncate">{{ cfg.live_ipv4 || cfg.ipaddr || 'DHCP Auto' }}</div>
               </div>
               <div class="min-w-0 bg-white/5 rounded p-1.5 border border-white/5">
@@ -688,8 +709,8 @@ onMounted(() => {
           <form v-else class="space-y-2.5 pt-1 text-xs" @submit.prevent="saveInterfaceConfig(cfg)">
             <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
               <div>
-                <label class="block text-[10px] text-gray-400 uppercase mb-1">Giao Thức (Protocol)</label>
-                <select v-model="cfg.proto" class="w-full pro-input mono">
+                <label class="block text-[10px] text-gray-400 uppercase mb-1">Giao Thức (Giao thức)</label>
+                <select v-model="cfg.proto" class="w-full pro-input mono" aria-label="Giao Thức (Giao thức)">
                   <option value="static">Static IP (IP Tĩnh)</option>
                   <option value="dhcp">DHCP Client (Nhận IP Tự Động)</option>
                   <option v-if="cfg.name === 'wan'" value="pppoe">PPPoE (Quay số nhà mạng)</option>
@@ -697,15 +718,15 @@ onMounted(() => {
               </div>
 
               <div>
-                <label class="block text-[10px] text-gray-400 uppercase mb-1">Physical Device</label>
-                <input v-model="cfg.device" type="text" class="w-full pro-input mono" placeholder="br-lan / wan / usb0" />
+                <label class="block text-[10px] text-gray-400 uppercase mb-1">Thiết bị vật lý</label>
+                <input v-model="cfg.device" type="text" class="w-full pro-input mono" placeholder="br-lan / wan / usb0" aria-label="Thiết bị vật lý" />
               </div>
 
               <div>
                 <label class="block text-[10px] text-gray-400 uppercase mb-1">MTU / Metric</label>
                 <div class="flex gap-1">
-                  <input v-model="cfg.mtu" type="text" class="w-1/2 pro-input mono" placeholder="1500" title="MTU" />
-                  <input v-model="cfg.metric" type="text" class="w-1/2 pro-input mono" placeholder="10" title="Route Metric" />
+                  <input v-model="cfg.mtu" type="text" class="w-1/2 pro-input mono" placeholder="1500" title="MTU" aria-label="MTU / Metric" />
+                  <input v-model="cfg.metric" type="text" class="w-1/2 pro-input mono" placeholder="10" title="Metric route" aria-label="MTU / Metric" />
                 </div>
               </div>
             </div>
@@ -713,28 +734,28 @@ onMounted(() => {
             <!-- Static IP Fields -->
             <div v-if="cfg.proto === 'static'" class="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div>
-                <label class="block text-[10px] text-gray-400 uppercase mb-1">IPv4 Address</label>
-                <input v-model="cfg.ipaddr" type="text" required class="w-full pro-input mono" placeholder="192.168.2.1" />
+                <label class="block text-[10px] text-gray-400 uppercase mb-1">Địa chỉ IPv4</label>
+                <input v-model="cfg.ipaddr" type="text" required class="w-full pro-input mono" placeholder="192.168.2.1" aria-label="Địa chỉ IPv4" />
               </div>
               <div>
-                <label class="block text-[10px] text-gray-400 uppercase mb-1">Subnet Mask</label>
-                <input v-model="cfg.netmask" type="text" required class="w-full pro-input mono" placeholder="255.255.255.0" />
+                <label class="block text-[10px] text-gray-400 uppercase mb-1">Subnet mask</label>
+                <input v-model="cfg.netmask" type="text" required class="w-full pro-input mono" placeholder="255.255.255.0" aria-label="Subnet mask" />
               </div>
               <div>
-                <label class="block text-[10px] text-gray-400 uppercase mb-1">IPv4 Gateway</label>
-                <input v-model="cfg.gateway" type="text" class="w-full pro-input mono" placeholder="VD: 192.168.1.1 (Tùy chọn)" />
+                <label class="block text-[10px] text-gray-400 uppercase mb-1">Gateway IPv4</label>
+                <input v-model="cfg.gateway" type="text" class="w-full pro-input mono" placeholder="VD: 192.168.1.1 (Tùy chọn)" aria-label="Gateway IPv4" />
               </div>
             </div>
 
             <!-- DHCP Optional Gateway Override -->
             <div v-else-if="cfg.proto === 'dhcp'" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
-                <label class="block text-[10px] text-gray-400 uppercase mb-1">Custom Gateway Override (Tùy chọn)</label>
-                <input v-model="cfg.gateway" type="text" class="w-full pro-input mono" placeholder="Để trống nhận tự động từ DHCP" />
+                <label class="block text-[10px] text-gray-400 uppercase mb-1">Ghi đè Gateway tùy chọn</label>
+                <input v-model="cfg.gateway" type="text" class="w-full pro-input mono" placeholder="Để trống nhận tự động từ DHCP" aria-label="Ghi đè Gateway tùy chọn" />
               </div>
               <div>
-                <label class="block text-[10px] text-gray-400 uppercase mb-1">MAC Address Clone (Tùy chọn)</label>
-                <input v-model="cfg.macaddr" type="text" class="w-full pro-input mono" placeholder="AA:BB:CC:DD:EE:FF" />
+                <label class="block text-[10px] text-gray-400 uppercase mb-1">Nhân bản địa chỉ MAC (tùy chọn)</label>
+                <input v-model="cfg.macaddr" type="text" class="w-full pro-input mono" placeholder="AA:BB:CC:DD:EE:FF" aria-label="Nhân bản địa chỉ MAC (tùy chọn)" />
               </div>
             </div>
 
@@ -742,18 +763,18 @@ onMounted(() => {
             <div v-else-if="cfg.proto === 'pppoe'" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label class="block text-[10px] text-gray-400 uppercase mb-1">Tài Khoản PPPoE (Username)</label>
-                <input v-model="cfg.username" type="text" required class="w-full pro-input mono" placeholder="Tài khoản nhà mạng…" />
+                <input v-model="cfg.username" type="text" required class="w-full pro-input mono" placeholder="Tài khoản nhà mạng…" aria-label="Tài Khoản PPPoE (Username)" />
               </div>
               <div>
                 <label class="block text-[10px] text-gray-400 uppercase mb-1">Mật Khẩu PPPoE (Password)</label>
-                <input v-model="cfg.password" type="password" class="w-full pro-input mono" placeholder="Mật khẩu…" />
+                <input v-model="cfg.password" type="password" class="w-full pro-input mono" placeholder="Mật khẩu…" aria-label="Mật Khẩu PPPoE (Password)" />
               </div>
             </div>
 
             <!-- Custom DNS Servers -->
             <div>
               <label class="block text-[10px] text-gray-400 uppercase mb-1">Custom DNS Servers (Cách nhau dấu cách)</label>
-              <input v-model="cfg.dns_string" type="text" class="w-full pro-input mono" placeholder="1.1.1.1 8.8.8.8" />
+              <input v-model="cfg.dns_string" type="text" class="w-full pro-input mono" placeholder="1.1.1.1 8.8.8.8" aria-label="Custom DNS Servers (Cách nhau dấu cách)" />
             </div>
 
             <!-- LAN DHCP Server Config -->
@@ -764,16 +785,16 @@ onMounted(() => {
               </label>
               <div v-if="cfg.dhcp_enabled" class="grid grid-cols-3 gap-2">
                 <div>
-                  <label class="block text-[10px] text-gray-400 uppercase mb-1">IP Bắt Đầu (Start)</label>
-                  <input v-model="cfg.dhcp_start" type="number" class="w-full pro-input mono" placeholder="100" />
+                  <label class="block text-[10px] text-gray-400 uppercase mb-1">IP Bắt Đầu (Khởi động)</label>
+                  <input v-model="cfg.dhcp_start" type="number" class="w-full pro-input mono" placeholder="100" aria-label="IP Bắt Đầu (Khởi động)" />
                 </div>
                 <div>
                   <label class="block text-[10px] text-gray-400 uppercase mb-1">Số Lượng IP (Limit)</label>
-                  <input v-model="cfg.dhcp_limit" type="number" class="w-full pro-input mono" placeholder="150" />
+                  <input v-model="cfg.dhcp_limit" type="number" class="w-full pro-input mono" placeholder="150" aria-label="Số Lượng IP (Limit)" />
                 </div>
                 <div>
                   <label class="block text-[10px] text-gray-400 uppercase mb-1">Thời Hạn (Lease Time)</label>
-                  <input v-model="cfg.dhcp_leasetime" type="text" class="w-full pro-input mono" placeholder="12h" />
+                  <input v-model="cfg.dhcp_leasetime" type="text" class="w-full pro-input mono" placeholder="12h" aria-label="Thời Hạn (Lease Time)" />
                 </div>
               </div>
             </div>
@@ -792,7 +813,7 @@ onMounted(() => {
     <!-- Live Network Interfaces Telemetry Table -->
     <div class="pro-card">
       <div class="pro-card-header">
-        <span class="pro-card-title">Live Network Interfaces (/proc/net/dev & Netifd)</span>
+        <span class="pro-card-title">Giao diện mạng trực tiếp (/proc/net/dev & Netifd)</span>
         <button type="button" class="btn-secondary text-[11px] py-1 min-w-[136px]" :disabled="loading" @click="loadNetworkDetails">
           {{ loading ? 'Refreshing…' : 'Refresh Telemetry ↻' }}
         </button>
@@ -802,14 +823,14 @@ onMounted(() => {
         <table class="pro-table">
           <thead>
             <tr>
-              <th>Interface</th>
-              <th>Type</th>
-              <th>Status</th>
-              <th>MAC Address</th>
-              <th>IPv4 Address</th>
-              <th>RX Total</th>
-              <th>TX Total</th>
-              <th>Live Rate</th>
+              <th>Giao diện</th>
+              <th>Loại</th>
+              <th>Trạng thái</th>
+              <th>Địa chỉ MAC</th>
+              <th>Địa chỉ IPv4</th>
+              <th>Tổng RX</th>
+              <th>Tổng TX</th>
+              <th>Tốc độ trực tiếp</th>
             </tr>
           </thead>
           <tbody>
@@ -840,7 +861,7 @@ onMounted(() => {
     <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
       <div class="pro-card">
         <div class="pro-card-header">
-          <span class="pro-card-title">ICMP Ping Diagnostic Tool</span>
+          <span class="pro-card-title">Công cụ chẩn đoán ICMP Ping</span>
         </div>
         <div class="space-y-2">
           <div class="flex items-center gap-2">
@@ -848,25 +869,24 @@ onMounted(() => {
               v-model="pingHost"
               type="text"
               class="pro-input flex-1 mono text-[12px]"
-              placeholder="Host or IP (e.g. 1.1.1.1 or google.com)"
-              @keyup.enter="runPing"
-            />
-            <select v-model="pingCount" class="pro-input mono text-[12px]">
-              <option :value="2">2 Pkts</option>
-              <option :value="4">4 Pkts</option>
-              <option :value="8">8 Pkts</option>
+              placeholder="Host hoặc IP (vd: 1.1.1.1 hoặc google.com)"
+              @keyup.enter="runPing" aria-label="Host hoặc IP (vd: 1.1.1.1 hoặc google.com)" />
+            <select v-model="pingCount" class="pro-input mono text-[12px]" aria-label="Số gói ping">
+              <option :value="2">2 gói</option>
+              <option :value="4">4 gói</option>
+              <option :value="8">8 gói</option>
             </select>
             <button type="button" :disabled="pingRunning" class="btn-primary text-[11.5px] min-w-[92px]" @click="runPing">
-              {{ pingRunning ? 'Pinging…' : 'Run Ping' }}
+              {{ pingRunning ? 'Đang ping…' : 'Chạy ping' }}
             </button>
           </div>
-          <pre class="bg-black/50 border border-white/5 rounded p-2 mono text-[10.5px] text-gray-300 h-32 overflow-y-auto leading-tight whitespace-pre-wrap">{{ pingOutput || 'Enter an IP or domain and click Run Ping.' }}</pre>
+          <pre class="bg-black/50 border border-white/5 rounded p-2 mono text-[10.5px] text-gray-300 h-32 overflow-y-auto leading-tight whitespace-pre-wrap">{{ pingOutput || 'Nhập IP hoặc tên miền rồi bấm Chạy ping.' }}</pre>
         </div>
       </div>
 
       <div class="pro-card">
         <div class="pro-card-header">
-          <span class="pro-card-title">DNS Lookup Tool (nslookup)</span>
+          <span class="pro-card-title">Công cụ tra cứu DNS (nslookup)</span>
         </div>
         <div class="space-y-2">
           <div class="flex items-center gap-2">
@@ -874,14 +894,13 @@ onMounted(() => {
               v-model="dnsQuery"
               type="text"
               class="pro-input flex-1 mono text-[12px]"
-              placeholder="Domain or IP (e.g. openwrt.org)"
-              @keyup.enter="runNslookup"
-            />
+              placeholder="Tên miền hoặc IP (vd: openwrt.org)"
+              @keyup.enter="runNslookup" aria-label="Tên miền hoặc IP (vd: openwrt.org)" />
             <button type="button" :disabled="dnsRunning" class="btn-primary text-[11.5px] min-w-[104px]" @click="runNslookup">
-              {{ dnsRunning ? 'Querying…' : 'Lookup DNS' }}
+              {{ dnsRunning ? 'Đang truy vấn…' : 'Tra cứu DNS' }}
             </button>
           </div>
-          <pre class="bg-black/50 border border-white/5 rounded p-2 mono text-[10.5px] text-gray-300 h-32 overflow-y-auto leading-tight whitespace-pre-wrap">{{ dnsOutput || 'Enter a domain or hostname and click Lookup DNS.' }}</pre>
+          <pre class="bg-black/50 border border-white/5 rounded p-2 mono text-[10.5px] text-gray-300 h-32 overflow-y-auto leading-tight whitespace-pre-wrap">{{ dnsOutput || 'Nhập tên miền hoặc host rồi bấm Tra cứu DNS.' }}</pre>
         </div>
       </div>
     </div>
@@ -890,21 +909,21 @@ onMounted(() => {
     <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
       <div class="pro-card">
         <div class="pro-card-header">
-          <span class="pro-card-title">Kernel IP Routing Table (ip route)</span>
+          <span class="pro-card-title">Bảng định tuyến IP (ip route)</span>
         </div>
         <div class="overflow-x-auto max-h-44">
           <table class="pro-table">
             <thead>
               <tr>
-                <th>Destination</th>
+                <th>Đích</th>
                 <th>Gateway</th>
-                <th>Device</th>
-                <th>Source IP</th>
+                <th>Thiết bị</th>
+                <th>IP nguồn</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="!routes.length">
-                <td colspan="4" class="text-center text-gray-500 py-3">No active routes</td>
+                <td colspan="4" class="text-center text-gray-500 py-3">Không có route đang hoạt động</td>
               </tr>
               <tr v-for="(r, idx) in routes" :key="idx">
                 <td class="mono text-sky-300">{{ r.destination }}</td>
@@ -919,21 +938,21 @@ onMounted(() => {
 
       <div class="pro-card">
         <div class="pro-card-header">
-          <span class="pro-card-title">ARP Neighbor Table (/proc/net/arp)</span>
+          <span class="pro-card-title">Bảng láng giềng ARP (/proc/net/arp)</span>
         </div>
         <div class="overflow-x-auto max-h-44">
           <table class="pro-table">
             <thead>
               <tr>
-                <th>IPv4 Address</th>
-                <th>MAC Address</th>
-                <th>Vendor OUI</th>
-                <th>Interface</th>
+                <th>Địa chỉ IPv4</th>
+                <th>Địa chỉ MAC</th>
+                <th>Nhà sản xuất (OUI)</th>
+                <th>Giao diện</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="!arpTable.length">
-                <td colspan="4" class="text-center text-gray-500 py-3">No ARP neighbors found</td>
+                <td colspan="4" class="text-center text-gray-500 py-3">Không tìm thấy láng giềng ARP</td>
               </tr>
               <tr v-for="a in arpTable" :key="a.ip + a.mac">
                 <td class="mono text-sky-300">{{ a.ip }}</td>

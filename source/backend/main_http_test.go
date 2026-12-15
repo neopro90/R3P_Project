@@ -2,6 +2,7 @@ package main
 
 import (
 	"compress/gzip"
+	"crypto/tls"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -120,4 +121,63 @@ func TestGzipMiddlewareAndSPACacheHeaders(t *testing.T) {
 	if got := rrAPI.Header().Get("Content-Encoding"); got != "gzip" {
 		t.Fatalf("expected gzip Content-Encoding for /api/v1/health, got %q", got)
 	}
+}
+
+func TestSecurityHeadersMiddleware(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handler := corsMiddleware(mux)
+
+	req := httptest.NewRequest(http.MethodGet, "https://router.lan/", nil)
+	req.TLS = &tls.ConnectionState{}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	headers := rec.Header()
+	if got := headers.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q", got)
+	}
+	if got := headers.Get("Referrer-Policy"); got != "same-origin" {
+		t.Fatalf("Referrer-Policy = %q", got)
+	}
+	if got := headers.Get("Permissions-Policy"); !strings.Contains(got, "camera=()") || !strings.Contains(got, "microphone=()") {
+		t.Fatalf("unexpected Permissions-Policy: %q", got)
+	}
+	if got := headers.Get("Strict-Transport-Security"); got != "max-age=31536000" {
+		t.Fatalf("HSTS over TLS = %q", got)
+	}
+	csp := headers.Get("Content-Security-Policy")
+	if !strings.Contains(csp, "default-src 'self'") || !strings.Contains(csp, "script-src 'self'") ||
+		!strings.Contains(csp, "connect-src 'self' https:") || !strings.Contains(csp, "object-src 'none'") {
+		t.Fatalf("unexpected CSP: %q", csp)
+	}
+	if strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
+		t.Fatalf("inline scripts must not be allowed: %q", csp)
+	}
+
+	httpReq := httptest.NewRequest(http.MethodGet, "http://router.lan/", nil)
+	httpRec := httptest.NewRecorder()
+	handler.ServeHTTP(httpRec, httpReq)
+	if got := httpRec.Header().Get("Strict-Transport-Security"); got != "" {
+		t.Fatalf("HSTS must only be sent over TLS, got %q", got)
+	}
+}
+
+func TestSSESubscriberLimit(t *testing.T) {
+	for i := 0; i < maxSSESubscribers; i++ {
+		if !tryAcquireSSESlot() {
+			t.Fatalf("expected SSE slot %d to be available", i)
+		}
+	}
+	if tryAcquireSSESlot() {
+		t.Fatal("SSE subscriber limit must reject connections beyond maxSSESubscribers")
+	}
+	for i := 0; i < maxSSESubscribers; i++ {
+		releaseSSESlot()
+	}
+	if !tryAcquireSSESlot() {
+		t.Fatal("SSE slot should be reusable after release")
+	}
+	releaseSSESlot()
 }

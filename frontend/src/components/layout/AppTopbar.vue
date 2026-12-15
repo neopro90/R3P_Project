@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useSystemStore } from '@/stores/system'
 import { useAuthStore } from '@/stores/auth'
-import { useUiPreferences, type HassThemeStyle } from '@/composables/useUiPreferences'
+import { useUiPreferences, type AccentColor, type HassThemeStyle, type ThemeMode } from '@/composables/useUiPreferences'
 import { copyToClipboard } from '@/composables/useClipboard'
 
 const route = useRoute()
@@ -31,11 +31,12 @@ const routeTitleKeys: Record<string, string> = {
   '/iot': 'title_iot',
   '/plugins': 'title_plugins',
   '/system': 'title_system',
+  '/sites': 'title_sites',
 }
 
 const currentTitle = computed(() => {
   const key = routeTitleKeys[route.path]
-  return key ? prefs.t(key) : 'R3P Home Server OS'
+  return key ? prefs.t(key) : 'R3P Home Server'
 })
 
 const wanModeLabel = computed(() => {
@@ -49,35 +50,87 @@ const wanModeLabel = computed(() => {
   return 'WAN'
 })
 
-const accentColors: Record<string, string> = {
-  blue: '#0284c7',
-  teal: '#0d9488',
-  purple: '#7c3aed',
-  green: '#059669',
-  orange: '#ea580c',
-}
-
-const currentAccentHex = computed(() => accentColors[prefs.state.accent] || '#0284c7')
-
-const hassThemes: Array<{ id: HassThemeStyle; icon: string; labelKey: string }> = [
-  { id: 'hass-classic', icon: '🏠', labelKey: 'hass_classic' },
-  { id: 'hass-mushroom', icon: '🍄', labelKey: 'hass_mushroom' },
-  { id: 'hass-neon', icon: '⚡', labelKey: 'hass_neon' },
-]
-
-const currentLangBadge = computed(() => {
-  const l = prefs.state.lang
-  if (l === 'cn') return 'CN'
-  if (l === 'en') return 'EN'
-  return 'VI'
+const internetAria = computed(() => {
+  const online = system.internet?.online
+  return `${prefs.t('recheck_net_tooltip')} · ${wanModeLabel.value}${online ? ' · ' + prefs.t('internet_online') : ' · ' + prefs.t('internet_offline')}`
 })
 
-function rotateLang() {
-  const cur = prefs.state.lang
-  if (cur === 'vi') prefs.setLang('en')
-  else if (cur === 'en') prefs.setLang('cn')
-  else prefs.setLang('vi')
+const themeOptions: Array<{ value: ThemeMode; label: string; icon: string }> = [
+  { value: 'dark', label: prefs.t('theme_dark'), icon: '🌙' },
+  { value: 'light', label: prefs.t('theme_light'), icon: '☀️' },
+  { value: 'system', label: 'Theo hệ thống', icon: '💻' },
+]
+
+const hassThemes: Array<{ id: HassThemeStyle; icon: string; label: string }> = [
+  { id: 'hass-classic', icon: '🏠', label: 'Cổ điển' },
+  { id: 'hass-mushroom', icon: '🍄', label: 'Mushroom' },
+  { id: 'hass-neon', icon: '⚡', label: 'Năng lượng' },
+]
+
+const accentOptions: Array<{ id: AccentColor; label: string; hex: string }> = [
+  { id: 'blue', label: 'Xanh dương', hex: '#0284c7' },
+  { id: 'teal', label: 'Xanh ngọc', hex: '#0d9488' },
+  { id: 'purple', label: 'Tím', hex: '#7c3aed' },
+  { id: 'green', label: 'Xanh lá', hex: '#059669' },
+  { id: 'orange', label: 'Cam', hex: '#ea580c' },
+]
+
+const showAppearance = ref(false)
+const showAccount = ref(false)
+const appearanceButton = ref<HTMLButtonElement | null>(null)
+const appearancePanel = ref<HTMLElement | null>(null)
+const accountButton = ref<HTMLButtonElement | null>(null)
+const accountPanel = ref<HTMLElement | null>(null)
+
+async function openAppearance() {
+  showAccount.value = false
+  showAppearance.value = !showAppearance.value
+  if (showAppearance.value) {
+    await nextTick()
+    appearancePanel.value?.querySelector<HTMLElement>('button')?.focus()
+  }
 }
+
+async function openAccount() {
+  showAppearance.value = false
+  showAccount.value = !showAccount.value
+  if (showAccount.value) {
+    await nextTick()
+    accountPanel.value?.querySelector<HTMLElement>('button')?.focus()
+  }
+}
+
+function closeMenus(returnFocus = false) {
+  const wasAppearance = showAppearance.value
+  const wasAccount = showAccount.value
+  showAppearance.value = false
+  showAccount.value = false
+  if (returnFocus) {
+    if (wasAppearance) appearanceButton.value?.focus()
+    else if (wasAccount) accountButton.value?.focus()
+  }
+}
+
+function handleDocumentClick(event: PointerEvent) {
+  if (!showAppearance.value && !showAccount.value) return
+  const target = event.target as Node
+  const insideAppearance = appearancePanel.value?.contains(target) || appearanceButton.value?.contains(target)
+  const insideAccount = accountPanel.value?.contains(target) || accountButton.value?.contains(target)
+  if (!insideAppearance) showAppearance.value = false
+  if (!insideAccount) showAccount.value = false
+}
+
+function handleKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && (showAppearance.value || showAccount.value)) {
+    event.preventDefault()
+    closeMenus(true)
+  }
+}
+
+watch(
+  () => route.path,
+  () => closeMenus(),
+)
 
 async function recheckInternet() {
   if (checkingNet.value) return
@@ -89,135 +142,236 @@ async function recheckInternet() {
   }
 }
 
+let copyTimer: ReturnType<typeof setTimeout> | null = null
 async function copyExternalIp() {
   const ip = system.internet?.external_ip
   if (!ip || ip === '—') return
   const ok = await copyToClipboard(ip)
   if (ok) {
     copiedIp.value = true
-    setTimeout(() => {
+    if (copyTimer) clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => {
       copiedIp.value = false
+      copyTimer = null
     }, 1500)
   }
 }
 
-function signOut() {
-  void auth.logout()
+async function signOut() {
+  closeMenus()
+  try {
+    await auth.logout()
+  } catch {
+    // auth store exposes the failure through `auth.error`; the UI still
+    // returns to login because the local session is cleared in finally.
+  }
 }
+
+onMounted(() => {
+  document.addEventListener('pointerdown', handleDocumentClick)
+  window.addEventListener('keydown', handleKeydown)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('pointerdown', handleDocumentClick)
+  window.removeEventListener('keydown', handleKeydown)
+  if (copyTimer) clearTimeout(copyTimer)
+})
 </script>
 
 <template>
-  <header class="h-14 lg:h-[72px] px-3 lg:px-5 bg-[#0d121e] border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0 select-none gap-2 lg:gap-3">
-    <!-- Breadcrumb / Title & Mobile Hamburger Button -->
-    <div class="flex items-center gap-2 lg:gap-3 min-w-0">
-      <!-- Hamburger Menu Button for Mobile 9:16 -->
+  <header class="app-topbar shrink-0 flex items-center gap-2 px-3 lg:px-5 select-none z-40">
+    <div class="flex min-w-0 flex-1 items-center gap-2 lg:gap-3">
       <button
         type="button"
-        class="lg:hidden p-1.5 rounded-lg bg-black/40 border border-white/10 text-gray-200 hover:text-white hover:bg-sky-500/20 hover:border-sky-500/40 transition shrink-0 cursor-pointer"
+        class="icon-button topbar-menu-toggle lg:hidden"
+        :aria-label="prefs.t('open_menu_tooltip')"
         :title="prefs.t('open_menu_tooltip')"
+        aria-controls="mobile-sidebar"
         @click="emit('openMobileSidebar')"
       >
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
         </svg>
       </button>
 
-      <span class="text-[13px] lg:text-[16px] font-bold text-sky-400 uppercase tracking-wider shrink-0 hidden sm:inline">R3P·SERVER</span>
-      <span class="text-[14px] lg:text-[17px] text-gray-500 shrink-0 hidden sm:inline">/</span>
-      <h1 class="text-[15px] lg:text-[21px] font-bold text-gray-100 truncate">{{ currentTitle }}</h1>
+      <router-link
+        to="/"
+        class="hidden md:flex items-center gap-2 shrink-0 no-underline rounded-lg"
+        aria-label="R3P Home Server · Trang chủ"
+      >
+        <span class="brand-mark" aria-hidden="true">R3P</span>
+        <span class="hidden xl:flex flex-col leading-tight">
+          <span class="text-[12.5px] font-bold" style="color: var(--text-primary)">R3P Home Server</span>
+          <span class="text-[10px] font-medium tracking-wide uppercase" style="color: var(--text-muted)">OpenWrt OS</span>
+        </span>
+      </router-link>
+      <span class="hidden md:inline text-sm" style="color: var(--text-faint)" aria-hidden="true">/</span>
+      <h1 class="min-w-0 flex-1 truncate text-[15px] sm:text-[17px] lg:text-[19px] font-bold" style="color: var(--text-primary)">
+        {{ currentTitle }}
+      </h1>
     </div>
 
-    <!-- Live Telemetry, Hass.io Style Switcher, Accent, Theme Toggle & 1-Click Language Switcher -->
-    <div class="flex items-center gap-1.5 lg:gap-2 text-[12px] lg:text-[13.5px] shrink-0">
-      <!-- 1. 3 Home Assistant (Hass.io) Theme Presets (Desktop & Tablet) -->
-      <div class="hidden md:flex items-center bg-black/25 border border-white/10 rounded-lg p-1 gap-1" :title="prefs.t('hass_tooltip')">
-        <button
-          v-for="ht in hassThemes"
-          :key="ht.id"
-          type="button"
-          class="px-2.5 py-1 lg:px-3 lg:py-1.5 rounded-lg text-xs lg:text-[13px] font-semibold transition flex items-center gap-1.5 cursor-pointer"
-          :class="prefs.state.hassStyle === ht.id
-            ? 'bg-sky-600 keep-white border border-sky-400/30 shadow-sm'
-            : 'text-gray-400 hover:text-gray-200'"
-          @click="prefs.setHassStyle(ht.id)"
-        >
-          <span>{{ ht.icon }}</span>
-          <span class="hidden xl:inline">{{ prefs.t(ht.labelKey) }}</span>
-        </button>
-      </div>
-
-      <!-- 1b. Accent Color Cyclable Chip -->
+    <div class="flex items-center gap-1.5 shrink-0">
+      <!-- WAN / Internet status -->
       <button
         type="button"
-        class="hidden sm:flex items-center justify-center p-1.5 lg:px-2.5 lg:py-1.5 rounded-lg bg-black/25 border border-white/10 hover:border-sky-500/40 transition cursor-pointer shrink-0"
-        :title="`${prefs.t('accent_tooltip')}: ${prefs.state.accent}`"
-        @click="prefs.cycleAccent()"
-      >
-        <span class="w-3.5 h-3.5 rounded-full border border-white/40 shadow-sm" :style="{ backgroundColor: currentAccentHex }"></span>
-      </button>
-
-      <!-- 2. 1-Click Light / Dark Mode Button -->
-      <button
-        type="button"
-        class="flex items-center justify-center gap-1.5 px-2.5 py-1 lg:px-3.5 lg:py-1.5 sm:min-w-[82px] rounded-lg bg-black/25 border border-white/10 hover:border-sky-500/40 text-gray-200 font-semibold transition cursor-pointer text-xs lg:text-[13px] shrink-0"
-        :title="prefs.t('theme_toggle_tooltip')"
-        @click="prefs.toggleTheme()"
-      >
-        <span>{{ prefs.state.theme === 'light' ? '☀️' : '🌙' }}</span>
-        <span class="hidden sm:inline">{{ prefs.state.theme === 'light' ? prefs.t('theme_light') : prefs.t('theme_dark') }}</span>
-      </button>
-
-      <!-- 3. Single 1-Click Rotating Language Button (VI ➔ EN ➔ CN ➔ VI) -->
-      <button
-        type="button"
-        class="badge badge-green px-2.5 py-1 lg:px-3.5 lg:py-1.5 min-w-[54px] justify-center rounded-lg text-xs lg:text-[13px] font-bold transition flex items-center gap-1 cursor-pointer shadow-sm shrink-0"
-        :title="prefs.t('lang_toggle_tooltip')"
-        @click="rotateLang"
-      >
-        <span>🌐</span>
-        <span>{{ currentLangBadge }}</span>
-      </button>
-
-      <!-- 4. Internet Status Badge -->
-      <button
-        type="button"
-        class="badge px-2.5 py-1 sm:min-w-[104px] justify-center rounded-md text-xs font-semibold cursor-pointer select-none transition shrink-0"
-        :class="system.internet?.online ? 'badge-green' : 'badge-red'"
-        :title="prefs.t('recheck_net_tooltip')"
+        class="inline-flex items-center gap-1.5 h-[38px] px-2.5 rounded-lg border text-xs font-semibold transition"
+        style="background: var(--bg-surface); border-color: var(--border-subtle); color: var(--text-secondary)"
+        :title="internetAria"
+        :aria-label="internetAria"
         :disabled="checkingNet"
         @click="recheckInternet"
       >
         <span
-          class="w-1.5 h-1.5 rounded-full shrink-0"
-          :class="checkingNet ? 'bg-sky-400 animate-ping' : (system.internet?.online ? 'bg-emerald-500' : 'bg-rose-500')"
+          class="w-2 h-2 rounded-full shrink-0"
+          :class="checkingNet ? 'bg-sky-400 animate-ping' : (system.internet?.online ? 'bg-emerald-400' : 'bg-rose-500')"
+          aria-hidden="true"
         ></span>
-        <span class="hidden sm:inline font-mono text-[11px] text-center">
+        <span class="hidden sm:inline max-w-[110px] truncate">
           {{ checkingNet ? prefs.t('checking') : wanModeLabel }}
         </span>
       </button>
 
-      <!-- External Public IP (Desktop) -->
+      <!-- Public IP (wide screens only) -->
       <button
+        v-if="system.internet?.external_ip && system.internet.external_ip !== '—'"
         type="button"
-        class="hidden xl:flex items-center justify-center gap-1.5 px-2.5 py-1 min-w-[148px] rounded-md bg-white/5 border border-white/10 text-gray-300 hover:border-sky-500/40 text-xs font-mono transition cursor-pointer shrink-0"
-        :title="system.internet?.isp ? `ISP: ${system.internet.isp}` : prefs.t('ext_ip')"
+        class="hidden xl:inline-flex items-center gap-1.5 h-[38px] px-2.5 rounded-lg border text-xs font-mono transition max-w-[190px]"
+        style="background: var(--bg-surface); border-color: var(--border-subtle); color: var(--text-secondary)"
+        :title="system.internet?.isp ? `Nhà mạng: ${system.internet.isp} · Bấm để sao chép IP công khai` : 'Bấm để sao chép IP công khai'"
+        aria-label="Sao chép địa chỉ IP công khai"
         @click="copyExternalIp"
       >
-        <span class="text-gray-400 shrink-0">IP:</span>
-        <span class="text-sky-500 font-semibold min-w-[108px] text-center truncate">
-          {{ copiedIp ? prefs.t('copied') : (system.internet?.external_ip || '—') }}
+        <span style="color: var(--text-muted)">IP</span>
+        <span class="truncate" style="color: var(--accent-info)">
+          {{ copiedIp ? prefs.t('copied') : system.internet.external_ip }}
         </span>
       </button>
 
-      <!-- 5. User Profile Menu -->
-      <button
-        type="button"
-        class="px-2 py-1 rounded-md bg-white/5 border border-white/10 text-gray-300 hover:text-rose-500 text-xs font-mono font-bold transition cursor-pointer"
-        :title="prefs.t('logout_tooltip')"
-        @click="signOut"
-      >
-        root ✕
-      </button>
+      <!-- Appearance popover -->
+      <div class="relative">
+        <button
+          ref="appearanceButton"
+          type="button"
+          class="icon-button"
+          aria-label="Giao diện: chủ đề, màu nhấn và kiểu hiển thị"
+          title="Giao diện"
+          aria-haspopup="dialog"
+          :aria-expanded="showAppearance"
+          aria-controls="appearance-panel"
+          @click="openAppearance"
+        >
+          <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 3a9 9 0 000 18h1.5a2.5 2.5 0 000-5H13a2 2 0 01-2-2V7a4 4 0 011-1z" />
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M7.5 10.5h.01M7.5 14h.01M10 7.5h.01M14.5 16.5h.01" />
+          </svg>
+        </button>
+
+        <div
+          v-if="showAppearance"
+          id="appearance-panel"
+          ref="appearancePanel"
+          class="app-popover"
+          role="dialog"
+          aria-label="Tùy chỉnh giao diện"
+        >
+          <div class="app-popover-section">
+            <span class="app-popover-label">Chế độ sáng / tối</span>
+            <div class="app-segment" role="group" aria-label="Chế độ màu">
+              <button
+                v-for="option in themeOptions"
+                :key="option.value"
+                type="button"
+                :aria-pressed="prefs.state.theme === option.value"
+                @click="prefs.setTheme(option.value)"
+              >
+                <span aria-hidden="true">{{ option.icon }}</span>
+                <span>{{ option.label }}</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="app-popover-section">
+            <span class="app-popover-label">Kiểu giao diện (Hass)</span>
+            <div class="app-preset flex flex-wrap gap-2" role="group" aria-label="Kiểu giao diện">
+              <button
+                v-for="theme in hassThemes"
+                :key="theme.id"
+                type="button"
+                :aria-pressed="prefs.state.hassStyle === theme.id"
+                @click="prefs.setHassStyle(theme.id)"
+              >
+                <span aria-hidden="true">{{ theme.icon }}</span>
+                <span>{{ theme.label }}</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="app-popover-section">
+            <span class="app-popover-label">Màu nhấn</span>
+            <div class="flex flex-wrap gap-3" role="group" aria-label="Màu nhấn">
+              <button
+                v-for="accent in accentOptions"
+                :key="accent.id"
+                type="button"
+                class="app-swatch"
+                :style="{ backgroundColor: accent.hex }"
+                :aria-label="`Màu nhấn: ${accent.label}`"
+                :title="accent.label"
+                :aria-pressed="prefs.state.accent === accent.id"
+                @click="prefs.setAccent(accent.id)"
+              ></button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Account popover -->
+      <div class="relative">
+        <button
+          ref="accountButton"
+          type="button"
+          class="icon-button gap-1.5 px-2.5"
+          aria-label="Tài khoản root: mở menu đăng xuất"
+          title="Tài khoản"
+          aria-haspopup="dialog"
+          :aria-expanded="showAccount"
+          aria-controls="account-panel"
+          @click="openAccount"
+        >
+          <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15.75 6.75a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.5 20.25a7.5 7.5 0 0115 0" />
+          </svg>
+          <span class="hidden sm:inline text-xs font-semibold">root</span>
+        </button>
+
+        <div
+          v-if="showAccount"
+          id="account-panel"
+          ref="accountPanel"
+          class="app-popover"
+          role="dialog"
+          aria-label="Tài khoản"
+        >
+          <div class="flex items-center gap-3">
+            <span class="brand-mark" aria-hidden="true">R</span>
+            <div class="min-w-0">
+              <div class="text-sm font-bold">root</div>
+              <div class="text-xs" style="color: var(--text-muted)">Quản trị viên · R3P Home Server</div>
+            </div>
+          </div>
+          <div class="app-popover-section">
+            <button
+              type="button"
+              class="btn-danger w-full justify-center"
+              @click="signOut"
+            >
+              Đăng xuất khỏi phiên hiện tại
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   </header>
 </template>

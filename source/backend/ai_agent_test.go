@@ -303,3 +303,85 @@ func TestPromptTokenOptimizationAndModelCooldown(t *testing.T) {
 	clearModelCooldown("gemini-3.1-flash-lite")
 	clearModelCooldown("gemini-3-flash-preview")
 }
+
+func TestAIExecutionSettingsDefaultsAndIndependence(t *testing.T) {
+	tmp := t.TempDir()
+	if err := initSettingsDBAt(filepath.Join(tmp, "r3p.db")); err != nil {
+		t.Fatal(err)
+	}
+	defer closeSettingsDB()
+	if err := settingsDBDelete(bucketSettings, "ai_config"); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := loadAIConfig()
+	if cfg.AutoExecute || cfg.AllowExec || cfg.TelegramAIEnabled {
+		t.Fatalf("AI execution defaults must all be false, got auto=%t allow=%t telegram=%t",
+			cfg.AutoExecute, cfg.AllowExec, cfg.TelegramAIEnabled)
+	}
+
+	autoTrue := true
+	allowFalse := false
+	applyAIExecutionSettings(&cfg, &autoTrue, &allowFalse)
+	if !cfg.AutoExecute || cfg.AllowExec {
+		t.Fatalf("expected AutoExecute=true and AllowExec=false independently, got %+v", cfg)
+	}
+	saveAIConfig(cfg)
+	loaded := loadAIConfig()
+	if !loaded.AutoExecute || loaded.AllowExec {
+		t.Fatalf("expected persisted independent gates (auto=true allow=false), got auto=%t allow=%t",
+			loaded.AutoExecute, loaded.AllowExec)
+	}
+	autoFalse := false
+	allowTrue := true
+	applyAIExecutionSettings(&loaded, &autoFalse, &allowTrue)
+	if loaded.AutoExecute || !loaded.AllowExec {
+		t.Fatalf("expected AutoExecute=false and AllowExec=true independently, got %+v", loaded)
+	}
+}
+
+func TestAIExecutionPolicyHelpers(t *testing.T) {
+	autoOnly := AIConfig{AutoExecute: true, AllowExec: false}
+	if !aiAutoExecutionAllowed(autoOnly, nil) || aiDirectExecutionAllowed(autoOnly, nil) {
+		t.Fatal("AutoExecute must allow LLM tool blocks but not direct ! commands")
+	}
+	directOnly := AIConfig{AutoExecute: false, AllowExec: true}
+	if aiAutoExecutionAllowed(directOnly, nil) || !aiDirectExecutionAllowed(directOnly, nil) {
+		t.Fatal("AllowExec must allow direct ! commands but not LLM tool blocks")
+	}
+	disabled := false
+	if aiAutoExecutionAllowed(autoOnly, &disabled) {
+		t.Fatal("a per-request execute=false must still be able to disable LLM tool blocks")
+	}
+	if !aiDirectExecutionAllowed(directOnly, &disabled) {
+		t.Fatal("the request execute flag (frontend AutoExecute) must not disable direct AllowExec commands")
+	}
+}
+
+func TestAIToolBlocksGateAllActions(t *testing.T) {
+	tmp := t.TempDir()
+	if err := initSettingsDBAt(filepath.Join(tmp, "r3p.db")); err != nil {
+		t.Fatal(err)
+	}
+	defer closeSettingsDB()
+	resetAIMemoryCaches()
+	before := len(loadAIMemories())
+
+	payload := `<memory_save>MEMORY_SENTINEL</memory_save>` +
+		`<download_url>https://example.com/video.mp4</download_url>` +
+		`<write_file path="/tmp/should-not-exist">body</write_file>` +
+		`<uci_set>system.@system[0].hostname=blocked</uci_set>` +
+		`<exec_cmd>touch /tmp/should-not-exist</exec_cmd>`
+	events, logs, outputs, cleaned := executeAIToolBlocks(payload, false)
+	if len(events) != 0 || len(logs) != 0 || len(outputs) != 0 {
+		t.Fatalf("expected every tool action to be gated when execution is disabled, got events=%d logs=%d outputs=%d",
+			len(events), len(logs), len(outputs))
+	}
+	if strings.Contains(cleaned, "memory_save") || strings.Contains(cleaned, "download_url") ||
+		strings.Contains(cleaned, "exec_cmd") {
+		t.Fatalf("tool markup should be stripped from the reply, got %q", cleaned)
+	}
+	if after := len(loadAIMemories()); after != before {
+		t.Fatalf("disabled AI execution must not mutate memory (before=%d after=%d)", before, after)
+	}
+}

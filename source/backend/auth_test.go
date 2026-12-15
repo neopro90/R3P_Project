@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"crypto/tls"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -138,8 +140,12 @@ func TestSameHostOrigin(t *testing.T) {
 		host   string
 		want   bool
 	}{
-		{"http://router.lan", "router.lan:8080", true},
-		{"https://192.168.1.1", "192.168.1.1:8080", true},
+		{"http://router.lan:8080", "router.lan:8080", true},
+		{"http://router.lan", "router.lan", true},
+		{"https://router.lan:443", "router.lan", true},
+		{"https://192.168.1.1:443", "192.168.1.1", true},
+		{"http://router.lan", "router.lan:8080", false},
+		{"https://192.168.1.1", "192.168.1.1:8080", false},
 		{"https://evil.example", "router.lan:8080", false},
 		{"null", "router.lan:8080", false},
 		{"http://router.lan.attacker", "router.lan:8080", false},
@@ -147,6 +153,39 @@ func TestSameHostOrigin(t *testing.T) {
 	} {
 		if got := sameHostOrigin(tc.origin, tc.host); got != tc.want {
 			t.Errorf("sameHostOrigin(%q, %q) = %t, want %t", tc.origin, tc.host, got, tc.want)
+		}
+	}
+}
+
+func TestSameOriginForRequestRequiresSchemeAndPort(t *testing.T) {
+	cases := []struct {
+		name   string
+		origin string
+		host   string
+		tls    bool
+		want   bool
+	}{
+		{"https matching port", "https://router.lan:8443", "router.lan:8443", true, true},
+		{"https implicit 443", "https://router.lan", "router.lan", true, true},
+		{"https origin without port vs 8443", "https://router.lan", "router.lan:8443", true, false},
+		{"https origin on 8443 vs implicit 443", "https://router.lan:8443", "router.lan", true, false},
+		{"http matching", "http://router.lan:8080", "router.lan:8080", false, true},
+		{"https origin on plaintext request", "https://router.lan:8443", "router.lan:8443", false, false},
+		{"http origin on TLS request", "http://router.lan:8443", "router.lan:8443", true, false},
+		{"different scheme/port same host", "https://router.lan:9443", "router.lan:8443", true, false},
+		{"null origin", "null", "router.lan:8443", true, false},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodGet, "http://router.lan/api/v1/private", nil)
+		req.Host = tc.host
+		if tc.tls {
+			req.TLS = &tls.ConnectionState{}
+		} else {
+			req.TLS = nil
+		}
+		if got := sameOriginForRequest(tc.origin, req); got != tc.want {
+			t.Errorf("%s: sameOriginForRequest(%q, host=%q, tls=%t) = %t, want %t",
+				tc.name, tc.origin, tc.host, tc.tls, got, tc.want)
 		}
 	}
 }
@@ -167,13 +206,13 @@ func TestCorsRejectsForeignOriginAndAllowsSameHostPreflight(t *testing.T) {
 	}
 
 	preflight := httptest.NewRequest(http.MethodOptions, "http://router.lan:8080/api/v1/test", nil)
-	preflight.Header.Set("Origin", "http://router.lan")
+	preflight.Header.Set("Origin", "http://router.lan:8080")
 	preflightResponse := httptest.NewRecorder()
 	handler.ServeHTTP(preflightResponse, preflight)
 	if preflightResponse.Code != http.StatusNoContent {
 		t.Fatalf("same-host preflight status = %d, want %d", preflightResponse.Code, http.StatusNoContent)
 	}
-	if got := preflightResponse.Header().Get("Access-Control-Allow-Origin"); got != "http://router.lan" {
+	if got := preflightResponse.Header().Get("Access-Control-Allow-Origin"); got != "http://router.lan:8080" {
 		t.Fatalf("allowed origin header = %q", got)
 	}
 	if got := preflightResponse.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
@@ -189,13 +228,13 @@ func TestUnauthenticatedResponseIncludesCorsHeaders(t *testing.T) {
 	}, "GET"))
 	handler := corsMiddleware(auth.middleware(mux))
 	request := httptest.NewRequest(http.MethodGet, "http://router.lan:8080/api/v1/private", nil)
-	request.Header.Set("Origin", "http://router.lan")
+	request.Header.Set("Origin", "http://router.lan:8080")
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want %d", response.Code, http.StatusUnauthorized)
 	}
-	if got := response.Header().Get("Access-Control-Allow-Origin"); got != "http://router.lan" {
+	if got := response.Header().Get("Access-Control-Allow-Origin"); got != "http://router.lan:8080" {
 		t.Fatalf("allow origin header = %q", got)
 	}
 }
@@ -344,5 +383,111 @@ func TestLoginRateLimitReturns429(t *testing.T) {
 	auth.handleSession(recoverRec, recoverReq)
 	if recoverRec.Code != http.StatusOK {
 		t.Fatalf("post-window recovery status = %d, want 200", recoverRec.Code)
+	}
+}
+
+func shadowFileWithPasswordForTest(t *testing.T, password string) string {
+	t.Helper()
+	hash := cryptSHA([]byte(password), "$5$testsalt$", sha256.New, 32, "$5$")
+	if !verifyCryptHash(password, hash) {
+		t.Fatalf("test shadow hash does not verify")
+	}
+	path := filepath.Join(t.TempDir(), "shadow")
+	if err := os.WriteFile(path, []byte("root:"+hash+":19000:0:99999:7:::\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestRemoteWeakRootPasswordBlockedButLANAndTokenAllowed(t *testing.T) {
+	auth := newAuthenticator("remote-api-token-value")
+	auth.shadowPath = shadowFileWithPasswordForTest(t, "root")
+
+	// A shipped default root password must not authenticate from a public
+	// address.
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/session", strings.NewReader(`{"username":"root","password":"root"}`))
+	req.RemoteAddr = "8.8.8.8:4000"
+	rec := httptest.NewRecorder()
+	auth.handleSession(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("remote default password status = %d, want 403; body=%s", rec.Code, rec.Body.String())
+	}
+	if body := strings.ToLower(rec.Body.String()); !strings.Contains(body, "lan") {
+		t.Fatalf("expected a clear LAN provisioning hint, got %s", rec.Body.String())
+	}
+
+	// LAN provisioning may still use the existing weak password so the admin
+	// can log in and replace it.
+	lanReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/session", strings.NewReader(`{"username":"root","password":"root"}`))
+	lanReq.RemoteAddr = "192.168.2.20:4000"
+	lanRec := httptest.NewRecorder()
+	auth.handleSession(lanRec, lanReq)
+	if lanRec.Code != http.StatusOK {
+		t.Fatalf("LAN default password status = %d, want 200; body=%s", lanRec.Code, lanRec.Body.String())
+	}
+	if !isLocalOrPrivateRemoteIP("127.0.0.1") || !isLocalOrPrivateRemoteIP("192.168.2.1") ||
+		!isLocalOrPrivateRemoteIP("10.0.0.1") || !isLocalOrPrivateRemoteIP("fd00::1") {
+		t.Fatal("expected loopback/private/ULA addresses to be treated as LAN")
+	}
+	if isLocalOrPrivateRemoteIP("8.8.8.8") || isLocalOrPrivateRemoteIP("203.0.113.5") ||
+		isLocalOrPrivateRemoteIP("not-an-ip") {
+		t.Fatal("expected public/unparseable addresses to be treated as remote")
+	}
+
+	// API-token login is never blocked by the weak password guard.
+	tokenReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/session", strings.NewReader(`{"token":"remote-api-token-value"}`))
+	tokenReq.RemoteAddr = "9.9.9.9:4000"
+	tokenRec := httptest.NewRecorder()
+	auth.handleSession(tokenRec, tokenReq)
+	if tokenRec.Code != http.StatusOK {
+		t.Fatalf("remote API-token login status = %d, want 200; body=%s", tokenRec.Code, tokenRec.Body.String())
+	}
+}
+
+func TestRemoteStrongRootPasswordAllowed(t *testing.T) {
+	auth := newAuthenticator("remote-api-token-value")
+	strong := "CorrectHorseBatteryStaple"
+	auth.shadowPath = shadowFileWithPasswordForTest(t, strong)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/session", strings.NewReader(`{"username":"root","password":"`+strong+`"}`))
+	req.RemoteAddr = "8.8.4.4:4000"
+	rec := httptest.NewRecorder()
+	auth.handleSession(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("remote strong password status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestInvalidateAllSessions(t *testing.T) {
+	auth := newAuthenticator("secret")
+	now := time.Now()
+	auth.sessions["s1"] = now.Add(time.Hour)
+	auth.sessions["s2"] = now.Add(time.Hour)
+	auth.invalidateAllSessions()
+	if len(auth.sessions) != 0 || auth.validSession("s1") {
+		t.Fatal("expected invalidateAllSessions to revoke every session")
+	}
+}
+
+func TestNewRootPasswordValidation(t *testing.T) {
+	for _, bad := range []string{"", "root", "short", "elevenchars", "bad'quote12345", "line\nbreak12345"} {
+		if err := validateNewRootPassword(bad); err == nil {
+			t.Errorf("expected weak/invalid password %q to be rejected", bad)
+		}
+	}
+	if err := validateNewRootPassword("twelvechars1"); err != nil {
+		t.Fatalf("expected 12-char safe password to be accepted: %v", err)
+	}
+	if !isWeakRootPassword("root") || !isWeakRootPassword("admin1234") {
+		t.Fatal("expected known default passwords to be flagged weak")
+	}
+	if isWeakRootPassword("CorrectHorseBatteryStaple") {
+		t.Fatal("strong password must not be flagged weak")
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/access/password", strings.NewReader(`{"password":"short"}`))
+	rec := httptest.NewRecorder()
+	handleAccessPassword(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("short password handler status = %d, want 400", rec.Code)
 	}
 }

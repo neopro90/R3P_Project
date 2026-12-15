@@ -23,18 +23,16 @@ async function submit() {
 </script>
 
 <template>
-  <main class="fixed inset-0 z-50 w-screen h-screen flex items-center justify-center p-4 bg-[#070a0f] overflow-y-auto">
+  <main class="fixed inset-0 z-50 w-screen h-screen flex items-center justify-center p-4 bg-[var(--bg-base)] overflow-y-auto">
     <!-- Card is strictly constrained to 380px via inline style & login-card class -->
     <div
-      class="pro-card login-card p-6 bg-[#0f1422] border border-white/10 rounded-2xl shadow-2xl shrink-0"
+      class="pro-card login-card p-6 bg-[var(--bg-card)] border border-white/10 rounded-2xl shadow-2xl shrink-0"
       style="max-width: 380px !important; width: 100% !important; margin: auto !important;"
     >
       <div class="flex items-center gap-3 mb-5 pb-4 border-b border-white/10">
-        <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-sky-600 to-cyan-400 flex items-center justify-center keep-white font-black text-base tracking-wider shadow-lg shrink-0">
-          R3
-        </div>
+        <span class="brand-mark !w-10 !h-10 !rounded-xl !text-sm" aria-hidden="true">R3P</span>
         <div class="min-w-0">
-          <h1 class="text-sm font-bold text-white tracking-wide truncate">R3P HOME SERVER OS</h1>
+          <h1 class="text-sm font-bold text-white tracking-wide truncate">R3P Home Server</h1>
           <p class="text-[11px] text-gray-400 truncate">{{ t('login_subtitle') }}</p>
         </div>
       </div>
@@ -64,6 +62,7 @@ async function submit() {
             v-model="password"
             type="password"
             autocomplete="current-password"
+            autofocus
             required
             class="w-full pro-input mono text-sm py-2 px-3"
           />
@@ -71,6 +70,13 @@ async function submit() {
 
         <p v-if="auth.error" role="alert" class="text-xs text-red-400 bg-red-500/10 border border-red-500/20 px-2.5 py-1.5 rounded">
           {{ auth.error }}
+        </p>
+        <p
+          v-if="auth.notice"
+          role="status"
+          class="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1.5 rounded"
+        >
+          {{ auth.notice }}
         </p>
 
         <button

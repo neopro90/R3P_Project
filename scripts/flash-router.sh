@@ -3,8 +3,9 @@
 # R3P — Safe Flash Procedure Script
 # Run from WSL or Linux, NOT from Windows PowerShell
 # Prerequisites:
-#   - Router accessible at 192.168.1.1 via SSH
-#   - sysupgrade .bin built and present in build/output/
+#   - Router accessible at $ROUTER_IP (default 192.168.1.1) via SSH
+#   - A non-baseline sysupgrade image under build/output/ (or pass an image
+#     path as the first argument)
 # ============================================================
 
 set -euo pipefail
@@ -16,22 +17,53 @@ log_error() { echo -e "${RED}[ERROR]${NC} $*"; }
 
 ROUTER_IP="${ROUTER_IP:-192.168.1.1}"
 ROUTER_USER="${ROUTER_USER:-root}"
-OUTPUT_DIR="/mnt/d/R3P_Project/build/output"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUTPUT_DIR="${R3P_OUTPUT_DIR:-$PROJECT_ROOT/build/output}"
+IMAGE_ARG="${1:-${R3P_FW_IMAGE:-}}"
 
 echo ""
 echo "╔═══════════════════════════════════════════╗"
-echo "║     R3P — Safe Flash Procedure v1.0      ║"
+echo "║     R3P — Safe Flash Procedure v1.1.37   ║"
 echo "╚═══════════════════════════════════════════╝"
 echo ""
 log_warn "THIS WILL FLASH YOUR ROUTER. PROCEED WITH CARE."
 echo ""
 
 # ---- Find firmware image ----
-SYSUPGRADE=$(ls "$OUTPUT_DIR"/*sysupgrade*.bin 2>/dev/null | head -1 || "")
-if [ -z "$SYSUPGRADE" ]; then
-    log_error "No sysupgrade .bin found in $OUTPUT_DIR"
-    log_error "Run build-r3p-v2.sh first"
+if [ -n "$IMAGE_ARG" ]; then
+    SYSUPGRADE="$IMAGE_ARG"
+else
+    # Newest non-baseline sysupgrade image by modification time. Baseline
+    # images lack the custom overlay and must not be selected implicitly.
+    SYSUPGRADE=$(find "$OUTPUT_DIR" -type f -name '*sysupgrade*.bin' \
+        ! -path '*/baseline-*/*' -printf '%T@ %p\n' 2>/dev/null \
+        | sort -nr | head -n 1 | cut -d' ' -f2- || true)
+fi
+if [ -z "$SYSUPGRADE" ] || [ ! -f "$SYSUPGRADE" ]; then
+    log_error "No non-baseline sysupgrade .bin found in $OUTPUT_DIR"
+    log_error "Build a custom image first (scripts/build-custom.sh) or pass the image path as the first argument."
     exit 1
+fi
+SYSUPGRADE="$(cd "$(dirname "$SYSUPGRADE")" && pwd)/$(basename "$SYSUPGRADE")"
+IMAGE_DIR="$(dirname "$SYSUPGRADE")"
+IMAGE_NAME="$(basename "$SYSUPGRADE")"
+
+# ---- Verify artifact checksum ----
+if [ -f "$IMAGE_DIR/sha256sums" ]; then
+    log_info "Verifying checksum against $IMAGE_DIR/sha256sums ..."
+    if ! (cd "$IMAGE_DIR" && sha256sum --check --ignore-missing sha256sums); then
+        log_error "SHA-256 verification failed for $IMAGE_NAME"
+        exit 1
+    fi
+else
+    log_warn "No sha256sums file beside $IMAGE_NAME"
+    if [ "${ALLOW_UNVERIFIED_IMAGE:-0}" != "1" ]; then
+        log_error "Refusing to flash an unverified image. Set ALLOW_UNVERIFIED_IMAGE=1 only after manual verification."
+        exit 1
+    fi
+fi
+if [ -e "$SYSUPGRADE.sig" ]; then
+    log_warn "A detached signature exists beside the image ($IMAGE_NAME.sig), but this local flash script does not verify it. For signed OTA, use the router updater."
 fi
 
 log_info "Firmware: $SYSUPGRADE"
@@ -90,8 +122,9 @@ fi
 
 echo ""
 log_warn "=== FINAL WARNING ==="
-log_warn "About to flash: $(basename $SYSUPGRADE)"
+log_warn "About to flash: $IMAGE_NAME"
 log_warn "Router: $ROUTER_IP"
+log_warn "This uses sysupgrade -n and will ERASE the current configuration."
 log_warn "The router will reboot. SSH session will drop."
 echo ""
 echo -n "Type 'FLASH' to confirm: "
@@ -105,13 +138,25 @@ log_info "Upload complete ✅"
 
 # ---- Flash ----
 log_info "Starting sysupgrade (router will reboot in ~90 seconds)..."
-ssh "$ROUTER_USER@$ROUTER_IP" 'sysupgrade -v -n /tmp/firmware.bin' || true
+set +e
+ssh "$ROUTER_USER@$ROUTER_IP" 'sysupgrade -v -n /tmp/firmware.bin'
+FLASH_RC=$?
+set -e
+if [ "$FLASH_RC" -ne 0 ] && [ "$FLASH_RC" -ne 255 ]; then
+    log_error "sysupgrade failed on the router (ssh exit $FLASH_RC); aborting before the reboot wait."
+    exit 1
+fi
+if [ "$FLASH_RC" -eq 255 ]; then
+    log_warn "SSH connection dropped (expected while the router reboots); verifying the router returns before reporting success."
+fi
 
 log_info "Waiting for router to come back online..."
 sleep 30
+ROUTER_ONLINE=0
 for i in $(seq 1 20); do
     if ping -c 1 "$ROUTER_IP" &>/dev/null; then
         log_info "Router is back online after $((30 + i*5)) seconds ✅"
+        ROUTER_ONLINE=1
         sleep 5
         break
     fi
@@ -119,10 +164,17 @@ for i in $(seq 1 20); do
     echo -n "."
 done
 echo ""
+if [ "$ROUTER_ONLINE" -ne 1 ]; then
+    log_error "Router did not come back online within the wait window; flash status is unknown. Do not retry blindly."
+    exit 1
+fi
 
 # ---- Post-flash verification ----
 log_info "Running post-flash verification..."
-bash "$(dirname "${BASH_SOURCE[0]}")/post-flash-check.sh" || log_warn "Some checks failed — review above"
+if ! bash "$(dirname "${BASH_SOURCE[0]}")/post-flash-check.sh"; then
+    log_error "Post-flash verification failed; investigate before treating this as a successful flash."
+    exit 1
+fi
 
 echo ""
 echo "╔═══════════════════════════════════════════╗"

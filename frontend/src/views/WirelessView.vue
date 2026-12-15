@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { apiRequest } from '@/services/api'
 import { useSystemStore } from '@/stores/system'
 import { useUiPreferences } from '@/composables/useUiPreferences'
+import { confirmAction } from '@/composables/useConfirm'
 
 const systemStore = useSystemStore()
 const { t } = useUiPreferences()
@@ -111,12 +112,17 @@ async function loadSavedNetworks() {
       savedNetworks.value = res.networks
     }
   } catch (e) {
-    console.warn(e)
+    notice.value = 'Không tải được danh sách mạng Wi-Fi đã lưu: ' + (e as Error).message
   }
 }
 
 async function forgetSavedNetwork(ssid: string) {
-  if (!confirm(`Bạn có chắc chắn muốn QUÊN mạng Wi-Fi "${ssid}" và xóa mật khẩu đã lưu?`)) return
+  if (!(await confirmAction({
+    title: 'Quên mạng Wi-Fi',
+    message: `Bạn có chắc chắn muốn QUÊN mạng Wi-Fi "${ssid}" và xóa mật khẩu đã lưu?`,
+    confirmLabel: 'Quên mạng',
+    danger: true,
+  }))) return
   notice.value = `Đang quên mạng "${ssid}"...`
   try {
     const res = await apiRequest<{ networks: SavedWifiNetwork[]; message: string }>('/wireless/saved/forget', {
@@ -268,6 +274,12 @@ async function saveAndConnectClient() {
 }
 
 async function disconnectClient() {
+  if (!(await confirmAction({
+    title: 'Ngắt Wi-Fi Client',
+    message: 'Ngắt kết nối thu Wi-Fi (WWAN)? Router sẽ quay lại dùng cổng WAN hiện tại và có thể mất Internet tạm thời.',
+    confirmLabel: 'Ngắt kết nối',
+    danger: true,
+  }))) return
   connectingClient.value = true
   notice.value = 'Đang ngắt kết nối Wi-Fi Client (WWAN)…'
   try {
@@ -282,7 +294,16 @@ async function disconnectClient() {
   }
 }
 
-async function saveRadio(r: RadioInfo) {
+async function saveRadio(r: RadioInfo, skipDisableConfirm = false) {
+  if (!skipDisableConfirm && !r.enabled) {
+    const confirmed = await confirmAction({
+      title: 'Tắt phát sóng Wi-Fi',
+      message: `Tắt phát sóng ${r.band} (${r.ssid})? Tất cả thiết bị đang kết nối qua băng tần này sẽ mất kết nối.`,
+      confirmLabel: 'Tắt phát sóng',
+      danger: true,
+    })
+    if (!confirmed) return
+  }
   savingDevice.value = r.device
   notice.value = null
   try {
@@ -312,11 +333,26 @@ async function saveRadio(r: RadioInfo) {
 }
 
 async function toggleRadioEnabled(r: RadioInfo) {
+  if (r.enabled) {
+    const confirmed = await confirmAction({
+      title: 'Tắt phát sóng Wi-Fi',
+      message: `Tắt phát sóng ${r.band} (${r.ssid})? Tất cả thiết bị đang kết nối qua băng tần này sẽ mất kết nối.`,
+      confirmLabel: 'Tắt phát sóng',
+      danger: true,
+    })
+    if (!confirmed) return
+  }
   r.enabled = !r.enabled
-  await saveRadio(r)
+  await saveRadio(r, true)
 }
 
 async function restartWifi() {
+  if (!(await confirmAction({
+    title: 'Khởi động lại Wi-Fi',
+    message: 'Khởi động lại toàn bộ radio Wi-Fi và hostapd? Các thiết bị đang kết nối sẽ mất mạng trong vài giây.',
+    confirmLabel: 'Khởi động lại',
+    danger: true,
+  }))) return
   restarting.value = true
   notice.value = 'Reloading wireless driver & hostapd…'
   try {
@@ -337,21 +373,21 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto p-3 space-y-3 bg-[#080b11]">
+  <div class="view-shell h-full overflow-y-auto p-3 space-y-3 bg-[var(--bg-base)]">
     <!-- Floating Non-Shifting Notice Toast -->
     <div
       v-if="notice"
       class="r3p-toast"
       :class="notice.includes('Lỗi') || notice.includes('thất bại') || notice.includes('failed') || notice.includes('Error') ? 'r3p-toast-error' : 'r3p-toast-info'"
-    >
+     role="status" aria-live="polite">
       <span class="r3p-toast-text">{{ notice }}</span>
       <button type="button" class="text-xs opacity-80 hover:opacity-100 px-1 cursor-pointer" @click="notice = null">✕</button>
     </div>
 
     <!-- Top Wireless Action Bar -->
-    <div class="flex flex-wrap items-center justify-between gap-2 bg-[#0d1322] border border-white/10 rounded px-3 py-1.5">
+    <div class="flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-surface)] border border-white/10 rounded px-3 py-1.5">
       <div class="flex items-center gap-2 text-[11.5px] min-w-0">
-        <span class="font-semibold text-gray-200 truncate">{{ t('wifi_banner') }}</span>
+        <span class="font-semibold text-gray-200">{{ t('wifi_banner') }}</span>
       </div>
       <div class="flex items-center gap-2 shrink-0">
         <button type="button" class="btn-secondary text-[11px] py-1 min-w-[118px]" :disabled="loading" @click="loadWireless">
@@ -366,21 +402,21 @@ onMounted(() => {
     <!-- Wireless Client / Repeater (Thu Wi-Fi Truy Cập Internet) -->
     <div class="pro-card border border-sky-500/30">
       <div class="pro-card-header flex-wrap">
-        <div class="flex items-center gap-2 min-w-0">
+        <div class="flex flex-wrap items-center gap-2 min-w-0">
           <span
             class="w-2.5 h-2.5 rounded-full shrink-0"
             :class="clientStatus.connected ? 'bg-emerald-400 animate-pulse' : clientStatus.enabled ? 'bg-amber-400' : 'bg-gray-500'"
           ></span>
-          <span class="pro-card-title truncate">Thu Wi-Fi Làm Internet (STA Client · WWAN)</span>
+        <span class="pro-card-title">Thu Wi-Fi Làm Internet (STA Client · WWAN)</span>
           <span
             class="badge text-[10px]"
             :class="clientStatus.connected ? 'badge-green' : clientStatus.enabled ? 'badge-orange' : 'badge-gray'"
           >
-            {{ clientStatus.connected ? `CONNECTED (${clientStatus.ip_address})` : clientStatus.enabled ? 'ASSOCIATING…' : 'CLIENT OFF' }}
+            {{ clientStatus.connected ? `CONNECTED (${clientStatus.ip_address})` : clientStatus.enabled ? 'ASSOCIATING…' : 'CLIENT TẮT' }}
           </span>
         </div>
 
-        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+        <div class="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
           <button
             type="button"
             class="btn-primary text-[11px] py-0.5 px-3"
@@ -393,7 +429,7 @@ onMounted(() => {
             type="button"
             class="btn-secondary text-[11px] py-0.5 px-2.5"
             @click="showClientForm = !showClientForm"
-          >
+           :aria-expanded="showClientForm">
             {{ showClientForm ? '✕ Đóng Khung Nhập' : '+ Nhập Thủ Công' }}
           </button>
           <button
@@ -411,23 +447,23 @@ onMounted(() => {
       <!-- Current WWAN Status Summary -->
       <div class="grid grid-cols-2 md:grid-cols-5 gap-2 text-xs mb-2">
         <div class="p-2 rounded bg-black/30 border border-white/5">
-          <div class="text-[10px] text-gray-400 font-bold uppercase tracking-wider">Upstream SSID</div>
+          <div class="text-[10px] text-gray-400 font-bold uppercase tracking-wider">SSID nguồn</div>
           <div class="mono font-bold text-sky-300 text-xs truncate mt-0.5">{{ clientStatus.ssid || 'Chưa cấu hình' }}</div>
         </div>
         <div class="p-2 rounded bg-black/30 border border-white/5">
-          <div class="text-[10px] text-gray-400 font-bold uppercase tracking-wider">Radio / Band</div>
+          <div class="text-[10px] text-gray-400 font-bold uppercase tracking-wider">Radio / Băng tần</div>
           <div class="mono text-gray-200 font-semibold text-xs mt-0.5">{{ clientStatus.configured ? `${clientStatus.band} (${clientStatus.device})` : '—' }}</div>
         </div>
         <div class="p-2 rounded bg-black/30 border border-white/5">
-          <div class="text-[10px] text-gray-400 font-bold uppercase tracking-wider">WWAN Local IP</div>
+          <div class="text-[10px] text-gray-400 font-bold uppercase tracking-wider">IP cục bộ WWAN</div>
           <div class="mono text-emerald-400 font-bold text-xs mt-0.5">{{ clientStatus.ip_address || 'DHCP Waiting' }}</div>
         </div>
         <div class="p-2 rounded bg-black/30 border border-white/5">
-          <div class="text-[10px] text-gray-400 font-bold uppercase tracking-wider">Signal / RSSI</div>
+          <div class="text-[10px] text-gray-400 font-bold uppercase tracking-wider">Tín hiệu / RSSI</div>
           <div class="mono text-gray-200 font-semibold text-xs mt-0.5">{{ clientStatus.signal_dbm || '—' }}</div>
         </div>
         <div class="p-2 rounded bg-black/30 border border-white/5">
-          <div class="text-[10px] text-gray-400 font-bold uppercase tracking-wider">Security</div>
+          <div class="text-[10px] text-gray-400 font-bold uppercase tracking-wider">Bảo mật</div>
           <div class="mono text-purple-300 uppercase font-bold text-xs mt-0.5">{{ clientStatus.encryption || '—' }}</div>
         </div>
       </div>
@@ -435,7 +471,7 @@ onMounted(() => {
       <!-- Connect to Upstream Wi-Fi Form -->
       <form
         v-if="showClientForm"
-        class="p-3 rounded-lg bg-[#0d1526] border border-sky-500/40 space-y-2.5 text-[12px] mb-3"
+        class="p-3 rounded-lg bg-[var(--bg-surface)] border border-sky-500/40 space-y-2.5 text-[12px] mb-3"
         @submit.prevent="saveAndConnectClient"
       >
         <div class="flex items-center justify-between">
@@ -445,18 +481,18 @@ onMounted(() => {
         <div class="grid grid-cols-1 md:grid-cols-4 gap-2.5">
           <div>
             <label class="block text-[10px] text-gray-400 uppercase mb-1">Băng Tần Thu (Radio)</label>
-            <select v-model="clientForm.device" class="w-full pro-input mono">
+            <select v-model="clientForm.device" class="w-full pro-input mono" aria-label="Băng Tần Thu (Radio)">
               <option value="radio0">2.4 GHz (radio0)</option>
               <option value="radio1">5 GHz (radio1)</option>
             </select>
           </div>
           <div>
             <label class="block text-[10px] text-gray-400 uppercase mb-1">Tên Wi-Fi Cần Thu (SSID)</label>
-            <input v-model="clientForm.ssid" type="text" required class="w-full pro-input mono" placeholder="Nhập tên Wi-Fi gốc…" />
+            <input v-model="clientForm.ssid" type="text" required class="w-full pro-input mono" placeholder="Nhập tên Wi-Fi gốc…" aria-label="Tên Wi-Fi Cần Thu (SSID)" />
           </div>
           <div>
             <label class="block text-[10px] text-gray-400 uppercase mb-1">Chuẩn Bảo Mật</label>
-            <select v-model="clientForm.encryption" class="w-full pro-input mono">
+            <select v-model="clientForm.encryption" class="w-full pro-input mono" aria-label="Chuẩn Bảo Mật">
               <option value="psk2">WPA2-PSK (Phổ biến nhất)</option>
               <option value="psk-mixed">WPA/WPA2 Mixed</option>
               <option value="sae-mixed">WPA2/WPA3 Mixed</option>
@@ -467,8 +503,8 @@ onMounted(() => {
           <div v-if="clientForm.encryption !== 'none'">
             <label class="block text-[10px] text-gray-400 uppercase mb-1">Mật Khẩu Wi-Fi Gốc</label>
             <div class="flex items-center gap-1.5">
-              <input v-model="clientForm.key" :type="showClientKey ? 'text' : 'password'" class="w-full pro-input mono" placeholder="Nhập mật khẩu Wi-Fi…" />
-              <button type="button" class="btn-secondary text-[10.5px] py-1.5 px-2 shrink-0" @click="showClientKey = !showClientKey">
+              <input v-model="clientForm.key" :type="showClientKey ? 'text' : 'password'" class="w-full pro-input mono" placeholder="Nhập mật khẩu Wi-Fi…" aria-label="Mật Khẩu Wi-Fi Gốc" />
+              <button type="button" class="btn-secondary text-[10.5px] py-1.5 px-2 shrink-0" @click="showClientKey = !showClientKey" :aria-expanded="showClientKey">
                 {{ showClientKey ? 'Ẩn' : 'Hiện' }}
               </button>
             </div>
@@ -479,26 +515,26 @@ onMounted(() => {
         <div class="grid grid-cols-1 md:grid-cols-5 gap-2.5 pt-2 border-t border-white/10">
           <div>
             <label class="block text-[10px] text-gray-400 uppercase mb-1">Chế Độ Nhận IP (WWAN)</label>
-            <select v-model="clientForm.proto" class="w-full pro-input mono">
+            <select v-model="clientForm.proto" class="w-full pro-input mono" aria-label="Chế Độ Nhận IP (WWAN)">
               <option value="dhcp">DHCP (Nhận IP & Gateway Tự Động)</option>
               <option value="static">Static IP (Tự đặt IP & Gateway)</option>
             </select>
           </div>
           <div v-if="clientForm.proto === 'static'">
-            <label class="block text-[10px] text-gray-400 uppercase mb-1">WWAN IPv4 Address</label>
-            <input v-model="clientForm.ipaddr" type="text" class="w-full pro-input mono" placeholder="192.168.1.150" />
+            <label class="block text-[10px] text-gray-400 uppercase mb-1">WWAN Địa chỉ IPv4</label>
+            <input v-model="clientForm.ipaddr" type="text" class="w-full pro-input mono" placeholder="192.168.1.150" aria-label="WWAN Địa chỉ IPv4" />
           </div>
           <div v-if="clientForm.proto === 'static'">
-            <label class="block text-[10px] text-gray-400 uppercase mb-1">Subnet Mask</label>
-            <input v-model="clientForm.netmask" type="text" class="w-full pro-input mono" placeholder="255.255.255.0" />
+            <label class="block text-[10px] text-gray-400 uppercase mb-1">Subnet mask</label>
+            <input v-model="clientForm.netmask" type="text" class="w-full pro-input mono" placeholder="255.255.255.0" aria-label="Subnet mask" />
           </div>
           <div>
             <label class="block text-[10px] text-gray-400 uppercase mb-1">IP Gateway (Tùy chọn)</label>
-            <input v-model="clientForm.gateway" type="text" class="w-full pro-input mono" placeholder="VD: 192.168.1.1 (Auto nếu trống)" />
+            <input v-model="clientForm.gateway" type="text" class="w-full pro-input mono" placeholder="VD: 192.168.1.1 (Auto nếu trống)" aria-label="IP Gateway (Tùy chọn)" />
           </div>
           <div>
             <label class="block text-[10px] text-gray-400 uppercase mb-1">DNS Servers</label>
-            <input v-model="clientForm.dns" type="text" class="w-full pro-input mono" placeholder="1.1.1.1 8.8.8.8" />
+            <input v-model="clientForm.dns" type="text" class="w-full pro-input mono" placeholder="1.1.1.1 8.8.8.8" aria-label="DNS Servers" />
           </div>
         </div>
         <div class="flex justify-end gap-2 pt-1">
@@ -642,11 +678,11 @@ onMounted(() => {
         <div class="pro-card-header">
           <div class="flex items-center gap-2 min-w-0">
             <span class="w-2.5 h-2.5 rounded-full shrink-0" :class="r.enabled ? 'bg-emerald-400' : 'bg-amber-400'"></span>
-            <span class="pro-card-title truncate">{{ r.band }} AP · {{ r.chip }}</span>
+        <span class="pro-card-title">{{ r.band }} AP · {{ r.chip }}</span>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
             <span :class="r.enabled ? 'badge badge-green' : 'badge badge-orange'" class="text-[10px]">
-              {{ r.enabled ? 'BROADCASTING' : 'DISABLED' }}
+              {{ r.enabled ? 'ĐANG PHÁT SÓNG' : 'ĐANG TẮT' }}
             </span>
             <button
               type="button"
@@ -666,14 +702,14 @@ onMounted(() => {
               <div class="mono font-bold text-sky-400 text-[13px] truncate mt-0.5">{{ r.ssid }}</div>
             </div>
             <div class="bg-black/30 border border-white/5 rounded p-2">
-              <div class="text-[10px] text-gray-400 uppercase font-semibold">Bảo Mật (Encryption)</div>
+              <div class="text-[10px] text-gray-400 uppercase font-semibold">Bảo Mật (Mã hoá)</div>
               <div class="mono font-bold text-emerald-400 uppercase text-xs truncate mt-0.5">{{ r.encryption }}</div>
             </div>
           </div>
 
           <div class="grid grid-cols-3 gap-2">
             <div class="bg-black/30 border border-white/5 rounded p-1.5">
-              <div class="text-[10px] text-gray-400 uppercase font-semibold">Kênh (Channel)</div>
+              <div class="text-[10px] text-gray-400 uppercase font-semibold">Kênh (Kênh)</div>
               <div class="mono font-semibold text-gray-100 text-xs mt-0.5">CH {{ r.channel }} ({{ r.htmode }})</div>
             </div>
             <div class="bg-black/30 border border-white/5 rounded p-1.5">
@@ -694,7 +730,7 @@ onMounted(() => {
               :disabled="savingDevice === r.device"
               @click="toggleRadioEnabled(r)"
             >
-              {{ r.enabled ? 'Tắt Phát Sóng (Disable AP)' : 'Bật Phát Sóng (Enable AP)' }}
+              {{ r.enabled ? 'Tắt Phát Sóng (Tắt AP)' : 'Bật Phát Sóng (Bật AP)' }}
             </button>
           </div>
         </div>
@@ -703,52 +739,52 @@ onMounted(() => {
         <form v-else class="space-y-2.5 text-[12px]" @submit.prevent="saveRadio(r)">
           <div class="grid grid-cols-2 gap-2">
             <div>
-              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">SSID Name</label>
-              <input v-model="r.ssid" type="text" required class="w-full pro-input mono" />
+              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Tên SSID</label>
+              <input v-model="r.ssid" type="text" required class="w-full pro-input mono" aria-label="Tên SSID" />
             </div>
             <div>
-              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Radio State</label>
-              <select v-model="r.enabled" class="w-full pro-input">
-                <option :value="true">Enabled (Broadcast ON)</option>
-                <option :value="false">Disabled (Radio OFF)</option>
+              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Trạng thái radio</label>
+              <select v-model="r.enabled" class="w-full pro-input" aria-label="Trạng thái radio">
+                <option :value="true">Bật (phát sóng)</option>
+                <option :value="false">Tắt (radio tắt)</option>
               </select>
             </div>
           </div>
 
           <div class="grid grid-cols-3 gap-2">
             <div>
-              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Channel</label>
-              <input v-model="r.channel" type="text" class="w-full pro-input mono" placeholder="auto, 1, 6, 36, 149" />
+              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Kênh</label>
+              <input v-model="r.channel" type="text" class="w-full pro-input mono" placeholder="auto, 1, 6, 36, 149" aria-label="Kênh" />
             </div>
             <div>
-              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">HT Mode</label>
-              <select v-model="r.htmode" class="w-full pro-input mono">
+              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Chế độ HT</label>
+              <select v-model="r.htmode" class="w-full pro-input mono" aria-label="Chế độ HT">
                 <option value="HT20">HT20 (20MHz)</option>
                 <option value="HT40">HT40 (40MHz)</option>
                 <option v-if="r.device === 'radio1'" value="VHT80">VHT80 (80MHz AC)</option>
               </select>
             </div>
             <div>
-              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">TX Power (dBm)</label>
-              <input v-model="r.txpower" type="number" min="5" max="23" class="w-full pro-input mono" />
+              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Công suất phát (dBm)</label>
+              <input v-model="r.txpower" type="number" min="5" max="23" class="w-full pro-input mono" aria-label="Công suất phát (dBm)" />
             </div>
           </div>
 
           <div class="grid grid-cols-2 gap-2">
             <div>
-              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Encryption</label>
-              <select v-model="r.encryption" class="w-full pro-input mono">
-                <option value="none">Open (No Password)</option>
+              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Mã hoá</label>
+              <select v-model="r.encryption" class="w-full pro-input mono" aria-label="Mã hoá">
+                <option value="none">Mở (không mật khẩu)</option>
                 <option value="psk2">WPA2-PSK (CCMP)</option>
                 <option value="psk-mixed">WPA/WPA2 Mixed</option>
                 <option value="sae-mixed">WPA2/WPA3 Mixed</option>
               </select>
             </div>
             <div v-if="r.encryption !== 'none'">
-              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Wi-Fi Password (min 8 chars · giữ •••• để giữ nguyên)</label>
+              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Mật khẩu Wi-Fi (tối thiểu 8 ký tự · giữ nguyên để không đổi)</label>
               <div class="flex items-center gap-1.5">
-                <input v-model="r.key" :type="showApKey ? 'text' : 'password'" minlength="4" class="w-full pro-input mono" placeholder="Nhập mật khẩu mới hoặc giữ nguyên" />
-                <button type="button" class="btn-secondary text-[10.5px] py-1.5 px-2 shrink-0" @click="showApKey = !showApKey">
+                <input v-model="r.key" :type="showApKey ? 'text' : 'password'" minlength="4" class="w-full pro-input mono" placeholder="Nhập mật khẩu mới hoặc giữ nguyên" aria-label="Mật khẩu Wi-Fi (tối thiểu 8 ký tự · giữ nguyên để không đổi)" />
+                <button type="button" class="btn-secondary text-[10.5px] py-1.5 px-2 shrink-0" @click="showApKey = !showApKey" :aria-expanded="showApKey">
                   {{ showApKey ? 'Ẩn' : 'Hiện' }}
                 </button>
               </div>
@@ -756,11 +792,9 @@ onMounted(() => {
           </div>
 
           <div class="pt-2 border-t border-white/5 flex justify-end gap-2">
-            <button type="button" class="btn-secondary text-[11px]" @click="editingRadio = null">
-              Cancel
-            </button>
+            <button type="button" class="btn-secondary text-[11px]" @click="editingRadio = null"> Hủy </button>
             <button type="submit" class="btn-primary text-[11px]" :disabled="savingDevice === r.device">
-              {{ savingDevice === r.device ? 'Saving & Reloading…' : 'Save & Apply to Router' }}
+              {{ savingDevice === r.device ? 'Saving & Reloading…' : 'Lưu & Apply to Router' }}
             </button>
           </div>
         </form>
@@ -770,26 +804,24 @@ onMounted(() => {
     <!-- Connected Wireless Stations -->
     <div class="pro-card">
       <div class="pro-card-header">
-        <span class="pro-card-title">Connected Wireless Stations ({{ stations.length }})</span>
+        <span class="pro-card-title">Thiết bị Wi-Fi đang kết nối ({{ stations.length }})</span>
       </div>
 
       <div class="overflow-x-auto">
         <table class="pro-table">
           <thead>
             <tr>
-              <th>Hostname</th>
-              <th>IP Address</th>
-              <th>MAC Address</th>
-              <th>Interface / Band</th>
-              <th>Signal RSSI</th>
-              <th>PHY Bitrate</th>
+              <th>Tên máy</th>
+              <th>Địa chỉ IP</th>
+              <th>Địa chỉ MAC</th>
+              <th>Giao diện / Băng tần</th>
+              <th>Cường độ tín hiệu (RSSI)</th>
+              <th>Tốc độ PHY</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="!stations.length">
-              <td colspan="6" class="text-center text-gray-500 py-4">
-                No wireless stations currently associated. Enable a radio above to accept Wi-Fi clients.
-              </td>
+              <td colspan="6" class="text-center text-gray-500 py-4"> Chưa có thiết bị Wi-Fi nào kết nối. Hãy bật một radio ở trên để nhận thiết bị. </td>
             </tr>
             <tr v-for="c in stations" :key="c.mac">
               <td class="font-medium text-gray-200">{{ c.hostname }}</td>

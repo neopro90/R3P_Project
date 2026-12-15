@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { apiRequest } from '@/services/api'
 import { useSystemStore } from '@/stores/system'
 import { useUiPreferences } from '@/composables/useUiPreferences'
+import { confirmAction } from '@/composables/useConfirm'
 
 const system = useSystemStore()
 const { t } = useUiPreferences()
@@ -126,6 +127,12 @@ async function toggleRedirect(r: RedirectItem) {
 }
 
 async function deleteRedirect(id: string) {
+  if (!(await confirmAction({
+    title: 'Xóa quy tắc chuyển tiếp',
+    message: 'Xóa quy tắc chuyển tiếp cổng (DNAT) này? Dịch vụ bên trong sẽ không còn truy cập được từ WAN.',
+    confirmLabel: 'Xóa quy tắc',
+    danger: true,
+  }))) return
   try {
     await apiRequest(`/firewall/redirect?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
     showNotice('Port forward deleted!')
@@ -165,6 +172,12 @@ async function toggleRule(r: RuleItem) {
 }
 
 async function deleteRule(id: string) {
+  if (!(await confirmAction({
+    title: 'Xóa luật tường lửa',
+    message: 'Xóa luật lưu lượng này khỏi cấu hình tường lửa?',
+    confirmLabel: 'Xóa luật',
+    danger: true,
+  }))) return
   try {
     await apiRequest(`/firewall/rule?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
     showNotice('Traffic rule deleted!')
@@ -180,28 +193,28 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto p-3 space-y-3 bg-[#080b11]">
+  <div class="view-shell h-full overflow-y-auto p-3 space-y-3 bg-[var(--bg-base)]">
     <!-- Firewall Overview Stats -->
     <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
       <div class="p-2 rounded bg-black/40 border border-white/5 space-y-0.5">
         <div class="text-[10px] text-gray-400 font-bold uppercase tracking-wider">{{ t('fw_engine') }}</div>
         <div class="mono text-sm font-bold text-sky-400">nftables (fw4)</div>
-        <div class="text-[10px] text-gray-500 truncate">Live UCI /etc/config/firewall</div>
+        <div class="text-[10px] text-gray-500 truncate">UCI trực tiếp: /etc/config/firewall</div>
       </div>
       <div class="p-2 rounded bg-black/40 border border-white/5 space-y-0.5">
         <div class="text-[10px] text-gray-400 font-bold uppercase tracking-wider">{{ t('fw_syn_flood') }}</div>
-        <div class="mono text-sm font-bold text-emerald-400">{{ defaults.syn_flood === '1' ? 'ENABLED' : 'DISABLED' }}</div>
-        <div class="text-[10px] text-gray-500 truncate">Default Input: {{ defaults.input || 'REJECT' }}</div>
+        <div class="mono text-sm font-bold text-emerald-400">{{ defaults.syn_flood === '1' ? 'ĐANG BẬT' : 'ĐANG TẮT' }}</div>
+        <div class="text-[10px] text-gray-500 truncate">Chính sách vào mặc định: {{ defaults.input || 'REJECT' }}</div>
       </div>
       <div class="p-2 rounded bg-black/40 border border-white/5 space-y-0.5">
         <div class="text-[10px] text-gray-400 font-bold uppercase tracking-wider">{{ t('fw_conntrack') }}</div>
         <div class="mono text-sm font-bold text-purple-400">{{ conntrackCount }} / {{ conntrackMax }}</div>
-        <div class="text-[10px] text-gray-500 truncate">nf_conntrack active sessions</div>
+        <div class="text-[10px] text-gray-500 truncate">Phiên nf_conntrack đang hoạt động</div>
       </div>
       <div class="p-2 rounded bg-black/40 border border-white/5 space-y-0.5">
         <div class="text-[10px] text-gray-400 font-bold uppercase tracking-wider">{{ t('fw_rules_redirects') }}</div>
-        <div class="mono text-sm font-bold text-amber-400">{{ rules.length }} Rules · {{ redirects.length }} DNAT</div>
-        <div class="text-[10px] text-gray-500 truncate">{{ zones.length }} Active Security Zones</div>
+        <div class="mono text-sm font-bold text-amber-400">{{ rules.length }} Luật · {{ redirects.length }} DNAT</div>
+        <div class="text-[10px] text-gray-500 truncate">{{ zones.length }} Vùng bảo mật đang hoạt động</div>
       </div>
     </div>
 
@@ -209,7 +222,7 @@ onMounted(() => {
       v-if="notice"
       class="r3p-toast"
       :class="notice.includes('Error') ? 'r3p-toast-error' : 'r3p-toast-success'"
-    >
+     role="status" aria-live="polite">
       <span class="r3p-toast-text">{{ notice }}</span>
       <button type="button" class="text-xs opacity-80 hover:opacity-100 px-1 cursor-pointer" @click="notice = null">✕</button>
     </div>
@@ -217,19 +230,19 @@ onMounted(() => {
     <!-- Zones Overview -->
     <div class="pro-card">
       <div class="pro-card-header">
-        <span class="pro-card-title">Firewall Security Zones (UCI)</span>
+        <span class="pro-card-title">Vùng bảo mật tường lửa (UCI)</span>
         <button type="button" class="btn-secondary text-[11px] py-1 min-w-[92px]" :disabled="loading" @click="loadFirewall">
-          {{ loading ? 'Loading…' : 'Refresh ↻' }}
+          {{ loading ? 'Đang tải…' : 'Làm mới ↻' }}
         </button>
       </div>
       <div class="overflow-x-auto">
         <table class="pro-table">
           <thead>
             <tr>
-              <th>Zone Name</th>
-              <th>Input Policy</th>
-              <th>Output Policy</th>
-              <th>Forward Policy</th>
+              <th>Tên vùng</th>
+              <th>Chính sách vào</th>
+              <th>Chính sách ra</th>
+              <th>Chính sách chuyển tiếp</th>
               <th>Masquerading (NAT)</th>
               <th>MSS Clamping</th>
             </tr>
@@ -240,8 +253,8 @@ onMounted(() => {
               <td><span :class="z.input === 'ACCEPT' ? 'badge badge-green' : 'badge badge-red'">{{ z.input }}</span></td>
               <td><span class="badge badge-green">{{ z.output }}</span></td>
               <td><span :class="z.forward === 'ACCEPT' ? 'badge badge-green' : 'badge badge-red'">{{ z.forward }}</span></td>
-              <td><span :class="z.masq ? 'badge badge-blue' : 'badge badge-gray'">{{ z.masq ? 'ENABLED (SNAT)' : 'OFF' }}</span></td>
-              <td><span :class="z.mtu_fix ? 'badge badge-purple' : 'badge badge-gray'">{{ z.mtu_fix ? 'MTU FIX ON' : 'OFF' }}</span></td>
+              <td><span :class="z.masq ? 'badge badge-blue' : 'badge badge-gray'">{{ z.masq ? 'ĐANG BẬT (SNAT)' : 'TẮT' }}</span></td>
+              <td><span :class="z.mtu_fix ? 'badge badge-purple' : 'badge badge-gray'">{{ z.mtu_fix ? 'MTU FIX BẬT' : 'TẮT' }}</span></td>
             </tr>
           </tbody>
         </table>
@@ -251,58 +264,56 @@ onMounted(() => {
     <!-- Port Forwarding Rules (DNAT) -->
     <div class="pro-card">
       <div class="pro-card-header">
-        <span class="pro-card-title">Port Forwarding / DNAT Redirections ({{ redirects.length }})</span>
-        <button type="button" class="btn-primary text-[12px] py-1 px-3 min-w-[146px]" @click="showAddRedirect = !showAddRedirect">
-          {{ showAddRedirect ? '✕ Cancel' : '+ Add Port Forward' }}
+        <span class="pro-card-title">Chuyển tiếp cổng / DNAT ({{ redirects.length }})</span>
+        <button type="button" class="btn-primary text-[12px] py-1 px-3 min-w-[146px]" @click="showAddRedirect = !showAddRedirect" :aria-expanded="showAddRedirect">
+          {{ showAddRedirect ? '✕ Hủy' : '+ Thêm chuyển tiếp cổng' }}
         </button>
       </div>
 
       <!-- Add Redirect Form -->
       <form v-if="showAddRedirect" class="mb-3 p-3 rounded-lg bg-black/40 border border-sky-500/30 grid grid-cols-1 sm:grid-cols-6 gap-2.5 items-end text-xs" @submit.prevent="addRedirect">
         <div>
-          <label class="block text-[12px] text-gray-300 font-semibold uppercase mb-1">Rule Name</label>
-          <input v-model="newRedir.name" type="text" required class="w-full pro-input" placeholder="e.g. Web-Server" />
+          <label class="block text-[12px] text-gray-300 font-semibold uppercase mb-1">Tên quy tắc</label>
+          <input v-model="newRedir.name" type="text" required class="w-full pro-input" placeholder="e.g. Web-Server" aria-label="Tên quy tắc" />
         </div>
         <div>
-          <label class="block text-[12px] text-gray-300 font-semibold uppercase mb-1">Protocol</label>
-          <select v-model="newRedir.proto" class="w-full pro-input mono">
+          <label class="block text-[12px] text-gray-300 font-semibold uppercase mb-1">Giao thức</label>
+          <select v-model="newRedir.proto" class="w-full pro-input mono" aria-label="Giao thức">
             <option value="tcp">TCP</option>
             <option value="udp">UDP</option>
             <option value="tcp udp">TCP + UDP</option>
           </select>
         </div>
         <div>
-          <label class="block text-[12px] text-gray-300 font-semibold uppercase mb-1">WAN Port (Range)</label>
-          <input v-model="newRedir.src_dport" type="text" required class="w-full pro-input mono" placeholder="8080 hoặc 8000-8010" />
+          <label class="block text-[12px] text-gray-300 font-semibold uppercase mb-1">Cổng WAN (dải)</label>
+          <input v-model="newRedir.src_dport" type="text" required class="w-full pro-input mono" placeholder="8080 hoặc 8000-8010" aria-label="Cổng WAN (dải)" />
         </div>
         <div>
-          <label class="block text-[12px] text-gray-300 font-semibold uppercase mb-1">LAN Target IP</label>
-          <input v-model="newRedir.dest_ip" type="text" required class="w-full pro-input mono" :placeholder="defaultLanDest" />
+          <label class="block text-[12px] text-gray-300 font-semibold uppercase mb-1">IP đích LAN</label>
+          <input v-model="newRedir.dest_ip" type="text" required class="w-full pro-input mono" :placeholder="defaultLanDest" aria-label="IP đích LAN" />
         </div>
         <div>
-          <label class="block text-[12px] text-gray-300 font-semibold uppercase mb-1">LAN Port</label>
-          <input v-model="newRedir.dest_port" type="text" class="w-full pro-input mono" placeholder="80 hoặc 8000-8010" />
+          <label class="block text-[12px] text-gray-300 font-semibold uppercase mb-1">Cổng LAN</label>
+          <input v-model="newRedir.dest_port" type="text" class="w-full pro-input mono" placeholder="80 hoặc 8000-8010" aria-label="Cổng LAN" />
         </div>
-        <button type="submit" class="btn-primary justify-center py-2 text-[12.5px] font-bold">Save DNAT</button>
+        <button type="submit" class="btn-primary justify-center py-2 text-[12.5px] font-bold">Lưu DNAT</button>
       </form>
 
       <div class="overflow-x-auto">
         <table class="pro-table">
           <thead>
             <tr>
-              <th>Name</th>
-              <th>Protocol</th>
-              <th>WAN Port</th>
-              <th>Internal Target</th>
-              <th>State</th>
-              <th>Actions</th>
+              <th>Tên</th>
+              <th>Giao thức</th>
+              <th>Cổng WAN</th>
+              <th>Đích nội bộ</th>
+              <th>Trạng thái</th>
+              <th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="!redirects.length">
-              <td colspan="6" class="text-center text-gray-400 py-4 font-medium">
-                No port forwarding rules configured. Click "+ Add Port Forward" to expose an internal service.
-              </td>
+              <td colspan="6" class="text-center text-gray-400 py-4 font-medium"> Chưa có quy tắc chuyển tiếp cổng nào. Bấm "+ Thêm chuyển tiếp cổng" để mở dịch vụ nội bộ. </td>
             </tr>
             <tr v-for="pf in redirects" :key="pf.id">
               <td class="font-semibold text-gray-100 text-xs">{{ pf.name || pf.id }}</td>
@@ -311,17 +322,15 @@ onMounted(() => {
               <td class="mono text-gray-200 text-xs">{{ pf.dest_ip }}:{{ pf.dest_port || pf.src_dport }}</td>
               <td>
                 <span :class="pf.enabled ? 'badge badge-green' : 'badge badge-gray'" class="text-[10px]">
-                  {{ pf.enabled ? 'ACTIVE' : 'DISABLED' }}
+                  {{ pf.enabled ? 'ĐANG HOẠT ĐỘNG' : 'ĐANG TẮT' }}
                 </span>
               </td>
               <td>
                 <div class="flex items-center gap-1.5">
                   <button type="button" class="btn-secondary text-[10px] py-0.5 px-2 min-w-[58px] cursor-pointer" @click="toggleRedirect(pf)">
-                    {{ pf.enabled ? 'Disable' : 'Enable' }}
+                    {{ pf.enabled ? 'Tắt' : 'Bật' }}
                   </button>
-                  <button type="button" class="btn-danger text-[10px] py-0.5 px-2 cursor-pointer" @click="deleteRedirect(pf.id)">
-                    Delete
-                  </button>
+                  <button type="button" class="btn-danger text-[10px] py-0.5 px-2 cursor-pointer" @click="deleteRedirect(pf.id)"> Xóa </button>
                 </div>
               </td>
             </tr>
@@ -333,28 +342,28 @@ onMounted(() => {
     <!-- Traffic Rules Table -->
     <div class="pro-card">
       <div class="pro-card-header">
-        <span class="pro-card-title">Firewall Traffic Rules ({{ rules.length }})</span>
-        <button type="button" class="btn-primary text-[11px] min-w-[138px]" @click="showAddRule = !showAddRule">
-          {{ showAddRule ? '✕ Cancel' : '+ Add Traffic Rule' }}
+        <span class="pro-card-title">Luật lưu lượng tường lửa ({{ rules.length }})</span>
+        <button type="button" class="btn-primary text-[11px] min-w-[138px]" @click="showAddRule = !showAddRule" :aria-expanded="showAddRule">
+          {{ showAddRule ? '✕ Hủy' : '+ Thêm luật lưu lượng' }}
         </button>
       </div>
 
       <!-- Add Traffic Rule Form -->
       <form v-if="showAddRule" class="mb-3 p-2.5 rounded bg-black/40 border border-sky-500/30 grid grid-cols-1 sm:grid-cols-6 gap-2 items-end" @submit.prevent="addRule">
         <div>
-          <label class="block text-[10px] text-gray-400 uppercase mb-1">Rule Name</label>
-          <input v-model="newRule.name" type="text" required class="w-full pro-input" placeholder="e.g. Allow-WireGuard" />
+          <label class="block text-[10px] text-gray-400 uppercase mb-1">Tên quy tắc</label>
+          <input v-model="newRule.name" type="text" required class="w-full pro-input" placeholder="e.g. Allow-WireGuard" aria-label="Tên quy tắc" />
         </div>
         <div>
-          <label class="block text-[10px] text-gray-400 uppercase mb-1">Source Zone</label>
-          <select v-model="newRule.src" class="w-full pro-input mono">
+          <label class="block text-[10px] text-gray-400 uppercase mb-1">Vùng nguồn</label>
+          <select v-model="newRule.src" class="w-full pro-input mono" aria-label="Vùng nguồn">
             <option value="wan">WAN</option>
             <option value="lan">LAN</option>
           </select>
         </div>
         <div>
-          <label class="block text-[10px] text-gray-400 uppercase mb-1">Protocol</label>
-          <select v-model="newRule.proto" class="w-full pro-input mono">
+          <label class="block text-[10px] text-gray-400 uppercase mb-1">Giao thức</label>
+          <select v-model="newRule.proto" class="w-full pro-input mono" aria-label="Giao thức">
             <option value="tcp">TCP</option>
             <option value="udp">UDP</option>
             <option value="icmp">ICMP</option>
@@ -362,31 +371,31 @@ onMounted(() => {
           </select>
         </div>
         <div>
-          <label class="block text-[10px] text-gray-400 uppercase mb-1">Dest Port</label>
-          <input v-model="newRule.dest_port" type="text" class="w-full pro-input mono" placeholder="51820" />
+          <label class="block text-[10px] text-gray-400 uppercase mb-1">Cổng đích</label>
+          <input v-model="newRule.dest_port" type="text" class="w-full pro-input mono" placeholder="51820" aria-label="Cổng đích" />
         </div>
         <div>
-          <label class="block text-[10px] text-gray-400 uppercase mb-1">Action Target</label>
-          <select v-model="newRule.target" class="w-full pro-input mono">
+          <label class="block text-[10px] text-gray-400 uppercase mb-1">Hành động</label>
+          <select v-model="newRule.target" class="w-full pro-input mono" aria-label="Hành động">
             <option value="ACCEPT">ACCEPT</option>
             <option value="DROP">DROP</option>
             <option value="REJECT">REJECT</option>
           </select>
         </div>
-        <button type="submit" class="btn-primary justify-center py-1.5">Save Rule</button>
+        <button type="submit" class="btn-primary justify-center py-1.5">Lưu luật</button>
       </form>
 
       <div class="overflow-x-auto max-h-64">
         <table class="pro-table">
           <thead>
             <tr>
-              <th>Rule Name</th>
-              <th>Source</th>
-              <th>Protocol</th>
-              <th>Port</th>
-              <th>Target</th>
-              <th>State</th>
-              <th>Actions</th>
+              <th>Tên quy tắc</th>
+              <th>Nguồn</th>
+              <th>Giao thức</th>
+              <th>Cổng</th>
+              <th>Hành động</th>
+              <th>Trạng thái</th>
+              <th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -402,17 +411,15 @@ onMounted(() => {
               </td>
               <td>
                 <span :class="r.enabled ? 'badge badge-blue' : 'badge badge-gray'">
-                  {{ r.enabled ? 'ENABLED' : 'OFF' }}
+                  {{ r.enabled ? 'ĐANG BẬT' : 'TẮT' }}
                 </span>
               </td>
               <td>
                 <div class="flex items-center gap-1.5">
                   <button type="button" class="btn-secondary text-[10px] py-0.5 px-2 min-w-[58px]" @click="toggleRule(r)">
-                    {{ r.enabled ? 'Disable' : 'Enable' }}
+                    {{ r.enabled ? 'Tắt' : 'Bật' }}
                   </button>
-                  <button type="button" class="btn-danger text-[10px] py-0.5 px-2" @click="deleteRule(r.id)">
-                    Delete
-                  </button>
+                  <button type="button" class="btn-danger text-[10px] py-0.5 px-2" @click="deleteRule(r.id)"> Xóa </button>
                 </div>
               </td>
             </tr>

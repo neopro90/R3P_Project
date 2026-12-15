@@ -4,6 +4,8 @@ import { useSystemStore } from '@/stores/system'
 import { useNetworkStore } from '@/stores/network'
 import { apiRequest } from '@/services/api'
 import { useUiPreferences } from '@/composables/useUiPreferences'
+import { confirmAction } from '@/composables/useConfirm'
+import { extractAdblockSummary } from '@/utils/r3p'
 
 const system = useSystemStore()
 const network = useNetworkStore()
@@ -45,20 +47,10 @@ const volumes = ref<DiskVolume[]>([])
 const recentLogs = ref<string[]>([])
 const clearingLogs = ref(false)
 
-interface AdblockStats {
-  analyzed: number
-  trackers: number
-  video_ads: number
-  blocked: number
-}
-
-const adStats = ref<AdblockStats>({
-  analyzed: 0,
-  trackers: 0,
-  video_ads: 0,
-  blocked: 0,
-})
 const adblockEnabled = ref(false)
+const adblockRules = ref(0)
+const adblockBlocked = ref(0)
+const dashboardError = ref('')
 
 const idleTimeoutMins = ref(10)
 const settingStandby = ref(false)
@@ -66,9 +58,9 @@ const settingStandby = ref(false)
 const cpuTempItem = computed(() => {
   return system.temperatures.find(t => t.zone === 'soc') || {
     zone: 'soc',
-    type: 'CPU / Bo Mạch (MT7621)',
+    type: 'CPU / Bo mạch',
     temp_celsius: system.temp || 0,
-    status: 'Bình Thường',
+    status: '—',
   }
 })
 
@@ -77,6 +69,13 @@ const diskTempItem = computed(() => {
 })
 
 async function triggerStandbyNow() {
+  const confirmed = await confirmAction({
+    title: 'Cho ổ cứng USB nghỉ',
+    message: 'Ổ cứng USB sẽ chuyển sang chế độ nghỉ. Các bản ghi đang chạy có thể bị ảnh hưởng. Tiếp tục?',
+    confirmLabel: 'Cho nghỉ',
+    danger: true,
+  })
+  if (!confirmed) return
   settingStandby.value = true
   try {
     const res = await apiRequest<{ message: string }>('/usb/standby', {
@@ -124,7 +123,13 @@ async function fetchIdleTimeout() {
 }
 
 const clearLogs = async () => {
-  if (!confirm('Xóa sạch bộ đệm nhật ký hệ thống (logread & dmesg)?')) return
+  const confirmed = await confirmAction({
+    title: 'Xóa nhật ký hệ thống',
+    message: 'Xóa sạch toàn bộ bộ đệm nhật ký hệ thống (logread & dmesg)? Thao tác này không thể hoàn tác.',
+    confirmLabel: 'Xóa log',
+    danger: true,
+  })
+  if (!confirmed) return
   clearingLogs.value = true
   try {
     await apiRequest('/logs', { method: 'DELETE' })
@@ -237,10 +242,11 @@ function generateAreaPath(data: number[], maxVal = 100, width = 300, height = 46
 async function refreshDashboard(silent = false) {
   if (silent && document.hidden) return
   if (!silent) loading.value = true
+  dashboardError.value = ''
   try {
     const tasks: Promise<unknown>[] = [
       apiRequest<{ services: ServiceItem[] }>('/services/all').then((r) => {
-        if (r?.services) services.value = r.services.slice(0, 8)
+        if (r?.services) services.value = r.services
       }),
       apiRequest<{ radios: RadioItem[] }>('/wireless').then((r) => {
         if (r?.radios) radios.value = r.radios
@@ -251,17 +257,26 @@ async function refreshDashboard(silent = false) {
       apiRequest<{ lines: string[] }>('/logs').then((r) => {
         if (r?.lines) recentLogs.value = r.lines.slice().reverse().slice(0, 30)
       }),
-      apiRequest<{ enabled: boolean; stats: AdblockStats }>('/adblock').then((r) => {
-        if (r) {
-          adblockEnabled.value = Boolean(r.enabled)
-          if (r.stats) adStats.value = r.stats
-        }
+      apiRequest<Record<string, unknown>>('/adblock').then((r) => {
+        const summary = extractAdblockSummary(r as Parameters<typeof extractAdblockSummary>[0])
+        adblockEnabled.value = summary.enabled
+        adblockRules.value = summary.activeRules
+        adblockBlocked.value = summary.blockedHits
       }),
       system.refresh(),
       network.refreshInterfaces(),
       network.refreshClients(),
     ]
-    await Promise.allSettled(tasks)
+    const results = await Promise.allSettled(tasks)
+    const failed = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+    const reason = failed[0]?.reason
+    if (failed.length > 0) {
+      dashboardError.value = `Không tải được đầy đủ dữ liệu (${failed.length}/${results.length}): ${
+        reason instanceof Error ? reason.message : 'kiểm tra kết nối tới router'
+      }`
+    } else if (system.error || network.error) {
+      dashboardError.value = system.error || network.error || ''
+    }
     pushTelemetryPoint()
   } finally {
     if (!silent) loading.value = false
@@ -282,6 +297,13 @@ async function flushCache() {
 }
 
 async function quickServiceRestart(name: string) {
+  const confirmed = await confirmAction({
+    title: 'Khởi động lại dịch vụ',
+    message: `Khởi động lại dịch vụ "${name}"? Dịch vụ sẽ tạm gián đoạn trong vài giây.`,
+    confirmLabel: 'Khởi động lại',
+    danger: true,
+  })
+  if (!confirmed) return
   try {
     actionNotice.value = `Đang khởi động lại dịch vụ ${name}…`
     await apiRequest('/services/control', {
@@ -326,31 +348,36 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto p-2 space-y-2 bg-[#06090e]">
+  <div class="view-shell h-full overflow-y-auto p-2 space-y-2">
     <!-- Toast Notice -->
     <div
       v-if="actionNotice"
       class="r3p-toast"
       :class="actionNotice.includes('Lỗi') || actionNotice.includes('Thất bại') ? 'r3p-toast-error' : 'r3p-toast-success'"
-    >
+     role="status" aria-live="polite">
       <span class="r3p-toast-text">{{ actionNotice }}</span>
       <button type="button" class="text-xs opacity-80 hover:opacity-100 px-1 cursor-pointer" @click="actionNotice = null">✕</button>
     </div>
 
     <!-- Compact System Telemetry Header -->
-    <div class="flex flex-wrap items-center justify-between gap-1.5 bg-[#0a0f1a] border border-white/10 rounded px-2.5 py-1.5 text-xs">
+    <div class="flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-surface)] border rounded-xl px-3 py-2 text-xs" style="border-color: var(--border-subtle)">
       <div class="flex items-center gap-2 min-w-0">
-        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+        <span
+          class="w-2 h-2 rounded-full shrink-0"
+          :class="system.connected ? 'bg-emerald-400' : 'bg-red-400'"
+          :aria-label="system.connected ? 'Dữ liệu trực tiếp đang kết nối' : 'Mất kết nối dữ liệu trực tiếp'"
+          role="img"
+        ></span>
         <span class="font-bold text-gray-100 truncate">{{ system.hostname || 'R3P-Router' }}</span>
         <span class="text-gray-500">·</span>
-        <span class="mono text-sky-400 font-semibold">{{ system.hardware || 'MT7621AT' }} (880MHz)</span>
+        <span class="mono text-sky-400 font-semibold">{{ system.hardware || '—' }}</span>
         <span class="text-gray-500 hidden sm:inline">·</span>
-        <span class="text-purple-300 mono hidden sm:inline">Linux {{ system.kernel || '6.12.94' }}</span>
+        <span class="text-purple-300 mono hidden sm:inline">Linux {{ system.kernel || '—' }}</span>
         <span class="text-gray-500 hidden md:inline">·</span>
-        <span class="mono text-gray-400 hidden md:inline">Uptime: {{ Math.floor((system.uptime || 0) / 86400) }}d {{ Math.floor(((system.uptime || 0) % 86400) / 3600) }}h</span>
+        <span class="mono text-gray-400 hidden md:inline">Thời gian hoạt động: {{ Math.floor((system.uptime || 0) / 86400) }}d {{ Math.floor(((system.uptime || 0) % 86400) / 3600) }}h</span>
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
-        <span class="mono text-gray-400 text-[11px] pr-1">Load: <b class="text-sky-300">{{ system.loadAvg[0] !== undefined ? system.loadAvg[0].toFixed(2) : '0.00' }}</b></span>
+        <span class="mono text-gray-400 text-[11px] pr-1">Tải: <b class="text-sky-300">{{ system.loadAvg[0] !== undefined ? system.loadAvg[0].toFixed(2) : '0.00' }}</b></span>
         <button type="button" class="btn-secondary text-[11px] py-0.5 px-2 rounded cursor-pointer" @click="flushCache">
           {{ t('dash_flush_cache') }}
         </button>
@@ -360,13 +387,23 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <div
+      v-if="dashboardError"
+      class="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs"
+      style="background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--accent-danger)"
+      role="alert"
+    >
+      <span class="min-w-0 break-words">{{ dashboardError }}</span>
+      <button type="button" class="btn-secondary text-[11px] py-1 px-2.5" @click="refreshDashboard(false)">Thử lại</button>
+    </div>
+
     <!-- ROW 1: 4 COMPACT TELEMETRY GAUGES -->
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">
       <!-- 1. CPU Load & Sparkline -->
-      <div class="bg-[#0b101c] border border-white/10 rounded p-2.5 flex flex-col justify-between">
+      <div class="surface-panel p-2.5 flex flex-col justify-between">
         <div class="flex items-center justify-between text-xs mb-1">
           <div class="flex items-center gap-1.5">
-            <span class="text-sky-400 font-bold uppercase tracking-wider text-[11px]">CPU Load</span>
+            <span class="text-sky-400 font-bold uppercase tracking-wider text-[11px]">Tải CPU</span>
             <span class="text-[10px] mono px-1 py-0.2 rounded bg-sky-950/60 text-sky-300 border border-sky-500/20">
               {{ cpuTempItem.temp_celsius > 0 ? `${cpuTempItem.temp_celsius.toFixed(0)}°C` : '—' }}
             </span>
@@ -375,7 +412,13 @@ onUnmounted(() => {
         </div>
 
         <div class="h-11 w-full relative my-0.5 overflow-hidden rounded bg-black/50 border border-white/5">
-          <svg class="w-full h-full" viewBox="0 0 300 46" preserveAspectRatio="none">
+          <svg
+            class="w-full h-full"
+            viewBox="0 0 300 46"
+            preserveAspectRatio="none"
+            role="img"
+            :aria-label="`Biểu đồ tải CPU hiện tại ${(system.cpu || 0).toFixed(1)}%`"
+          >
             <defs>
               <linearGradient id="cpuGrad2" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.35" />
@@ -394,13 +437,13 @@ onUnmounted(() => {
         </div>
 
         <div class="flex items-center justify-between text-[11px] text-gray-400 mono pt-1 border-t border-white/5">
-          <span>Load: {{ system.loadAvg[0] !== undefined ? system.loadAvg[0].toFixed(2) : '0.00' }}</span>
-          <span class="text-emerald-400">2C / 4T (880MHz)</span>
+          <span>Tải: {{ system.loadAvg[0] !== undefined ? system.loadAvg[0].toFixed(2) : '0.00' }}</span>
+          <span class="text-emerald-400">Kiến trúc: {{ system.arch || '—' }}</span>
         </div>
       </div>
 
       <!-- 2. Bandwidth Traffic In/Out -->
-      <div class="bg-[#0b101c] border border-white/10 rounded p-2.5 flex flex-col justify-between">
+      <div class="surface-panel p-2.5 flex flex-col justify-between">
         <div class="flex items-center justify-between text-xs mb-1">
           <span class="font-bold text-emerald-400 uppercase tracking-wider text-[11px]">Băng Thông WAN</span>
           <span class="mono text-[11px] text-gray-300">
@@ -411,7 +454,13 @@ onUnmounted(() => {
         </div>
 
         <div class="h-11 w-full relative my-0.5 overflow-hidden rounded bg-black/50 border border-white/5">
-          <svg class="w-full h-full" viewBox="0 0 300 46" preserveAspectRatio="none">
+          <svg
+            class="w-full h-full"
+            viewBox="0 0 300 46"
+            preserveAspectRatio="none"
+            role="img"
+            :aria-label="`Biểu đồ băng thông WAN: tải xuống ${formatRate(totalRxRate)}, tải lên ${formatRate(totalTxRate)}`"
+          >
             <defs>
               <linearGradient id="rxGrad2" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stop-color="#34d399" stop-opacity="0.35" />
@@ -443,7 +492,7 @@ onUnmounted(() => {
       </div>
 
       <!-- 3. RAM Memory Gauge -->
-      <div class="bg-[#0b101c] border border-white/10 rounded p-2.5 flex flex-col justify-between">
+      <div class="surface-panel p-2.5 flex flex-col justify-between">
         <div class="flex items-center justify-between text-xs mb-1">
           <span class="font-bold text-amber-300 uppercase tracking-wider text-[11px]">RAM ({{ system.ramTotal || 512 }} MB)</span>
           <span class="mono font-bold text-amber-400 text-xs">{{ (system.ram || 0).toFixed(0) }}% Dùng</span>
@@ -452,7 +501,12 @@ onUnmounted(() => {
         <div class="flex items-center gap-2.5 my-1">
           <!-- Compact ring gauge -->
           <div class="relative w-11 h-11 shrink-0 flex items-center justify-center">
-            <svg class="w-full h-full -rotate-90" viewBox="0 0 36 36">
+            <svg
+              class="w-full h-full -rotate-90"
+              viewBox="0 0 36 36"
+              role="img"
+              :aria-label="`Mức sử dụng RAM hiện tại ${(system.ram || 0).toFixed(0)}%`"
+            >
               <path class="text-white/10" stroke-width="4" stroke="currentColor" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
               <path
                 class="text-amber-400 transition-all duration-500 ease-out"
@@ -490,7 +544,7 @@ onUnmounted(() => {
       </div>
 
       <!-- 4. Storage (NAND & USB 3.0) -->
-      <div class="bg-[#0b101c] border border-white/10 rounded p-2.5 flex flex-col justify-between">
+      <div class="surface-panel p-2.5 flex flex-col justify-between">
         <div class="flex items-center justify-between text-xs mb-1">
           <span class="font-bold text-purple-300 uppercase tracking-wider text-[11px]">Ổ Đĩa & Lưu Trữ</span>
           <RouterLink to="/nas" class="text-[11px] text-sky-400 hover:underline mono font-semibold">Chi Tiết NAS →</RouterLink>
@@ -543,8 +597,7 @@ onUnmounted(() => {
               :value="idleTimeoutMins"
               class="bg-black/80 text-emerald-400 font-bold rounded px-1 py-0.2 border border-white/10 text-[10px] cursor-pointer"
               :disabled="settingStandby"
-              @change="updateIdleTimeout(Number(($event.target as HTMLSelectElement).value))"
-            >
+              @change="updateIdleTimeout(Number(($event.target as HTMLSelectElement).value))" aria-label="Tự nghỉ:">
               <option :value="5" class="bg-gray-900 text-white">5p</option>
               <option :value="10" class="bg-gray-900 text-white">10p</option>
               <option :value="15" class="bg-gray-900 text-white">15p</option>
@@ -559,7 +612,7 @@ onUnmounted(() => {
     <!-- ROW 2: LIVE PORTS & WIRELESS, PROCD SERVICES, HARDWARE/ADBLOCK -->
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-2">
       <!-- 1. Live Ports & Wireless Radios Matrix -->
-      <div class="bg-[#0b101c] border border-white/10 rounded p-2.5 flex flex-col justify-between">
+      <div class="bg-[var(--bg-surface)] border border-white/10 rounded p-2.5 flex flex-col justify-between">
         <div class="flex items-center justify-between pb-1.5 mb-1.5 border-b border-white/10">
           <span class="font-bold text-gray-200 text-xs uppercase tracking-wider flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-sky-400"></span>
@@ -604,7 +657,7 @@ onUnmounted(() => {
             <div class="flex items-center gap-2 shrink-0">
               <span class="mono text-gray-400 text-[10px]">CH {{ r.channel || 'Auto' }} · {{ r.htmode || 'VHT80' }}</span>
               <span class="text-[9.5px] font-bold px-1.5 py-0.2 rounded" :class="r.enabled ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/30' : 'bg-amber-950 text-amber-300 border border-amber-500/30'">
-                {{ r.enabled ? 'ON' : 'OFF' }}
+                {{ r.enabled ? 'BẬT' : 'TẮT' }}
               </span>
             </div>
           </div>
@@ -612,7 +665,7 @@ onUnmounted(() => {
       </div>
 
       <!-- 2. Core Procd Services -->
-      <div class="bg-[#0b101c] border border-white/10 rounded p-2.5 flex flex-col justify-start gap-1">
+      <div class="surface-panel p-2.5 flex flex-col justify-start gap-1">
         <div class="flex items-center justify-between pb-1.5 mb-1.5 border-b border-white/10">
           <span class="font-bold text-gray-200 text-xs uppercase tracking-wider flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
@@ -623,7 +676,7 @@ onUnmounted(() => {
 
         <div class="grid grid-cols-2 gap-1 text-xs">
           <div
-            v-for="s in services"
+            v-for="s in services.slice(0, 8)"
             :key="s.name"
             class="px-2 py-1 rounded bg-black/30 border border-white/5 flex items-center justify-between text-[11px]"
           >
@@ -648,7 +701,7 @@ onUnmounted(() => {
       </div>
 
       <!-- 3. Hardware Specs & AdBlock Shield -->
-      <div class="bg-[#0b101c] border border-white/10 rounded p-2.5 flex flex-col justify-between">
+      <div class="surface-panel p-2.5 flex flex-col justify-between">
         <div class="flex items-center justify-between pb-1.5 mb-1.5 border-b border-white/10">
           <span class="font-bold text-gray-200 text-xs uppercase tracking-wider flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-purple-400"></span>
@@ -661,32 +714,32 @@ onUnmounted(() => {
         <div class="bg-black/30 border border-white/5 rounded px-2.5 py-1.5 mb-1.5 flex items-center justify-between text-xs">
           <div class="flex items-center gap-2">
             <span class="font-bold text-gray-200 text-[11.5px]">Lá Chắn DNS AdBlock</span>
-            <span class="text-[9.5px] font-bold px-1.5 py-0.2 rounded" :class="adblockEnabled ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/30' : 'bg-gray-800 text-gray-400'">
+            <span class="badge text-[10px]" :class="adblockEnabled ? 'badge-green' : 'badge-gray'">
               {{ adblockEnabled ? 'ĐANG BẬT' : 'ĐÃ TẮT' }}
             </span>
           </div>
           <span class="mono text-[11px] text-emerald-300 font-bold">
-            {{ adStats.blocked > 0 ? `${adStats.blocked.toLocaleString()} Đã chặn` : '85,000 Quy tắc' }}
+            {{ adblockRules.toLocaleString() }} quy tắc<template v-if="adblockBlocked > 0"> · {{ adblockBlocked.toLocaleString() }} đã chặn</template>
           </span>
         </div>
 
         <!-- Hardware Specs Matrix -->
         <div class="space-y-1 text-[11.5px] mono">
           <div class="flex justify-between py-0.5 border-b border-white/5">
-            <span class="text-gray-400">Bo Mạch (SoC):</span>
-            <span class="text-gray-100 font-bold">Xiaomi R3P (MT7621AT)</span>
+            <span class="text-gray-400">Bo mạch:</span>
+            <span class="text-gray-100 font-bold">{{ system.hardware || '—' }}</span>
           </div>
           <div class="flex justify-between py-0.5 border-b border-white/5">
-            <span class="text-gray-400">Kiến Trúc / Xung:</span>
-            <span class="text-sky-300 font-bold">mipsle_24kc (880MHz 2C/4T)</span>
+            <span class="text-gray-400">Kiến trúc:</span>
+            <span class="text-sky-300 font-bold">{{ system.arch || '—' }}</span>
           </div>
           <div class="flex justify-between py-0.5 border-b border-white/5">
-            <span class="text-gray-400">Bộ Nhớ Flash:</span>
-            <span class="text-purple-300 font-bold">256MB ESMT SLC NAND</span>
+            <span class="text-gray-400">Kernel:</span>
+            <span class="text-purple-300 font-bold">{{ system.kernel || '—' }}</span>
           </div>
           <div class="flex justify-between py-0.5">
-            <span class="text-gray-400">Cổng USB 3.0:</span>
-            <span class="text-emerald-300 font-bold">Dual Mode (Storage + 4G Tether)</span>
+            <span class="text-gray-400">Firmware:</span>
+            <span class="text-emerald-300 font-bold">{{ system.firmwareVersion || '—' }}</span>
           </div>
         </div>
       </div>
@@ -695,22 +748,22 @@ onUnmounted(() => {
     <!-- ROW 3: ACTIVE CLIENTS & LIVE SYSTEM LOG -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-2">
       <!-- Connected DHCP Clients Table -->
-      <div class="bg-[#0b101c] border border-white/10 rounded p-2.5 flex flex-col justify-between">
+      <div class="surface-panel p-2.5 flex flex-col justify-between">
         <div class="flex items-center justify-between pb-1.5 mb-1.5 border-b border-white/10">
           <span class="font-bold text-gray-200 text-xs uppercase tracking-wider flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-            Thiết Bị Đang Kết Nối ({{ network.clients.length }})
+            Thiết Bị Đang Kết Nối ({{ network.clientCount }})
           </span>
-          <RouterLink to="/access" class="text-[11px] text-sky-400 hover:underline font-semibold">DHCP & Leases →</RouterLink>
+          <RouterLink to="/access" class="text-[11px] text-sky-400 hover:underline font-semibold">DHCP & thuê IP →</RouterLink>
         </div>
 
         <div class="overflow-x-auto h-44">
           <table class="w-full text-left text-xs border-collapse">
             <thead>
               <tr class="border-b border-white/10 text-[10.5px] uppercase text-gray-400 font-bold tracking-wider">
-                <th class="py-1 px-2">Hostname</th>
-                <th class="py-1 px-2">IPv4 Address</th>
-                <th class="py-1 px-2">MAC Address</th>
+                <th class="py-1 px-2">Tên máy</th>
+                <th class="py-1 px-2">Địa chỉ IPv4</th>
+                <th class="py-1 px-2">Địa chỉ MAC</th>
                 <th class="py-1 px-2 text-right">Trạng Thái</th>
               </tr>
             </thead>
@@ -723,7 +776,9 @@ onUnmounted(() => {
                 <td class="py-1 px-2 font-bold text-sky-300">{{ c.ip }}</td>
                 <td class="py-1 px-2 text-gray-400 text-[11px]">{{ c.mac }}</td>
                 <td class="py-1 px-2 text-right">
-                  <span class="text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-emerald-950 text-emerald-300 border border-emerald-500/30">ONLINE</span>
+                  <span class="badge text-[10px]" :class="c.leaseActive ? 'badge-green' : 'badge-gray'">
+                    {{ c.leaseActive ? 'TRỰC TUYẾN' : 'HẾT HẠN' }}
+                  </span>
                 </td>
               </tr>
             </tbody>
@@ -732,13 +787,11 @@ onUnmounted(() => {
       </div>
 
       <!-- Live Kernel & Daemon Log Feed -->
-      <div class="bg-[#0b101c] border border-white/10 rounded p-2.5 flex flex-col justify-between">
+      <div class="surface-panel p-2.5 flex flex-col justify-between">
         <div class="flex items-center justify-between pb-1.5 mb-1.5 border-b border-white/10">
           <div class="flex items-center gap-2 min-w-0">
             <span class="font-bold text-gray-200 text-xs uppercase tracking-wider flex items-center gap-1.5">
-              <span class="w-2 h-2 rounded-full bg-sky-400"></span>
-              Live System Log (logread)
-            </span>
+              <span class="w-2 h-2 rounded-full bg-sky-400"></span> Nhật ký hệ thống trực tiếp (logread) </span>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
             <button

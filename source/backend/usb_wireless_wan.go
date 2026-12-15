@@ -381,23 +381,23 @@ func ensureUsbNASShares() {
 }
 
 type USBStorageDeviceInfo struct {
-	Device      string  `json:"device"`
-	DiskDevice  string  `json:"disk_device"`
-	Vendor      string  `json:"vendor"`
-	Model       string  `json:"model"`
-	SizeBytes   uint64  `json:"size_bytes"`
-	SizeHuman   string  `json:"size_human"`
-	FSType      string  `json:"fs_type"`
-	Label       string  `json:"label"`
-	UUID        string  `json:"uuid"`
-	MountPoint  string  `json:"mount_point"`
-	Mounted     bool    `json:"mounted"`
-	TotalGB     float64 `json:"total_gb"`
-	UsedGB      float64 `json:"used_gb"`
-	AvailGB     float64 `json:"avail_gb"`
-	UsePct      float64 `json:"use_pct"`
-	ReadAhead   string  `json:"read_ahead"`
-	MaxSectors  string  `json:"max_sectors"`
+	Device     string  `json:"device"`
+	DiskDevice string  `json:"disk_device"`
+	Vendor     string  `json:"vendor"`
+	Model      string  `json:"model"`
+	SizeBytes  uint64  `json:"size_bytes"`
+	SizeHuman  string  `json:"size_human"`
+	FSType     string  `json:"fs_type"`
+	Label      string  `json:"label"`
+	UUID       string  `json:"uuid"`
+	MountPoint string  `json:"mount_point"`
+	Mounted    bool    `json:"mounted"`
+	TotalGB    float64 `json:"total_gb"`
+	UsedGB     float64 `json:"used_gb"`
+	AvailGB    float64 `json:"avail_gb"`
+	UsePct     float64 `json:"use_pct"`
+	ReadAhead  string  `json:"read_ahead"`
+	MaxSectors string  `json:"max_sectors"`
 }
 
 func scanUSBStorageDevices() []USBStorageDeviceInfo {
@@ -1433,11 +1433,11 @@ func handleWirelessClient(w http.ResponseWriter, r *http.Request) {
 			Key        string `json:"key"`
 			Channel    int    `json:"channel"`
 			Enabled    bool   `json:"enabled"`
-			Proto      string `json:"proto"`     // dhcp or static
-			IPAddr     string `json:"ipaddr"`    // optional static IP
-			Netmask    string `json:"netmask"`   // optional netmask
-			Gateway    string `json:"gateway"`   // optional gateway
-			DNS        string `json:"dns"`       // optional DNS
+			Proto      string `json:"proto"`   // dhcp or static
+			IPAddr     string `json:"ipaddr"`  // optional static IP
+			Netmask    string `json:"netmask"` // optional netmask
+			Gateway    string `json:"gateway"` // optional gateway
+			DNS        string `json:"dns"`     // optional DNS
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
 			writeJSON(w, http.StatusBadRequest, false, "invalid JSON")
@@ -1959,4 +1959,3 @@ func handleWirelessSavedConnect(w http.ResponseWriter, r *http.Request) {
 		"message":        fmt.Sprintf("Äang káº¿t ná»‘i láº¡i tá»›i máº¡ng '%s'...", matched.SSID),
 	})
 }
-

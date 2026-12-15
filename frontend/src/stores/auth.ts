@@ -10,6 +10,7 @@ export const useAuthStore = defineStore('auth', () => {
   const authenticated = ref(false)
   const checking = ref(true)
   const error = ref<string | null>(null)
+  const notice = ref<string | null>(null)
 
   async function checkSession() {
     checking.value = true
@@ -21,7 +22,7 @@ export const useAuthStore = defineStore('auth', () => {
       authenticated.value = false
       error.value = cause instanceof ApiError && cause.status === 401
         ? null
-        : cause instanceof Error ? cause.message : 'Could not verify the router session.'
+        : cause instanceof Error ? cause.message : 'Không thể kiểm tra phiên đăng nhập của router.'
     } finally {
       checking.value = false
     }
@@ -29,6 +30,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function login(credentials: string | { username?: string; password?: string }) {
     error.value = null
+    notice.value = null
     const payload = typeof credentials === 'string'
       ? { token: credentials }
       : credentials
@@ -39,7 +41,7 @@ export const useAuthStore = defineStore('auth', () => {
       })
       authenticated.value = true
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : 'Sign-in failed.'
+      error.value = cause instanceof Error ? cause.message : 'Đăng nhập thất bại.'
       throw cause
     }
   }
@@ -49,7 +51,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       await apiRequest<SessionStatus>('/auth/session', { method: 'DELETE' })
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : 'Sign-out failed.'
+      error.value = cause instanceof Error ? cause.message : 'Đăng xuất thất bại.'
       throw cause
     } finally {
       authenticated.value = false
@@ -60,5 +62,5 @@ export const useAuthStore = defineStore('auth', () => {
     authenticated.value = false
   }
 
-  return { authenticated, checking, error, checkSession, login, logout, clearSession }
+  return { authenticated, checking, error, notice, checkSession, login, logout, clearSession }
 })

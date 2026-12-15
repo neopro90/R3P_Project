@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { apiRequest } from '@/services/api'
 import { useUiPreferences } from '@/composables/useUiPreferences'
+import { confirmAction } from '@/composables/useConfirm'
 
 const { t } = useUiPreferences()
 
@@ -158,6 +159,12 @@ async function addGitHubOrFeedRepo() {
 }
 
 async function deleteRepo(id: string) {
+  if (!(await confirmAction({
+    title: 'Xóa kho ứng dụng',
+    message: 'Xóa kho ứng dụng / feed này khỏi danh sách? Các gói đã cài đặt không bị ảnh hưởng.',
+    confirmLabel: 'Xóa kho',
+    danger: true,
+  }))) return
   errorMsg.value = null
   try {
     const res = await apiRequest<{ repos: AppRepoItem[]; message: string }>(
@@ -196,6 +203,15 @@ async function syncAllFeeds() {
 async function installPackage(pkgName: string, downloadUrl = '') {
   const target = pkgName.trim()
   if (!target && !downloadUrl) return
+  if (allowUntrusted.value || downloadUrl) {
+    const confirmed = await confirmAction({
+      title: 'Cài đặt gói / tệp bên ngoài',
+      message: `${allowUntrusted.value ? 'Bạn đang bật allow_untrusted — gói có thể không có chữ ký OpenWrt.\n\n' : ''}Cài đặt "${target || downloadUrl}"${downloadUrl ? ' từ URL trực tiếp' : ''} lên router? Chỉ tiếp tục với nguồn tin cậy.`,
+      confirmLabel: 'Cài đặt',
+      danger: true,
+    })
+    if (!confirmed) return
+  }
   pkgActionLoading.value = `install:${target || downloadUrl}`
   errorMsg.value = null
   notice.value = `Đang cài đặt ứng dụng '${target || downloadUrl}' trên hệ thống OpenWrt...`
@@ -224,6 +240,12 @@ async function installPackage(pkgName: string, downloadUrl = '') {
 }
 
 async function removePackage(pkgName: string) {
+  if (!(await confirmAction({
+    title: 'Gỡ cài đặt gói',
+    message: `Gỡ cài đặt gói "${pkgName}" khỏi router? Các dịch vụ đang dùng gói này có thể ngừng hoạt động.`,
+    confirmLabel: 'Gỡ cài đặt',
+    danger: true,
+  }))) return
   pkgActionLoading.value = `remove:${pkgName}`
   errorMsg.value = null
   notice.value = `Đang gỡ cài đặt '${pkgName}'...`
@@ -258,6 +280,13 @@ async function handleDirectInstall() {
 }
 
 async function controlService(service: string, action: 'start' | 'stop' | 'restart' | 'enable' | 'disable') {
+  const actionLabel = action === 'stop' ? 'DỪNG' : action === 'restart' ? 'KHỞI ĐỘNG LẠI' : action === 'disable' ? 'TẮT TỰ KHỞI ĐỘNG' : action === 'enable' ? 'BẬT TỰ KHỞI ĐỘNG' : 'KHỞI ĐỘNG'
+  if (!(await confirmAction({
+    title: 'Điều khiển dịch vụ',
+    message: `${actionLabel} dịch vụ "${service}"? Thao tác này có thể làm gián đoạn dịch vụ đang chạy.`,
+    confirmLabel: actionLabel,
+    danger: action === 'stop' || action === 'restart' || action === 'disable',
+  }))) return
   actionLoading.value = `${service}:${action}`
   notice.value = `Executing /etc/init.d/${service} ${action}…`
   try {
@@ -281,13 +310,13 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto p-3 space-y-3 bg-[#080b11]">
+  <div class="view-shell h-full overflow-y-auto p-3 space-y-3 bg-[var(--bg-base)]">
     <!-- Floating Non-Shifting Notifications -->
-    <div v-if="notice" class="r3p-toast r3p-toast-success">
+    <div v-if="notice" class="r3p-toast r3p-toast-success" role="status" aria-live="polite">
       <span class="r3p-toast-text">{{ notice }}</span>
       <button type="button" class="text-xs opacity-80 hover:opacity-100 px-1 cursor-pointer" @click="notice = null">✕</button>
     </div>
-    <div v-if="errorMsg" class="r3p-toast r3p-toast-error">
+    <div v-if="errorMsg" class="r3p-toast r3p-toast-error" role="status" aria-live="polite">
       <span class="r3p-toast-text">{{ errorMsg }}</span>
       <button type="button" class="text-xs opacity-80 hover:opacity-100 px-1 cursor-pointer" @click="errorMsg = null">✕</button>
     </div>
@@ -320,8 +349,7 @@ onMounted(() => {
             type="text"
             required
             class="pro-input w-full mono text-xs"
-            placeholder="https://github.com/openwrt/packages hoặc https://github.com/neopro90/R3P_Project.git"
-          />
+            placeholder="https://github.com/openwrt/packages hoặc https://github.com/neopro90/R3P_Project.git" aria-label="URL GitHub Repository hoặc OpenWrt Feed" />
         </div>
         <div class="md:col-span-3">
           <label class="block text-[10px] text-gray-400 uppercase mb-1">Tên Gợi Nhớ (Tùy chọn)</label>
@@ -329,8 +357,7 @@ onMounted(() => {
             v-model="newRepoName"
             type="text"
             class="pro-input w-full text-xs"
-            placeholder="VD: Kho ứng dụng OpenWrt Cộng Đồng"
-          />
+            placeholder="VD: Kho ứng dụng OpenWrt Cộng Đồng" aria-label="Tên Gợi Nhớ (Tùy chọn)" />
         </div>
         <div class="md:col-span-2">
           <label class="block text-[10px] text-gray-400 uppercase mb-1">Nhánh (Branch)</label>
@@ -338,8 +365,7 @@ onMounted(() => {
             v-model="newRepoBranch"
             type="text"
             class="pro-input w-full mono text-xs"
-            placeholder="main / master"
-          />
+            placeholder="main / master" aria-label="Nhánh (Branch)" />
         </div>
         <div class="md:col-span-2 flex items-end">
           <button type="submit" class="btn-primary w-full text-xs py-1.5" :disabled="addingRepo || !newRepoUrl.trim()">
@@ -412,8 +438,7 @@ onMounted(() => {
             v-model="directInstallInput"
             type="text"
             class="pro-input w-72 mono text-xs"
-            placeholder="Nhập tên gói (VD: htop, iperf3) hoặc URL .apk/.ipk..."
-          />
+            placeholder="Nhập tên gói (VD: htop, iperf3) hoặc URL .apk/.ipk..." aria-label="Nhập tên gói (VD: htop, iperf3) hoặc URL .apk/.ipk..." />
           <label class="flex items-center gap-1.5 text-[11px] text-gray-300 cursor-pointer select-none" title="Chỉ bật khi cài gói tự biên dịch không chữ ký OpenWrt">
             <input v-model="allowUntrusted" type="checkbox" class="accent-amber-500" />
             <span>allow_untrusted</span>
@@ -436,8 +461,7 @@ onMounted(() => {
             type="search"
             class="pro-input flex-1 text-xs"
             placeholder="Tìm ứng dụng OpenWrt (VD: wireguard, tailscale, samba, htop, tcpdump, aria2, mosquitto,luci-app...)..."
-            @keyup.enter="searchOpenWrtPackages"
-          />
+            @keyup.enter="searchOpenWrtPackages" aria-label="Tìm ứng dụng OpenWrt (VD: wireguard, tailscale, samba, htop, tcpdump, aria2, mosquitto,luci-app...)..." />
           <button type="button" class="btn-secondary text-xs px-3 min-w-[104px]" :disabled="searching" @click="searchOpenWrtPackages">
             {{ searching ? 'Đang tìm…' : '🔍 Tìm Kiếm' }}
           </button>
@@ -502,7 +526,7 @@ onMounted(() => {
               >
                 {{ pkgActionLoading === `remove:${app.name}` ? 'Đang gỡ…' : '🗑 Gỡ Bỏ' }}
               </button>
-              <span v-else class="badge badge-blue text-[10px]">CORE PROTECTED</span>
+              <span v-else class="badge badge-blue text-[10px]">NHÂN HỆ THỐNG ĐƯỢC BẢO VỆ</span>
             </div>
           </div>
         </div>
@@ -511,7 +535,7 @@ onMounted(() => {
       <!-- Terminal Output Log for Package Operations -->
       <div v-if="terminalOutput" class="mt-3 rounded bg-black/75 border border-white/10 p-2.5">
         <div class="flex items-center justify-between mb-1">
-          <span class="text-[10.5px] font-bold uppercase text-emerald-400 mono">Package Manager Console Output (apk / opkg)</span>
+          <span class="text-[10.5px] font-bold uppercase text-emerald-400 mono">Kết quả trình quản lý gói (apk / opkg)</span>
           <button type="button" class="text-[10.5px] text-gray-400 hover:text-white cursor-pointer" @click="terminalOutput = ''">✕ Xóa Log</button>
         </div>
         <pre class="mono text-[10.5px] text-gray-300 whitespace-pre-wrap max-h-40 overflow-y-auto">{{ terminalOutput }}</pre>
@@ -523,8 +547,8 @@ onMounted(() => {
       <div class="pro-card-header">
         <span class="pro-card-title">⚙ Quản Lý Dịch Vụ Hệ Thống (/etc/init.d & procd)</span>
         <div class="flex items-center gap-2">
-          <span class="text-[11px] text-gray-400">{{ services.filter(s => s.running).length }} / {{ services.length }} Running</span>
-          <button type="button" class="btn-secondary text-[11px] py-1" :disabled="loading" @click="loadApps">Refresh ↻</button>
+          <span class="text-[11px] text-gray-400">{{ services.filter(s => s.running).length }} / {{ services.length }} Đang chạy</span>
+          <button type="button" class="btn-secondary text-[11px] py-1" :disabled="loading" @click="loadApps">Làm mới ↻</button>
         </div>
       </div>
 
@@ -532,13 +556,13 @@ onMounted(() => {
         <table class="pro-table">
           <thead>
             <tr>
-              <th>Daemon / Init Script</th>
-              <th>Process Status</th>
-              <th>Boot Autostart</th>
+              <th>Daemon / script khởi động</th>
+              <th>Trạng thái tiến trình</th>
+              <th>Tự khởi động</th>
               <th>PID</th>
               <th>RAM (VmRSS)</th>
-              <th>Description</th>
-              <th>Service Controls</th>
+              <th>Mô tả</th>
+              <th>Điều khiển dịch vụ</th>
             </tr>
           </thead>
           <tbody>
@@ -546,12 +570,12 @@ onMounted(() => {
               <td class="mono font-semibold text-sky-400">/etc/init.d/{{ s.name }}</td>
               <td>
                 <span :class="s.running ? 'badge badge-green' : 'badge badge-gray'">
-                  {{ s.running ? 'RUNNING' : 'STOPPED' }}
+                  {{ s.running ? 'ĐANG CHẠY' : 'ĐÃ DỪNG' }}
                 </span>
               </td>
               <td>
                 <span :class="s.enabled ? 'badge badge-blue' : 'badge badge-orange'">
-                  {{ s.enabled ? 'ENABLED' : 'DISABLED' }}
+                  {{ s.enabled ? 'ĐANG BẬT' : 'ĐANG TẮT' }}
                 </span>
               </td>
               <td class="mono text-gray-300">{{ s.pid || '—' }}</td>
@@ -566,7 +590,7 @@ onMounted(() => {
                     :disabled="actionLoading !== null"
                     @click="controlService(s.name, s.running ? 'stop' : 'start')"
                   >
-                    {{ s.running ? 'Stop' : 'Start' }}
+                    {{ s.running ? 'Dừng' : 'Khởi động' }}
                   </button>
                   <button
                     v-if="s.name !== 'r3p-api'"
@@ -574,9 +598,7 @@ onMounted(() => {
                     class="btn-primary text-[10px] py-0.5 px-2"
                     :disabled="actionLoading !== null"
                     @click="controlService(s.name, 'restart')"
-                  >
-                    Restart
-                  </button>
+                  > Khởi động lại </button>
                   <button
                     v-if="s.name !== 'r3p-api'"
                     type="button"
@@ -584,7 +606,7 @@ onMounted(() => {
                     :disabled="actionLoading !== null"
                     @click="controlService(s.name, s.enabled ? 'disable' : 'enable')"
                   >
-                    {{ s.enabled ? 'Disable Boot' : 'Enable Boot' }}
+                    {{ s.enabled ? 'Tắt tự khởi động' : 'Bật tự khởi động' }}
                   </button>
                 </div>
               </td>
@@ -602,8 +624,7 @@ onMounted(() => {
           v-model="pkgFilter"
           type="search"
           class="pro-input w-56 mono text-[11.5px]"
-          placeholder="Lọc gói đã cài đặt…"
-        />
+            placeholder="Lọc gói đã cài đặt…" aria-label="Lọc gói đã cài đặt" />
       </div>
 
       <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-56 overflow-y-auto p-1">

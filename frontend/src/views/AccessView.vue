@@ -2,9 +2,13 @@
 import { ref, onMounted, computed } from 'vue'
 import { apiRequest } from '@/services/api'
 import { useSystemStore } from '@/stores/system'
+import { useAuthStore } from '@/stores/auth'
 import { useUiPreferences } from '@/composables/useUiPreferences'
+import { confirmAction } from '@/composables/useConfirm'
+import { validateNewPassword } from '@/utils/r3p'
 
 const system = useSystemStore()
+const auth = useAuthStore()
 const { t } = useUiPreferences()
 const lanSubnetBadge = computed(() => (system.lanIp ? `${system.lanIp}/24` : 'LAN DHCP'))
 const defaultStaticPrefix = computed(() => {
@@ -140,6 +144,12 @@ async function loadAccess() {
 }
 
 async function saveSSH() {
+  if (!(await confirmAction({
+    title: 'Lưu cấu hình SSH',
+    message: 'Lưu cổng, xác thực mật khẩu và quyền đăng nhập root của Dropbear? Cấu hình sai có thể khiến bạn không thể đăng nhập SSH.',
+    confirmLabel: 'Lưu cấu hình SSH',
+    danger: true,
+  }))) return
   savingSSH.value = true
   try {
     await apiRequest('/access/ssh', {
@@ -155,6 +165,12 @@ async function saveSSH() {
 }
 
 async function saveDHCP() {
+  if (!(await confirmAction({
+    title: 'Lưu cấu hình DHCP',
+    message: 'Lưu dải cấp phát DHCP và nạp lại dnsmasq? Thiết bị mới trên mạng có thể nhận IP khác trong thời gian ngắn.',
+    confirmLabel: 'Lưu DHCP',
+    danger: false,
+  }))) return
   savingDHCP.value = true
   try {
     await apiRequest('/access/dhcp', {
@@ -221,19 +237,33 @@ async function forceUpdateDDNS() {
 }
 
 async function updatePassword() {
-  if (!newPassword.value || newPassword.value !== confirmPassword.value) {
+  const passwordError = validateNewPassword(newPassword.value)
+  if (passwordError) {
+    showToast('Lỗi: ' + passwordError)
+    return
+  }
+  if (newPassword.value !== confirmPassword.value) {
     showToast('Lỗi: Mật khẩu mới và mật khẩu xác nhận không khớp!')
     return
   }
+  const confirmed = await confirmAction({
+    title: 'Đổi mật khẩu quản trị',
+    message: 'Mật khẩu root mới sẽ có hiệu lực ngay. Tất cả phiên đăng nhập hiện tại, kể cả phiên này, sẽ bị thu hồi và bạn cần đăng nhập lại.',
+    confirmLabel: 'Đổi mật khẩu',
+    danger: true,
+  })
+  if (!confirmed) return
   savingPassword.value = true
   try {
     await apiRequest('/access/password', {
       method: 'POST',
       body: JSON.stringify({ password: newPassword.value }),
     })
-    showToast('Đã cập nhật mật khẩu root/admin Router R3P thành công!')
     newPassword.value = ''
     confirmPassword.value = ''
+    auth.error = null
+    auth.notice = 'Mật khẩu quản trị đã được đổi. Tất cả phiên đăng nhập đã bị thu hồi — vui lòng đăng nhập lại.'
+    auth.clearSession()
   } catch (err: any) {
     showToast('Lỗi cập nhật mật khẩu: ' + (err?.message || err))
   } finally {
@@ -261,7 +291,12 @@ async function addStaticLease() {
 }
 
 async function deleteStaticLease(id: string) {
-  if (!confirm('Bạn có chắc chắn muốn xóa ghim IP này không?')) return
+  if (!(await confirmAction({
+    title: 'Xóa ghim IP tĩnh',
+    message: 'Bạn có chắc chắn muốn xóa ghim IP này không? Thiết bị có thể nhận IP khác từ DHCP ở lần thuê tiếp theo.',
+    confirmLabel: 'Xóa ghim IP',
+    danger: true,
+  }))) return
   try {
     await apiRequest(`/access/static-lease?id=${encodeURIComponent(id)}`, {
       method: 'DELETE',
@@ -303,7 +338,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="h-full w-full overflow-y-auto p-3 space-y-3 bg-[#080b11]">
+  <div class="view-shell h-full w-full overflow-y-auto p-3 space-y-3 bg-[var(--bg-base)]">
     <!-- Floating Non-Shifting Notice Toast Bar -->
     <div
       v-if="notice"
@@ -311,7 +346,7 @@ onMounted(() => {
       :class="notice.includes('Lỗi') || notice.includes('Error') || notice.includes('thất bại')
         ? 'r3p-toast-error'
         : 'r3p-toast-success'"
-    >
+     role="status" aria-live="polite">
       <span class="r3p-toast-text">{{ notice }}</span>
       <button type="button" class="text-xs opacity-75 hover:opacity-100 px-1 cursor-pointer" @click="notice = null">✕</button>
     </div>
@@ -328,7 +363,7 @@ onMounted(() => {
           <div class="space-y-2.5 text-[13px]">
             <div class="flex items-center justify-between">
               <span class="text-gray-300 font-medium">{{ t('acc_ssh_port') }}</span>
-              <input v-model="sshConfig.port" type="number" min="1" max="65535" class="pro-input w-24 mono text-right font-bold text-sky-400" />
+              <input v-model="sshConfig.port" type="number" min="1" max="65535" class="pro-input w-24 mono text-right font-bold text-sky-400" aria-label="Cổng SSH (Dropbear)" />
             </div>
             <label class="flex items-center justify-between py-1 cursor-pointer">
               <span class="text-gray-300 font-medium">{{ t('acc_ssh_pw_auth') }}</span>
@@ -356,16 +391,16 @@ onMounted(() => {
           </div>
           <div class="space-y-2.5 text-[13px]">
             <div class="flex items-center justify-between">
-              <span class="text-gray-300 font-medium">IP Khởi Đầu (Start .X)</span>
-              <input v-model="dhcpConfig.start" type="number" min="2" max="250" class="pro-input w-24 mono text-right font-bold text-emerald-400" />
+              <span class="text-gray-300 font-medium">IP Khởi Đầu (Khởi động .X)</span>
+              <input v-model="dhcpConfig.start" type="number" min="2" max="250" class="pro-input w-24 mono text-right font-bold text-emerald-400" aria-label="IP Khởi Đầu (Khởi động .X)" />
             </div>
             <div class="flex items-center justify-between">
               <span class="text-gray-300 font-medium">Số lượng cấp tối đa (Limit)</span>
-              <input v-model="dhcpConfig.limit" type="number" min="1" max="250" class="pro-input w-24 mono text-right font-bold text-emerald-400" />
+              <input v-model="dhcpConfig.limit" type="number" min="1" max="250" class="pro-input w-24 mono text-right font-bold text-emerald-400" aria-label="Số lượng cấp tối đa (Limit)" />
             </div>
             <div class="flex items-center justify-between">
               <span class="text-gray-300 font-medium">Thời hạn thuê (Lease time)</span>
-              <input v-model="dhcpConfig.leasetime" type="text" class="pro-input w-24 mono text-right font-bold text-gray-200" placeholder="12h" />
+              <input v-model="dhcpConfig.leasetime" type="text" class="pro-input w-24 mono text-right font-bold text-gray-200" placeholder="12h" aria-label="Thời hạn thuê (Lease time)" />
             </div>
           </div>
         </div>
@@ -386,12 +421,15 @@ onMounted(() => {
           <div class="space-y-2 text-[13px]">
             <div>
               <label class="block text-[11.5px] text-gray-400 uppercase font-semibold mb-1">Mật khẩu mới (root)</label>
-              <input v-model="newPassword" type="password" required minlength="4" class="w-full pro-input mono" placeholder="Nhập mật khẩu mới" />
+              <input v-model="newPassword" type="password" required minlength="12" autocomplete="new-password" class="w-full pro-input mono" placeholder="Nhập mật khẩu mới" aria-label="Mật khẩu mới (root)" />
             </div>
             <div>
               <label class="block text-[11.5px] text-gray-400 uppercase font-semibold mb-1">Xác nhận mật khẩu</label>
-              <input v-model="confirmPassword" type="password" required minlength="4" class="w-full pro-input mono" placeholder="Nhập lại mật khẩu mới" />
+              <input v-model="confirmPassword" type="password" required minlength="12" autocomplete="new-password" class="w-full pro-input mono" placeholder="Nhập lại mật khẩu mới" aria-label="Xác nhận mật khẩu" />
             </div>
+            <p class="text-[11px]" style="color: var(--text-muted)">
+              Tối thiểu 12 ký tự. Sau khi đổi thành công, mọi phiên đăng nhập hiện tại sẽ bị thu hồi và bạn cần đăng nhập lại.
+            </p>
           </div>
         </div>
         <div class="mt-4 pt-2.5 border-t border-white/10 flex justify-end">
@@ -436,7 +474,7 @@ onMounted(() => {
         <!-- 1. Provider Select -->
         <div class="lg:col-span-3">
           <label class="block text-[10.5px] font-bold text-gray-400 uppercase mb-1">Nhà Cung Cấp DDNS</label>
-          <select v-model="ddnsConfig.provider" class="w-full pro-input font-medium text-sky-300">
+          <select v-model="ddnsConfig.provider" class="w-full pro-input font-medium text-sky-300" aria-label="Nhà Cung Cấp DDNS">
             <option v-for="p in ddnsProviders" :key="p.id" :value="p.id">{{ p.name }}</option>
           </select>
         </div>
@@ -449,8 +487,7 @@ onMounted(() => {
               v-model.trim="ddnsConfig.domain"
               type="text"
               class="w-full pro-input mono font-bold text-emerald-400"
-              :placeholder="ddnsConfig.provider === 'duckdns' ? 'vd: r3phome' : 'vd: domain.com'"
-            />
+              :placeholder="ddnsConfig.provider === 'duckdns' ? 'vd: r3phome' : 'vd: domain.com'" aria-label="Tên Miền (Subdomain)" />
             <span v-if="ddnsConfig.provider === 'duckdns'" class="text-xs text-gray-400 mono font-semibold shrink-0">
               .duckdns.org
             </span>
@@ -461,7 +498,7 @@ onMounted(() => {
         <div class="lg:col-span-4">
           <div class="flex items-center justify-between mb-1">
             <label class="text-[10.5px] font-bold text-gray-400 uppercase">Token / Khóa Bảo Mật (API Key)</label>
-            <button type="button" class="text-[10.5px] text-sky-400 hover:underline cursor-pointer" @click="showDdnsToken = !showDdnsToken">
+            <button type="button" class="text-[10.5px] text-sky-400 hover:underline cursor-pointer" @click="showDdnsToken = !showDdnsToken" :aria-expanded="showDdnsToken">
               {{ showDdnsToken ? 'Ẩn token' : 'Hiện token' }}
             </button>
           </div>
@@ -469,8 +506,7 @@ onMounted(() => {
             v-model.trim="ddnsConfig.token"
             :type="showDdnsToken ? 'text' : 'password'"
             class="w-full pro-input mono text-gray-200"
-            placeholder="Token hoặc giữ nguyên ••••"
-          />
+            placeholder="Token hoặc giữ nguyên ••••" aria-label="Token / khoá bảo mật DDNS" />
         </div>
 
         <!-- 4. Check Interval (Minutes) -->
@@ -484,8 +520,7 @@ onMounted(() => {
             min="5"
             max="1440"
             class="w-full pro-input mono text-sky-300"
-            placeholder="10"
-          />
+            placeholder="10" aria-label="Chu Kỳ Kiểm Tra (Phút)" />
         </div>
       </div>
 
@@ -496,8 +531,7 @@ onMounted(() => {
           v-model.trim="ddnsConfig.username"
           type="text"
           class="w-full pro-input mono text-gray-200"
-          placeholder="Nhập Username tài khoản No-IP / DynDNS"
-        />
+          placeholder="Nhập Username tài khoản No-IP / DynDNS" aria-label="Tài Khoản (Username / Email)" />
       </div>
 
       <div v-if="ddnsConfig.provider === 'custom'" class="p-3 rounded-lg bg-black/30 border border-white/10 space-y-2">
@@ -506,8 +540,7 @@ onMounted(() => {
           v-model="ddnsConfig.custom_url"
           type="text"
           class="w-full pro-input mono text-xs text-sky-300"
-          placeholder="https://update.example.com/nic/update?hostname=[DOMAIN]&myip=[IP]&key=[TOKEN]"
-        />
+          placeholder="https://update.example.com/nic/update?hostname=[DOMAIN]&myip=[IP]&key=[TOKEN]" aria-label="URL Cập Nhật Tùy Chỉnh (Custom HTTP GET URL)" />
         <p class="text-[11px] text-gray-400">
           Các biến thay thế tự động: <code>[DOMAIN]</code>, <code>[TOKEN]</code>, <code>[IP]</code>, <code>[USERNAME]</code>.
         </p>
@@ -554,7 +587,7 @@ onMounted(() => {
     <div class="pro-card p-4 space-y-3">
       <div class="pro-card-header flex items-center justify-between pb-2 border-b border-white/10">
         <div class="flex items-center gap-2">
-          <span class="pro-card-title">Thiết Bị Đang Kết Nối (Active DHCP Leases)</span>
+          <span class="pro-card-title">Thiết Bị Đang Kết Nối (Đang hoạt động DHCP Leases)</span>
           <span class="badge badge-green">{{ activeLeases.length }} thiết bị</span>
         </div>
         <button type="button" class="btn-secondary text-xs py-1 px-3" :disabled="loading" @click="loadAccess">Làm mới ↻</button>
@@ -564,7 +597,7 @@ onMounted(() => {
         <table class="pro-table">
           <thead>
             <tr>
-              <th>Tên Thiết Bị (Hostname)</th>
+              <th>Tên Thiết Bị (Tên máy)</th>
               <th>Địa Chỉ IP</th>
               <th>Địa Chỉ MAC</th>
               <th>Nhà Sản Xuất (OUI)</th>
@@ -607,7 +640,7 @@ onMounted(() => {
           <span class="pro-card-title">Danh Sách IP Cố Định Đã Ghim (Static Reservations)</span>
           <span class="badge badge-blue">{{ staticLeases.length }} quy tắc</span>
         </div>
-        <button type="button" class="btn-primary text-xs py-1 px-3 min-w-[162px]" @click="showAddStatic = !showAddStatic">
+        <button type="button" class="btn-primary text-xs py-1 px-3 min-w-[162px]" @click="showAddStatic = !showAddStatic" :aria-expanded="showAddStatic">
           {{ showAddStatic ? '✕ Hủy Bỏ' : '+ Ghim Thêm IP Cố Định' }}
         </button>
       </div>
@@ -616,15 +649,15 @@ onMounted(() => {
       <form v-if="showAddStatic" class="p-3.5 rounded-lg bg-black/40 border border-sky-500/30 grid grid-cols-1 md:grid-cols-4 gap-3 text-xs items-end" @submit.prevent="addStaticLease">
         <div>
           <label class="block text-gray-300 font-semibold mb-1">Tên Thiết Bị</label>
-          <input v-model="newStatic.name" type="text" required class="w-full pro-input" placeholder="vd: Camera-Sank" />
+          <input v-model="newStatic.name" type="text" required class="w-full pro-input" placeholder="vd: Camera-Sank" aria-label="Tên Thiết Bị" />
         </div>
         <div>
           <label class="block text-gray-300 font-semibold mb-1">Địa Chỉ MAC</label>
-          <input v-model="newStatic.mac" type="text" required class="w-full pro-input mono" placeholder="AA:BB:CC:DD:EE:FF" />
+          <input v-model="newStatic.mac" type="text" required class="w-full pro-input mono" placeholder="AA:BB:CC:DD:EE:FF" aria-label="Địa Chỉ MAC" />
         </div>
         <div>
           <label class="block text-gray-300 font-semibold mb-1">Địa Chỉ IP Muốn Ghim</label>
-          <input v-model="newStatic.ip" type="text" required class="w-full pro-input mono font-bold text-sky-400" placeholder="192.168.2.X" />
+          <input v-model="newStatic.ip" type="text" required class="w-full pro-input mono font-bold text-sky-400" placeholder="192.168.2.X" aria-label="Địa Chỉ IP Muốn Ghim" />
         </div>
         <div>
           <button type="submit" class="btn-primary w-full py-1.5 text-xs font-bold">Xác Nhận Ghim IP</button>

@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -14,8 +15,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
+
+const ddnsConfigPath = "/etc/r3p/ddns.json"
 
 func generateSelfSignedCertificate(certPath, keyPath string) error {
 	if certPath == "" || keyPath == "" || filepath.Clean(certPath) == filepath.Clean(keyPath) {
@@ -96,7 +100,7 @@ func generateSelfSignedCertificate(certPath, keyPath string) error {
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
-		DNSNames:              []string{"localhost", hostname},
+		DNSNames:              certificateDNSNames(hostname),
 		IPAddresses:           ipSANs,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &template, &template, &privateKey.PublicKey, privateKey)
@@ -123,6 +127,95 @@ func generateSelfSignedCertificate(certPath, keyPath string) error {
 		return fmt.Errorf("validate generated TLS key pair: %w", err)
 	}
 	return nil
+}
+
+// certificateDNSNames returns the DNS SANs for the management certificate.
+// Besides localhost and the router hostname it includes the public DDNS name
+// (when configured) so browsers reach the router through DuckDNS with a name
+// match instead of an additional hostname-mismatch error.
+func certificateDNSNames(hostname string) []string {
+	return certificateDNSNamesFromDDNSFile(ddnsConfigPath, hostname)
+}
+
+func certificateDNSNamesFromDDNSFile(path, hostname string) []string {
+	names := []string{"localhost"}
+	if host := strings.TrimSpace(hostname); host != "" {
+		names = append(names, host)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return names
+	}
+	var cfg struct {
+		Provider string `json:"provider"`
+		Domain   string `json:"domain"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return names
+	}
+	if host := certificateDDNSHostname(cfg.Provider, cfg.Domain); host != "" {
+		for _, existing := range names {
+			if strings.EqualFold(existing, host) {
+				return names
+			}
+		}
+		names = append(names, host)
+	}
+	return names
+}
+
+func certificateDDNSHostname(provider, domain string) string {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	d := strings.ToLower(strings.TrimSpace(domain))
+	d = strings.TrimPrefix(d, "https://")
+	d = strings.TrimPrefix(d, "http://")
+	d = strings.TrimSuffix(d, "/")
+	d = strings.TrimSuffix(d, ".")
+	if d == "" || strings.ContainsAny(d, "/ :?#[]@") {
+		return ""
+	}
+	switch p {
+	case "duckdns":
+		d = strings.TrimSuffix(d, ".duckdns.org")
+		if d == "" {
+			return ""
+		}
+		host := d + ".duckdns.org"
+		if isValidDNSHostname(host) {
+			return host
+		}
+		return ""
+	case "":
+		return ""
+	default:
+		if strings.Contains(d, ".") && isValidDNSHostname(d) {
+			return d
+		}
+		return ""
+	}
+}
+
+func isValidDNSHostname(host string) bool {
+	host = strings.TrimSuffix(host, ".")
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 {
+			return false
+		}
+		for i, r := range label {
+			isLetter := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+			isDigit := r >= '0' && r <= '9'
+			if !isLetter && !isDigit && r != '-' {
+				return false
+			}
+			if r == '-' && (i == 0 || i == len(label)-1) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func writeNewFile(path string, contents []byte, mode os.FileMode) error {

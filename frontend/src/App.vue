@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import AppTopbar from '@/components/layout/AppTopbar.vue'
+import ConfirmHost from '@/components/ui/ConfirmHost.vue'
 import LoginView from '@/views/LoginView.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useNetworkStore } from '@/stores/network'
@@ -15,7 +16,7 @@ const auth = useAuthStore()
 const network = useNetworkStore()
 const system = useSystemStore()
 const mobileSidebarOpen = ref(false)
-const stream = useSSE()
+const { connect: connectStream, disconnect: disconnectStream, error: streamError } = useSSE()
 const preferences = useUiPreferences()
 const collapsed = computed({
   get: () => preferences.state.sidebarCollapsed,
@@ -24,15 +25,26 @@ const collapsed = computed({
 const colorScheme = window.matchMedia('(prefers-color-scheme: light)')
 let refreshTimer: ReturnType<typeof setInterval> | null = null
 
+const bottomNav = [
+  { to: '/', icon: '📊', labelKey: 'mobile_overview' },
+  { to: '/ai', icon: '🤖', labelKey: 'mobile_ai' },
+  { to: '/network', icon: '🌐', labelKey: 'mobile_network' },
+  { to: '/downloads', icon: '⬇️', labelKey: 'mobile_downloads' },
+] as const
+
+function closeMobileSidebar() {
+  mobileSidebarOpen.value = false
+}
+
 watch(
   () => route.path,
   () => {
-    mobileSidebarOpen.value = false
+    closeMobileSidebar()
   },
 )
 
 watch(
-  () => [preferences.state.theme, preferences.state.accent],
+  () => [preferences.state.theme, preferences.state.accent, preferences.state.hassStyle],
   () => preferences.applyTheme(),
   { immediate: true },
 )
@@ -60,13 +72,13 @@ watch(
   (authenticated) => {
     stopOverviewTimer()
     if (authenticated) {
-      stream.connect()
+      connectStream()
       void loadOverview()
       void preferences.syncFromServer()
       refreshTimer = setInterval(() => void loadOverview(), 20_000)
     } else {
       preferences.setServerSync(false)
-      stream.disconnect()
+      disconnectStream()
     }
   },
 )
@@ -90,94 +102,99 @@ onUnmounted(() => {
   window.removeEventListener('r3p:unauthorized', handleUnauthorized)
   colorScheme.removeEventListener('change', handleSystemThemeChange)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
-  stream.disconnect()
+  disconnectStream()
   stopOverviewTimer()
 })
 </script>
 
 <template>
-  <main v-if="auth.checking" class="min-h-full flex items-center justify-center text-sm text-gray-400">
+  <main v-if="auth.checking" class="min-h-full flex items-center justify-center text-sm text-[var(--text-muted)]">
     {{ preferences.t('checking_session') }}
   </main>
   <LoginView v-else-if="!auth.authenticated" />
-  <div v-else class="flex h-screen overflow-hidden relative">
-    <!-- Desktop Persistent Sidebar (Hidden on Mobile 9:16) -->
+  <div v-else class="app-shell flex h-screen overflow-hidden relative">
+    <a class="skip-link" href="#main-content">Bỏ qua đến nội dung chính</a>
+
+    <!-- Desktop persistent sidebar -->
     <AppSidebar
       :collapsed="collapsed"
       class="hidden lg:flex"
       @toggle="collapsed = !collapsed"
     />
 
-    <!-- Mobile Slide-Over Drawer for 9:16 Screens -->
+    <!-- Mobile slide-over drawer -->
     <div
       v-if="mobileSidebarOpen"
+      id="mobile-sidebar"
       class="fixed inset-0 z-50 lg:hidden flex"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Danh mục điều hướng"
+      v-modal="{ onClose: closeMobileSidebar }"
     >
-      <!-- Backdrop -->
       <div
-        class="fixed inset-0 bg-black/75 backdrop-blur-sm transition-opacity"
-        @click="mobileSidebarOpen = false"
+        class="fixed inset-0 backdrop-blur-sm transition-opacity"
+        style="background: rgba(2, 6, 23, 0.66)"
+        aria-hidden="true"
+        @click="closeMobileSidebar"
       ></div>
-      <!-- Drawer Panel -->
-      <div class="relative w-[285px] max-w-[85vw] h-full z-10 shadow-2xl flex flex-col bg-[#0b0f19]">
+      <div class="relative w-[300px] max-w-[88vw] h-full z-10 shadow-2xl flex flex-col bg-[var(--bg-sidebar)]">
         <AppSidebar
           :collapsed="false"
           :is-mobile="true"
-          @close="mobileSidebarOpen = false"
+          @close="closeMobileSidebar"
         />
       </div>
     </div>
 
-    <!-- Main Workspace Column -->
+    <!-- Main workspace column -->
     <div class="flex min-w-0 flex-1 flex-col">
       <AppTopbar @open-mobile-sidebar="mobileSidebarOpen = true" />
-      <div class="min-h-0 flex-1 overflow-y-auto pb-16 lg:pb-0">
-        <RouterView />
+
+      <div
+        v-if="streamError"
+        class="flex items-center gap-2 px-4 py-2 text-xs font-medium"
+        style="background: var(--danger-bg); color: var(--accent-danger); border-bottom: 1px solid var(--danger-border)"
+        role="status"
+        aria-live="polite"
+      >
+        <span aria-hidden="true">⚠</span>
+        <span>{{ streamError }}</span>
       </div>
+
+      <main id="main-content" class="app-main-scroll" tabindex="-1">
+        <RouterView />
+      </main>
     </div>
 
-    <!-- Mobile Bottom Navigation Bar (1-Thumb Access in 9:16 Portrait) -->
-    <nav class="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0d121e]/95 backdrop-blur-md border-t border-white/10 h-14 flex items-center justify-around px-1 text-[11px] font-medium select-none shadow-2xl">
+    <!-- Mobile bottom navigation with safe-area padding -->
+    <nav
+      class="app-mobile-nav lg:hidden fixed bottom-0 left-0 right-0 z-40 flex items-stretch justify-around px-1 text-[11px] font-medium select-none shadow-2xl"
+      aria-label="Điều hướng nhanh"
+    >
       <router-link
-        to="/"
-        class="flex flex-col items-center justify-center flex-1 py-1 transition cursor-pointer"
-        :class="route.path === '/' ? 'text-sky-400 font-bold' : 'text-gray-400 hover:text-gray-200'"
+        v-for="item in bottomNav"
+        :key="item.to"
+        :to="item.to"
+        class="flex flex-col items-center justify-center flex-1 py-1 transition min-h-[48px]"
+        :class="route.path === item.to ? 'text-[var(--accent-primary)] font-bold' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'"
+        :aria-current="route.path === item.to ? 'page' : undefined"
       >
-        <span class="text-base leading-none">📊</span>
-        <span class="text-[10px] tracking-tight mt-0.5">{{ preferences.t('mobile_overview') }}</span>
-      </router-link>
-      <router-link
-        to="/ai"
-        class="flex flex-col items-center justify-center flex-1 py-1 transition cursor-pointer"
-        :class="route.path === '/ai' ? 'text-sky-400 font-bold' : 'text-gray-400 hover:text-gray-200'"
-      >
-        <span class="text-base leading-none">🤖</span>
-        <span class="text-[10px] tracking-tight mt-0.5">{{ preferences.t('mobile_ai') }}</span>
-      </router-link>
-      <router-link
-        to="/network"
-        class="flex flex-col items-center justify-center flex-1 py-1 transition cursor-pointer"
-        :class="route.path === '/network' ? 'text-sky-400 font-bold' : 'text-gray-400 hover:text-gray-200'"
-      >
-        <span class="text-base leading-none">🌐</span>
-        <span class="text-[10px] tracking-tight mt-0.5">{{ preferences.t('mobile_network') }}</span>
-      </router-link>
-      <router-link
-        to="/downloads"
-        class="flex flex-col items-center justify-center flex-1 py-1 transition cursor-pointer"
-        :class="route.path === '/downloads' ? 'text-sky-400 font-bold' : 'text-gray-400 hover:text-gray-200'"
-      >
-        <span class="text-base leading-none">⬇️</span>
-        <span class="text-[10px] tracking-tight mt-0.5">{{ preferences.t('mobile_downloads') }}</span>
+        <span class="text-base leading-none" aria-hidden="true">{{ item.icon }}</span>
+        <span class="text-[10px] tracking-tight mt-0.5">{{ preferences.t(item.labelKey) }}</span>
       </router-link>
       <button
         type="button"
-        class="flex flex-col items-center justify-center flex-1 py-1 text-gray-400 hover:text-sky-400 transition cursor-pointer"
+        class="flex flex-col items-center justify-center flex-1 py-1 text-[var(--text-muted)] hover:text-[var(--accent-primary)] transition min-h-[48px]"
+        :aria-expanded="mobileSidebarOpen"
+        aria-controls="mobile-sidebar"
         @click="mobileSidebarOpen = true"
       >
-        <span class="text-base leading-none">☰</span>
+        <span class="text-base leading-none" aria-hidden="true">☰</span>
         <span class="text-[10px] tracking-tight mt-0.5">{{ preferences.t('mobile_all_tabs') }}</span>
       </button>
     </nav>
+
+    <ConfirmHost />
   </div>
 </template>

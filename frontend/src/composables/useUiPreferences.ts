@@ -35,7 +35,6 @@ const allowedWidgets: DashboardWidgetId[] = [
 ]
 const allowedThemes: ThemeMode[] = ['dark', 'light', 'system']
 const allowedAccents: AccentColor[] = ['blue', 'teal', 'purple', 'green', 'orange']
-const allowedLangs: LangCode[] = ['vi', 'en', 'cn']
 const allowedHassStyles: HassThemeStyle[] = ['hass-classic', 'hass-mushroom', 'hass-neon']
 
 export { allowedAccents }
@@ -66,6 +65,7 @@ export const translations: Record<LangCode, Record<string, string>> = {
     nav_config: 'Cấu Hình UCI',
     nav_downloads: 'Tải Video (yt-dlp)',
     nav_sites: 'Web & Blog Host',
+    title_sites: 'Web & Blog',
     nav_nas: 'Share & USB',
     nav_explorer: 'Duyệt Tệp & Thư Mục',
     nav_apps: 'Kho Ứng Dụng',
@@ -73,22 +73,22 @@ export const translations: Record<LangCode, Record<string, string>> = {
     nav_iot: 'Thiết Bị IoT (MQTT)',
     nav_plugins: 'Tiện Ích Mở Rộng',
     nav_system: 'Hệ Thống & Firmware',
-    title_dashboard: 'Tổng Quan Hệ Thống R3P MINI SERVER OS',
-    title_ai: 'Trợ Lý AI Quản Trị Hệ Thống (Full Root & API)',
-    title_network: 'Giám Sát & Cấu Hình Mạng LAN / WAN / Gateway',
-    title_wireless: 'Trạm Phát Wi-Fi Dual-Band & Thu Wi-Fi Client (MT7615N)',
-    title_adblock: 'Lá Chắn Chặn Quảng Cáo & Mã Độc Toàn Mạng (AdBlock DNS)',
-    title_firewall: 'Quản Lý Tường Lửa, Cổng & NAT',
-    title_access: 'Quản Lý Truy Cập, SSH & Máy Chủ DHCP',
-    title_config: 'Trình Chỉnh Sửa Cấu Hình Hệ Thống (UCI)',
-    title_downloads: 'Trình Tải Video yt-dlp Trực Tiếp Trên R3P',
-    title_nas: 'Share & USB (Samba SMB, vsftpd FTP & Cổng USB 3.0)',
-    title_explorer: 'Quản Lý Tệp Hệ Thống & Cây Thư Mục USB (Trình Soạn Thảo)',
-    title_apps: 'Kho Ứng Dụng OpenWrt & GitHub Repositories',
-    title_automation: 'Lập Lịch Tự Động Hóa & Tiến Trình Cron',
-    title_iot: 'Trung Tâm Điều Khiển Nhà Thông Minh IoT (MQTT)',
-    title_plugins: 'Quản Lý Plugins Hệ Thống',
-    title_system: 'Cập Nhật Firmware (GitHub / Thủ Công) & Nhật Ký Hệ Thống',
+    title_dashboard: 'Tổng quan hệ thống',
+    title_ai: 'Trợ lý AI',
+    title_network: 'Mạng LAN / WAN',
+    title_wireless: 'Wi-Fi',
+    title_adblock: 'AdBlock DNS',
+    title_firewall: 'Tường lửa & NAT',
+    title_access: 'Truy cập & DHCP',
+    title_config: 'Cấu hình UCI',
+    title_downloads: 'Tải xuống',
+    title_nas: 'NAS & USB',
+    title_explorer: 'Duyệt tệp',
+    title_apps: 'Ứng dụng',
+    title_automation: 'Tự động hóa',
+    title_iot: 'Thiết bị IoT',
+    title_plugins: 'Tiện ích mở rộng',
+    title_system: 'Hệ thống & Firmware',
     internet_online: 'INTERNET: TRỰC TUYẾN',
     internet_offline: 'INTERNET: NGOẠI TUYẾN',
     checking: 'ĐANG KIỂM TRA...',
@@ -194,6 +194,7 @@ export const translations: Record<LangCode, Record<string, string>> = {
     nav_config: 'Config (UCI)',
     nav_downloads: 'Video Downloader (yt-dlp)',
     nav_sites: 'Web & Blog Host',
+    title_sites: 'Web & Blog',
     nav_nas: 'Share & USB',
     nav_explorer: 'File Explorer & Tree',
     nav_apps: 'Applications',
@@ -201,7 +202,7 @@ export const translations: Record<LangCode, Record<string, string>> = {
     nav_iot: 'IoT (MQTT)',
     nav_plugins: 'Plugins',
     nav_system: 'System & Firmware',
-    title_dashboard: 'R3P MINI SERVER OS Dashboard Overview',
+    title_dashboard: 'R3P Home Server Dashboard',
     title_ai: 'R3P Root AI System Agent (API & Chat Console)',
     title_network: 'Network Monitor & LAN/WAN/Gateway Configuration',
     title_wireless: 'Wireless AP & Wi-Fi Client (MT7615N 4x4)',
@@ -322,6 +323,7 @@ export const translations: Record<LangCode, Record<string, string>> = {
     nav_config: 'UCI 系统配置',
     nav_downloads: '下载中心',
     nav_sites: 'Web 与博客托管',
+    title_sites: 'Web 与博客托管',
     nav_nas: 'NAS 与 USB 3.0',
     nav_explorer: '文件管理与目录树',
     nav_apps: 'OpenWrt 应用商店',
@@ -329,7 +331,7 @@ export const translations: Record<LangCode, Record<string, string>> = {
     nav_iot: '物联网中心 (MQTT)',
     nav_plugins: '插件管理',
     nav_system: '固件更新与系统日志',
-    title_dashboard: 'R3P MINI SERVER OS 智能路由与系统总览',
+    title_dashboard: 'R3P Home Server 系统总览',
     title_ai: 'R3P Root AI 智能中枢 (API 与终端对话)',
     title_network: '网络监控与 LAN / WAN / 网关设置',
     title_wireless: '双频 Wi-Fi 发射与无线中继客户端 (MT7615N)',
@@ -462,7 +464,10 @@ function loadPreferences(): Preferences {
       hiddenWidgets: [...new Set(hiddenWidgets)],
       theme: allowedThemes.includes(record.theme as ThemeMode) ? (record.theme as ThemeMode) : 'dark',
       accent: allowedAccents.includes(record.accent as AccentColor) ? (record.accent as AccentColor) : 'blue',
-      lang: allowedLangs.includes(record.lang as LangCode) ? (record.lang as LangCode) : 'vi',
+      // The product now ships a Vietnamese-first interface. Older saved
+      // preferences may still contain `en`/`cn`; never expose that partial
+      // translation state in the chrome again.
+      lang: 'vi',
       hassStyle: allowedHassStyles.includes(record.hassStyle as HassThemeStyle)
         ? (record.hassStyle as HassThemeStyle)
         : 'hass-mushroom',
@@ -545,6 +550,11 @@ export function useUiPreferences() {
 
   function toggleTheme() {
     state.theme = state.theme === 'light' ? 'dark' : 'light'
+    applyTheme()
+  }
+
+  function setTheme(theme: ThemeMode) {
+    state.theme = allowedThemes.includes(theme) ? theme : 'dark'
     applyTheme()
   }
 
@@ -634,9 +644,9 @@ export function useUiPreferences() {
         if (allowedAccents.includes(extra.accent as AccentColor)) {
           state.accent = extra.accent as AccentColor
         }
-        if (allowedLangs.includes(extra.lang as LangCode)) {
-          state.lang = extra.lang as LangCode
-        }
+        // Ignore legacy language values from the server while the interface
+        // is Vietnamese-first.
+        state.lang = 'vi'
         if (allowedHassStyles.includes(extra.hassStyle as HassThemeStyle)) {
           state.hassStyle = extra.hassStyle as HassThemeStyle
         }
@@ -663,7 +673,7 @@ export function useUiPreferences() {
       }
       serverSyncEnabled = true
     } catch {
-      serverSyncEnabled = prevSync || true
+      serverSyncEnabled = prevSync
     }
   }
 
@@ -672,6 +682,7 @@ export function useUiPreferences() {
     moveWidget,
     reset,
     toggleTheme,
+    setTheme,
     cycleLang,
     setLang,
     setHassStyle,

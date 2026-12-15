@@ -46,3 +46,21 @@ func TestWriteAdblockDnsmasqConfigAndDoHValidation(t *testing.T) {
 		t.Fatalf("expected private IP DoH URL to fail SSRF validation")
 	}
 }
+
+func TestDoHConcurrencyLimit(t *testing.T) {
+	for i := 0; i < maxDoHConcurrent; i++ {
+		if !tryAcquireDoHSlot() {
+			t.Fatalf("expected DoH slot %d to be available", i)
+		}
+	}
+	if tryAcquireDoHSlot() {
+		t.Fatal("DoH concurrency limit must reject work beyond maxDoHConcurrent")
+	}
+	for i := 0; i < maxDoHConcurrent; i++ {
+		releaseDoHSlot()
+	}
+	if !tryAcquireDoHSlot() {
+		t.Fatal("DoH slot should be reusable after release")
+	}
+	releaseDoHSlot()
+}

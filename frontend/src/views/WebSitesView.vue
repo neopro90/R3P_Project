@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { apiRequest } from '@/services/api'
+import { confirmAction } from '@/composables/useConfirm'
 
 interface WebSiteEntry {
   id: string
@@ -50,14 +51,18 @@ async function createSite() {
   notice.value = null
   const name = newName.value.trim()
   if (!name) return
+  if (newMode.value === 'proxy' && !newDomain.value.trim()) {
+    errorMsg.value = 'Reverse Proxy phải dùng một tên miền riêng để tách khỏi origin của trang quản trị. Vui lòng nhập Domain.'
+    return
+  }
   submitting.value = true
   try {
     const payload: Record<string, any> = {
       name,
       mode: newMode.value,
-      routePrefix: newPrefix.value.trim(),
+      routePrefix: newMode.value === 'proxy' ? '' : newPrefix.value.trim(),
       domain: newDomain.value.trim(),
-      stripPrefix: newStripPrefix.value,
+      stripPrefix: newMode.value === 'proxy' ? false : newStripPrefix.value,
       enabled: true,
     }
     if (newMode.value === 'proxy') {
@@ -93,7 +98,12 @@ async function toggleSite(site: WebSiteEntry) {
 }
 
 async function deleteSite(site: WebSiteEntry) {
-  if (!confirm(`Xóa cấu hình site "${site.name}"? (Dữ liệu trên ổ đĩa vẫn được giữ an toàn)`)) return
+  if (!(await confirmAction({
+    title: 'Xóa cấu hình site',
+    message: `Xóa cấu hình site "${site.name}"? Dữ liệu trên ổ đĩa vẫn được giữ an toàn.`,
+    confirmLabel: 'Xóa site',
+    danger: true,
+  }))) return
   try {
     await apiRequest(`/sites/${encodeURIComponent(site.id)}`, { method: 'DELETE' })
     notice.value = `Đã xóa cấu hình site "${site.name}".`
@@ -120,12 +130,12 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="h-full w-full overflow-y-auto p-3 space-y-3">
-    <div v-if="notice" class="r3p-toast r3p-toast-success">
+  <div class="view-shell h-full w-full overflow-y-auto p-3 space-y-3">
+    <div v-if="notice" class="r3p-toast r3p-toast-success" role="status" aria-live="polite">
       <span class="r3p-toast-text">{{ notice }}</span>
       <button type="button" class="text-xs px-1 cursor-pointer" @click="notice = null">✕</button>
     </div>
-    <div v-if="errorMsg" class="r3p-toast r3p-toast-error">
+    <div v-if="errorMsg" class="r3p-toast r3p-toast-error" role="status" aria-live="polite">
       <span class="r3p-toast-text">{{ errorMsg }}</span>
       <button type="button" class="text-xs px-1 cursor-pointer" @click="errorMsg = null">✕</button>
     </div>
@@ -151,32 +161,37 @@ onMounted(() => {
       <form class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs" @submit.prevent="createSite">
         <div>
           <label class="block text-[11px] text-gray-400 uppercase mb-1">Tên Site (Slug)</label>
-          <input v-model="newName" required placeholder="vd: blog-ca-nhan" class="w-full pro-input mono" />
+          <input v-model="newName" required placeholder="vd: blog-ca-nhan" class="w-full pro-input mono" aria-label="Tên Site (Slug)" />
         </div>
         <div>
           <label class="block text-[11px] text-gray-400 uppercase mb-1">Chế Độ</label>
-          <select v-model="newMode" class="w-full pro-input">
-            <option value="static">Static Site / Blog (HTML, Hugo, Astro)</option>
-            <option value="proxy">Reverse Proxy (App LAN / Localhost)</option>
+          <select v-model="newMode" class="w-full pro-input" aria-label="Chế Độ">
+            <option value="static">Site tĩnh / Blog (HTML, Hugo, Astro)</option>
+            <option value="proxy">Reverse Proxy (Ứng dụng LAN / localhost)</option>
           </select>
         </div>
-        <div>
+        <div v-if="newMode === 'static'">
           <label class="block text-[11px] text-gray-400 uppercase mb-1">Đường dẫn (Subpath)</label>
-          <input v-model="newPrefix" placeholder="vd: /blog (mặc định /sites/<tên>)" class="w-full pro-input mono" />
+          <input v-model="newPrefix" placeholder="vd: /blog (mặc định /sites/<tên>)" class="w-full pro-input mono" aria-label="Đường dẫn (Subpath)" />
         </div>
         <div>
-          <label class="block text-[11px] text-gray-400 uppercase mb-1">Domain Riêng (Tùy chọn)</label>
-          <input v-model="newDomain" placeholder="vd: blog.home.arpa" class="w-full pro-input mono" />
+          <label class="block text-[11px] text-gray-400 uppercase mb-1">
+            Domain Riêng <span v-if="newMode === 'proxy'" class="text-amber-300">(bắt buộc)</span><span v-else>(tùy chọn)</span>
+          </label>
+          <input
+            v-model="newDomain"
+            required
+            placeholder="vd: blog.home.arpa"
+            class="w-full pro-input mono"
+            :aria-label="newMode === 'proxy' ? 'Domain Riêng (bắt buộc cho Reverse Proxy)' : 'Domain Riêng (tùy chọn)'"
+          />
         </div>
         <div v-if="newMode === 'proxy'">
-          <label class="block text-[11px] text-gray-400 uppercase mb-1">Proxy Target URL</label>
-          <input v-model="newProxyTarget" required placeholder="http://127.0.0.1:8090" class="w-full pro-input mono" />
+          <label class="block text-[11px] text-gray-400 uppercase mb-1">URL ứng dụng đích (Proxy target)</label>
+          <input v-model="newProxyTarget" required placeholder="http://127.0.0.1:8090" class="w-full pro-input mono" aria-label="URL ứng dụng đích (Proxy target)" />
         </div>
-        <div v-if="newMode === 'proxy'" class="flex items-end pb-1.5">
-          <label class="flex items-center gap-2 cursor-pointer">
-            <input v-model="newStripPrefix" type="checkbox" class="rounded" />
-            <span>Cắt bỏ subpath khi chuyển tiếp (Strip Prefix)</span>
-          </label>
+        <div v-if="newMode === 'proxy'" class="md:col-span-2 lg:col-span-3 rounded-lg border px-3 py-2 text-[11px] leading-relaxed" style="border-color: var(--info-border); background: var(--info-bg); color: var(--text-secondary)">
+          Reverse Proxy bắt buộc truy cập qua Domain riêng để ứng dụng đích có origin tách biệt với API quản trị. Subpath dùng chung origin chỉ áp dụng cho site tĩnh và được sandbox.
         </div>
         <div class="md:col-span-2 lg:col-span-3 flex justify-end">
           <button type="submit" class="btn-primary text-xs py-2 px-4" :disabled="submitting">
@@ -200,7 +215,7 @@ onMounted(() => {
             <tr>
               <th>Tên</th>
               <th>Chế độ</th>
-              <th>Route / Domain</th>
+              <th>Đường dẫn / Tên miền</th>
               <th>Nguồn / Đích</th>
               <th>Trạng thái</th>
               <th class="text-right">Thao tác</th>
@@ -211,7 +226,7 @@ onMounted(() => {
               <td class="mono font-semibold">{{ s.name }}</td>
               <td>
                 <span class="badge" :class="s.mode === 'static' ? 'badge-blue' : 'badge-purple'">
-                  {{ s.mode === 'static' ? 'STATIC' : 'PROXY' }}
+                  {{ s.mode === 'static' ? 'TĨNH' : 'PROXY' }}
                 </span>
               </td>
               <td class="mono text-sky-400">

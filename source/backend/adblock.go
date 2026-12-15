@@ -1088,7 +1088,7 @@ type AdStreamEvent struct {
 	Domain    string `json:"domain"`
 	Category  string `json:"category"` // Video Ad, Tracker, Popup/Push, Telemetry, Normal
 	ClientIP  string `json:"client_ip"`
-	Action    string `json:"action"`   // BLOCKED, ANALYZED, ALLOWED
+	Action    string `json:"action"` // BLOCKED, ANALYZED, ALLOWED
 	Pattern   string `json:"pattern"`
 	Timestamp string `json:"timestamp"`
 }
@@ -1388,6 +1388,26 @@ var (
 	})
 )
 
+const maxDoHConcurrent = 16
+
+var dohSlots = make(chan struct{}, maxDoHConcurrent)
+
+func tryAcquireDoHSlot() bool {
+	select {
+	case dohSlots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func releaseDoHSlot() {
+	select {
+	case <-dohSlots:
+	default:
+	}
+}
+
 func ensureDoHForwarderRunning(upstream string) error {
 	u := strings.TrimSpace(upstream)
 	if u == "" {
@@ -1422,7 +1442,15 @@ func ensureDoHForwarderRunning(upstream string) error {
 			}
 			pkt := make([]byte, n)
 			copy(pkt, buf[:n])
-			go forwardDoHPacket(c, clientAddr, pkt)
+			if !tryAcquireDoHSlot() {
+				// Shed load rather than spawning unbounded goroutines; the
+				// DNS client/dnsmasq will retry.
+				continue
+			}
+			go func(addr *net.UDPAddr, query []byte) {
+				defer releaseDoHSlot()
+				forwardDoHPacket(c, addr, query)
+			}(clientAddr, pkt)
 		}
 	}(conn)
 	return nil
@@ -1464,4 +1492,3 @@ func forwardDoHPacket(conn *net.UDPConn, clientAddr *net.UDPAddr, query []byte) 
 	}
 	_, _ = conn.WriteToUDP(ans, clientAddr)
 }
-

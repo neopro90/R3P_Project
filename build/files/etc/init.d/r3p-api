@@ -1,0 +1,65 @@
+#!/bin/sh /etc/rc.common
+# R3P API Service — OpenWrt init.d script
+# Manages the Go-based system info API daemon
+
+USE_PROCD=1
+START=95
+STOP=10
+
+PROG=/usr/bin/r3p-api
+PIDFILE=/var/run/r3p-api.pid
+LOG=/var/log/r3p-api.log
+TOKEN_FILE=/etc/r3p/api-token
+TOKEN_COPY=/root/r3p-api-token
+TLS_CERT=/etc/r3p/api.crt
+TLS_KEY=/etc/r3p/api.key
+
+prepare_credentials() {
+    mkdir -p /etc/r3p || return 1
+    chmod 700 /etc/r3p || return 1
+    if [ ! -s "$TOKEN_FILE" ]; then
+    	token="$(dd if=/dev/urandom bs=32 count=1 2>/dev/null | hexdump -v -e '1/1 "%02x"')"
+    	[ "${#token}" -eq 64 ] || {
+    		logger -t r3p-api "Failed to generate API access token"
+    		return 1
+    	}
+    	umask 077
+    	printf '%s\n' "$token" > "$TOKEN_FILE" || return 1
+    	printf '%s\n' "$token" > "$TOKEN_COPY" || return 1
+    	chmod 600 "$TOKEN_FILE" "$TOKEN_COPY" || return 1
+    	logger -t r3p-api "Generated first-boot API token; retrieve it from /root/r3p-api-token over local SSH"
+    fi
+    chmod 600 "$TOKEN_FILE" || return 1
+    "$PROG" generate-cert "$TLS_CERT" "$TLS_KEY" || return 1
+    chmod 600 "$TLS_KEY" || return 1
+}
+
+start_service() {
+    prepare_credentials || return 1
+    procd_open_instance r3p-api
+    procd_set_param command "$PROG"
+    procd_set_param env \
+    	R3P_PORT=8443 \
+    	R3P_BIND="" \
+    	R3P_STATIC_DIR=/www \
+    	R3P_API_TOKEN_FILE="$TOKEN_FILE" \
+    	R3P_TLS_CERT="$TLS_CERT" \
+    	R3P_TLS_KEY="$TLS_KEY"
+    procd_set_param respawn 3600 5 5   # respawn: threshold=3600s, timeout=5s, max_crash=5
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_set_param pidfile "$PIDFILE"
+    procd_close_instance
+}
+
+stop_service() {
+    if [ -f "$PIDFILE" ]; then
+        kill "$(cat $PIDFILE)" 2>/dev/null
+        rm -f "$PIDFILE"
+    fi
+}
+
+reload_service() {
+    stop_service
+    start_service
+}

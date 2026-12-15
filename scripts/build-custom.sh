@@ -63,6 +63,10 @@ aria2 adblock-fast ksmbd-server kmod-fs-ksmbd \
 -rpcd-mod-luci -px5g-mbedtls"
 
 mkdir -p "$OUTPUT_DIR"
+# OpenWrt 25.12.5 APK feed tags currently include openwrt:section on the same
+# query line as openwrt:abiversion; the upstream ImageBuilder leaks it into a
+# package argument. Apply the idempotent local workaround before building.
+bash "$PROJECT_ROOT/scripts/patch-imagebuilder-apk.sh" "$IMAGEBUILDER_ROOT"
 cd "$IMAGEBUILDER_ROOT"
 echo "Selected packages: $PACKAGES"
 make image PROFILE="$PROFILE" PACKAGES="$PACKAGES" FILES="$OVERLAY_DIR" BIN_DIR="$OUTPUT_DIR"

@@ -4,6 +4,33 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+> **Historical note (2026-12-15):** releases v1.1.27–v1.1.35 were tagged in Git but were not consistently recorded in this file. Their details may be incomplete; consult `git log` and the release tags. The entries below are not a complete history.
+
+## [v1.1.37] - 2026-12-15 (Revision 37)
+
+### Security
+- **CORS/origin validation:** same-origin checks now compare scheme, hostname and effective port (not just hostname), preventing cross-origin reads from another local service on a different port.
+- **Security headers:** management responses now send CSP, HSTS and Permissions-Policy headers in addition to the existing nosniff/referrer/frame protections.
+- **Authentication hardening:** new admin passwords require 12–64 characters; changing the root password revokes all active sessions and no longer overwrites the independent API token. The shipped first-boot `root`/`root` credential is accepted by the API only from local/private addresses until the password is changed from the LAN.
+- **First-boot provisioning:** the Wi-Fi PSK is randomly generated per device and written only to `/root/r3p-first-boot-credentials.txt` (mode `0600`). No SMB shares, users or guest access are created by default.
+- **SMB defaults:** Samba4, ksmbd and the API factory-share fallback all ship with no shares/users, no guest shares and `allow_guest_ipc=0`. Shares remain an explicit authenticated admin action. The factory-first-boot Wi-Fi setup also secures any secondary AP interface with the per-device PSK.
+- **TLS certificate names:** regenerated self-signed certificates now cover the router hostname, active LAN IPs and the configured DuckDNS hostname (read from `/etc/r3p/ddns.json`), so remote access through DuckDNS no longer has an avoidable hostname-mismatch error.
+- **File Explorer:** the sensitive-path denylist now covers additional credential and state files.
+- **Hosted sites:** static-site serving blocks symlink escapes; same-origin route-prefix static sites are served with a CSP sandbox; reverse-proxy entries are restricted as documented in the API/security docs.
+- **AI execution gates:** `allow_exec` and `auto_execute` are independent and default to `false`; LLM-generated tool blocks require `auto_execute`; direct `!command` execution via the web UI or allowlisted Telegram chat requires `allow_exec`; Telegram AI defaults to off.
+
+### Added
+- **Encrypted full backups:** `POST /api/v1/system/backup` with `{"passphrase":"..."}` returns an encrypted `.r3pbak` full backup (AES-256-GCM, PBKDF2-SHA256). Restore accepts a passphrase form field. Auto-backup configuration supports `encrypt` and a masked `passphrase`; auto-backups are encrypted when enabled.
+- **Release signing:** release artifacts are signed with Ed25519 detached `.sig` files. GitHub OTA bundle/binary/sysupgrade downloads require a signature; sysupgrade additionally requires its `.sha256` sidecar. Signing tooling, key generation, key backup/rotation and verification are documented in `docs/RELEASE_SIGNING.md`.
+- **CI:** `.github/workflows/ci.yml` runs `go vet`/`go test` and frontend tests/build on pushes and pull requests.
+
+### Changed
+- **Sanitized backups:** the default `GET /api/v1/system/backup` archive no longer includes TLS private keys, aria2 RPC configuration, Wi-Fi PSKs or other excluded secrets; it remains a config/state archive for migration and diagnostics.
+- **OTA policy:** manual admin uploads remain admin-trusted; remote GitHub updates are now rejected without a valid Ed25519 signature and, for sysupgrade images, a matching SHA-256 sidecar.
+- **Release tooling:** `scripts/upload-github-rev.ps1` now runs tests/vet before building, uses explicit staging instead of `git add -A`, records the real source commit, and signs artifacts. `scripts/flash-router.sh` selects the newest image and no longer hides `sysupgrade` failures. Firmware overlay `build/files/etc` content is now trackable; generated `build/files/usr` and `build/files/www` remain ignored, and `build/keys/` is ignored.
+- **Documentation:** API, security, data-model and architecture docs, flashing guides and project records were aligned with the v1.1.37 behaviour.
+- **Frontend:** Vietnamese-first UI with a consistent design-token system, responsive desktop/mobile layouts, light/dark/Hass themes, proper landmarks/landmark titles/focus-visible styling, a focus-trapped native confirm dialog (no `window.confirm`), stream-error banner, accessible topbar appearance/account menus, safe local Markdown rendering for AI replies, responsive card headings/action rows and a loading state for NAS users. The incomplete EN/CN language cycle was removed from visible chrome. The Dashboard AdBlock/lease widgets and SystemView backup, restore, update and password flows were aligned with the v1.1.37 API contracts.
+
 ## [v1.1.36] - 2026-12-05 (Revision 36)
 
 ### Added

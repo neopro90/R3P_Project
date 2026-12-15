@@ -33,6 +33,7 @@ func isValidIPv4AddrOrWildcard(s string) bool {
 	ip := net.ParseIP(strings.TrimSpace(s))
 	return ip != nil && ip.To4() != nil
 }
+
 var (
 	nasUsersMu sync.Mutex
 	firewallMu sync.Mutex
@@ -228,7 +229,7 @@ func handleSystemNslookup(w http.ResponseWriter, r *http.Request) {
 // ─── 2. Wireless Management (UCI + iwinfo / iw) ───────────────────────────
 
 // unquoteUCIValue decodes OpenWrt `uci show` / shell-style quoted values
-// cleanly, turning `'Hello'`, `"Hello"`, `'abc'\''def'`, or `''\''Hello'\'''`
+// cleanly, turning `'Hello'`, `"Hello"`, `'abc'\”def'`, or `”\”Hello'\”'`
 // into the underlying string value.
 func unquoteUCIValue(raw string) string {
 	s := strings.TrimSpace(raw)
@@ -1114,29 +1115,29 @@ func handleFirewallRule(w http.ResponseWriter, r *http.Request) {
 // ─── 4. NAS & Storage File Manager ────────────────────────────────────────
 
 type ShareItem struct {
-	Name      string `json:"name"`
-	Path      string `json:"path"`
-	ReadOnly  bool   `json:"read_only"`
-	GuestOk   bool   `json:"guest_ok"`
-	Comment   string `json:"comment"`
-	Users     string `json:"users,omitempty"`
-	Password  string `json:"password,omitempty"`
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	ReadOnly bool   `json:"read_only"`
+	GuestOk  bool   `json:"guest_ok"`
+	Comment  string `json:"comment"`
+	Users    string `json:"users,omitempty"`
+	Password string `json:"password,omitempty"`
 }
 
 const sharesConfigFile = "/etc/r3p/shares.json"
+
+func factoryNASShares() []ShareItem {
+	// A fresh install must not publish any SMB share or guest access. The admin
+	// creates shares explicitly through the authenticated NAS UI.
+	return []ShareItem{}
+}
 
 func loadNASShares() []ShareItem {
 	var list []ShareItem
 	hasConfig := settingsDBLoadJSON(bucketCollections, "shares", sharesConfigFile, &list)
 	if !hasConfig {
-		// First-time factory initialization: provide clean standard defaults
-		list = []ShareItem{
-			{Name: "USB_Storage", Path: "/mnt/sda1/share", ReadOnly: false, GuestOk: true, Comment: "USB 3.0 External Storage Root"},
-			{Name: "USB_Downloads", Path: "/mnt/sda1/downloads", ReadOnly: false, GuestOk: true, Comment: "R3P Auto-Downloader & USB High-Speed Downloads"},
-			{Name: "NAND_Share", Path: "/overlay/share", ReadOnly: false, GuestOk: true, Comment: "Persistent NAND Shared Storage"},
-			{Name: "Downloads", Path: "/overlay/downloads", ReadOnly: false, GuestOk: true, Comment: "NAND Download Folder"},
-			{Name: "RAM_Scratch", Path: "/tmp/downloads", ReadOnly: false, GuestOk: true, Comment: "High-Speed RAM Scratch Disk"},
-		}
+		// First-time factory initialization: no shares, no guest access.
+		list = factoryNASShares()
 		saveNASShares(list)
 		return list
 	}
@@ -1167,7 +1168,7 @@ func saveNASShares(list []ShareItem) {
 		s.Password = ""
 		cleanList[i] = s
 	}
-	_ = settingsDBSaveJSON(bucketCollections, "shares", sharesConfigFile, 0644, cleanList)
+	_ = settingsDBSaveJSON(bucketCollections, "shares", sharesConfigFile, 0600, cleanList)
 	_ = syncSambaConfigFile(list)
 }
 
@@ -1249,7 +1250,7 @@ func syncSambaConfigFile(shares []ShareItem) error {
 	ksb.WriteString(fmt.Sprintf("\toption workgroup '%s'\n", escapeUCIQuote(workgroup)))
 	ksb.WriteString(fmt.Sprintf("\toption description '%s'\n", escapeUCIQuote(desc)))
 	ksb.WriteString("\toption interface 'lan'\n")
-	ksb.WriteString("\toption allow_guest_ipc '1'\n")
+	ksb.WriteString("\toption allow_guest_ipc '0'\n")
 
 	for _, s := range shares {
 		name := sanitizeSambaShareName(s.Name)
@@ -1327,8 +1328,8 @@ func syncSambaConfigFile(shares []ShareItem) error {
 		ksb.WriteString("\toption force_root '1'\n")
 	}
 
-	_ = os.WriteFile("/etc/config/ksmbd", []byte(ksb.String()), 0644)
-	err := os.WriteFile("/etc/config/samba4", []byte(sb.String()), 0644)
+	_ = os.WriteFile("/etc/config/ksmbd", []byte(ksb.String()), 0600)
+	err := os.WriteFile("/etc/config/samba4", []byte(sb.String()), 0600)
 	go func() {
 		time.Sleep(300 * time.Millisecond)
 		if _, statErr := os.Stat("/etc/init.d/ksmbd"); statErr == nil {
@@ -2780,6 +2781,21 @@ func handleAccessStaticLease(w http.ResponseWriter, r *http.Request) {
 }
 
 // POST /api/v1/access/password
+// validateNewRootPassword enforces the server-side minimum for NEW root/API
+// passwords. Existing weaker passwords may still authenticate locally so the
+// admin can sign in and replace them.
+func validateNewRootPassword(password string) error {
+	pw := strings.TrimSpace(password)
+	if len(pw) < minRootPasswordLength || len(pw) > 64 {
+		return fmt.Errorf("password must be %d-64 safe characters", minRootPasswordLength)
+	}
+	if strings.ContainsAny(pw, "\r\n'\"\\\x00") {
+		return errors.New("password contains characters not allowed by the router")
+	}
+	return nil
+}
+
+// POST /api/v1/access/password
 func handleAccessPassword(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, false, "method not allowed")
@@ -2793,38 +2809,35 @@ func handleAccessPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pw := strings.TrimSpace(body.Password)
-	if len(pw) < 4 || len(pw) > 64 || strings.ContainsAny(pw, "\r\n'\"\\\x00") {
-		writeJSON(w, http.StatusBadRequest, false, "password must be 4–64 safe characters without quotes or control bytes")
+	if err := validateNewRootPassword(pw); err != nil {
+		writeJSON(w, http.StatusBadRequest, false, err.Error())
 		return
 	}
 	if !requireOpenWrt(w) {
 		return
 	}
-	if _, err := os.Stat("/etc/shadow"); err == nil {
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, "passwd", "root")
-		cmd.Stdin = strings.NewReader(pw + "\n" + pw + "\n")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			writeJSON(w, http.StatusInternalServerError, false, "Không thể cập nhật mật khẩu root hệ thống: "+strings.TrimSpace(string(out))+" ("+err.Error()+")")
-			return
-		}
-	}
-	_ = os.MkdirAll("/etc/r3p", 0700)
-	tmpToken := "/etc/r3p/api-token.tmp"
-	if err := os.WriteFile(tmpToken, []byte(pw+"\n"), 0600); err != nil {
-		writeJSON(w, http.StatusInternalServerError, false, "Không thể lưu api-token: "+err.Error())
+	if st, err := os.Stat("/etc/shadow"); err != nil || st.IsDir() {
+		writeJSON(w, http.StatusInternalServerError, false, "Không thể cập nhật mật khẩu root hệ thống: /etc/shadow không khả dụng")
 		return
 	}
-	if err := os.Rename(tmpToken, "/etc/r3p/api-token"); err != nil {
-		_ = os.Remove(tmpToken)
-		writeJSON(w, http.StatusInternalServerError, false, "Không thể ghi nhận api-token: "+err.Error())
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "passwd", "root")
+	cmd.Stdin = strings.NewReader(pw + "\n" + pw + "\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, false, "Không thể cập nhật mật khẩu root hệ thống: "+strings.TrimSpace(string(out))+" ("+err.Error()+")")
 		return
 	}
+	// The API access token is intentionally independent from the root
+	// password. Never overwrite /etc/r3p/api-token here. Revoke every session
+	// because the credential that authorized them has just changed.
 	if globalAuth != nil {
-		globalAuth.updateToken(pw)
+		globalAuth.invalidateAllSessions()
 	}
-	writeJSON(w, http.StatusOK, true, map[string]bool{"updated": true})
+	writeJSON(w, http.StatusOK, true, map[string]bool{
+		"updated":         true,
+		"reauth_required": true,
+	})
 }
 
 // ─── 6. Automation & Cron (/etc/crontabs/root) ────────────────────────────
@@ -4238,7 +4251,12 @@ func isExcludedBackupPath(p string) bool {
 		"/etc/r3p/r3p.db",
 		"/etc/r3p/r3p.db.lock",
 		"/etc/r3p/api-token",
+		"/etc/r3p/api.key",
 		"/etc/r3p/aria2-rpc-token",
+		"/etc/r3p/aria2.conf",
+		"/etc/r3p/backups",
+		"/etc/r3p/autobackup.json",
+		"/etc/r3p/config.json",
 		"/etc/r3p/sessions.json",
 		"/etc/r3p/ai.json",
 		"/etc/r3p/ai_config.json",
@@ -4251,6 +4269,11 @@ func isExcludedBackupPath(p string) bool {
 		"/etc/r3p/telegram.json",
 		"/etc/r3p/gdrive.json",
 		"/etc/r3p/gdrive_sync.json",
+		"/etc/config/wireless",
+		"/etc/config/network",
+		"/etc/config/ddns",
+		"/etc/crontabs",
+		"/root/r3p-api-token",
 		"/overlay/upper/etc/r3p/r3p.db",
 		"/overlay/upper/etc/r3p/r3p.db.lock",
 	}
@@ -4262,94 +4285,357 @@ func isExcludedBackupPath(p string) bool {
 	return false
 }
 
-func buildSanitizedConfigTarGz(destPath string) error {
+// backupSourceRoot is "/" in production. Tests may override it with a
+// temporary root so archive contents can be verified without touching /etc.
+var backupSourceRoot = "/"
+
+type backupArchiveItem struct {
+	name    string
+	mode    int64
+	modTime time.Time
+	data    []byte
+	isDir   bool
+}
+
+func writeBackupTarGz(destPath string, items []backupArchiveItem) error {
 	f, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
 	}
 	gz := gzip.NewWriter(f)
 	tw := tar.NewWriter(gz)
-	roots := []string{"/etc/config", "/etc/crontabs", "/etc/r3p", "/etc/sysupgrade.conf", "/etc/hosts", "/etc/dnsmasq.conf"}
-	seen := make(map[string]struct{})
-	for _, root := range roots {
-		_ = filepath.Walk(root, func(p string, info os.FileInfo, walkErr error) error {
+	closeWithErr := func(writeErr error) error {
+		if closeErr := tw.Close(); writeErr == nil {
+			writeErr = closeErr
+		}
+		if closeErr := gz.Close(); writeErr == nil {
+			writeErr = closeErr
+		}
+		if closeErr := f.Close(); writeErr == nil {
+			writeErr = closeErr
+		}
+		return writeErr
+	}
+	for _, it := range items {
+		name := strings.TrimPrefix(filepath.ToSlash(it.name), "/")
+		name = strings.TrimSuffix(name, "/")
+		if name == "" || name == "." {
+			continue
+		}
+		mode := it.mode
+		if mode == 0 {
+			mode = 0644
+		}
+		if it.isDir {
+			hdr := &tar.Header{
+				Name:     name + "/",
+				Mode:     mode,
+				ModTime:  it.modTime,
+				Typeflag: tar.TypeDir,
+			}
+			if err := tw.WriteHeader(hdr); err != nil {
+				return closeWithErr(err)
+			}
+			continue
+		}
+		hdr := &tar.Header{
+			Name:     name,
+			Mode:     mode,
+			Size:     int64(len(it.data)),
+			ModTime:  it.modTime,
+			Typeflag: tar.TypeReg,
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return closeWithErr(err)
+		}
+		if _, err := tw.Write(it.data); err != nil {
+			return closeWithErr(err)
+		}
+	}
+	return closeWithErr(nil)
+}
+
+func isSensitiveBackupUCIName(name string) bool {
+	lower := strings.ToLower(strings.Trim(name, "'\""))
+	if lower == "key" || lower == "password" || lower == "passwd" || lower == "secret" ||
+		lower == "psk" || lower == "passphrase" {
+		return true
+	}
+	if strings.Contains(lower, "password") || strings.Contains(lower, "secret") ||
+		strings.Contains(lower, "token") || strings.Contains(lower, "passphrase") {
+		return true
+	}
+	return strings.HasSuffix(lower, "key") || strings.HasSuffix(lower, "psk")
+}
+
+// sanitizeBackupUCIConfig masks credential-like UCI option/list values. It is
+// a second line of defense on top of excluding the high-risk config files
+// (wireless, network, ddns) from the sanitized archive.
+func sanitizeBackupUCIConfig(raw string) string {
+	lines := strings.Split(raw, "\n")
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) < 2 || (fields[0] != "option" && fields[0] != "list") {
+			continue
+		}
+		if !isSensitiveBackupUCIName(fields[1]) {
+			continue
+		}
+		indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+		lines[i] = indent + fields[0] + " " + fields[1] + " '***REDACTED***'"
+	}
+	return strings.Join(lines, "\n")
+}
+
+func appendBackupFile(items *[]backupArchiveItem, root, rel string, data []byte, mode int64, modTime time.Time) {
+	*items = append(*items, backupArchiveItem{
+		name:    filepath.ToSlash(strings.TrimPrefix(rel, "/")),
+		mode:    mode,
+		modTime: modTime,
+		data:    data,
+	})
+}
+
+func readBackupRelativeFile(root, rel string) ([]byte, os.FileInfo, bool, error) {
+	abs := filepath.Join(root, filepath.FromSlash(rel))
+	info, err := os.Lstat(abs)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil, false, nil
+		}
+		return nil, nil, false, err
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, info, false, nil
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	return data, info, true, nil
+}
+
+func isSystemBackupRoot(root string) bool {
+	clean := filepath.Clean(root)
+	return clean == "/" || clean == string(filepath.Separator)
+}
+
+func buildSanitizedConfigTarGz(destPath string) error {
+	return buildSanitizedConfigTarGzAt(destPath, backupSourceRoot)
+}
+
+func buildSanitizedConfigTarGzAt(destPath, root string) error {
+	items := make([]backupArchiveItem, 0)
+	// The sanitized archive is an allowlist: only these non-secret paths are
+	// collected. /etc/config/wireless, /etc/config/network, /etc/config/ddns,
+	// /etc/crontabs and every /etc/r3p secret file are intentionally omitted.
+	items = append(items, backupArchiveItem{name: "etc/", mode: 0755, modTime: time.Now(), isDir: true})
+	configRoot := filepath.Join(root, "etc", "config")
+	if st, err := os.Lstat(configRoot); err == nil && st.IsDir() {
+		excludedConfig := map[string]bool{"wireless": true, "network": true, "ddns": true}
+		_ = filepath.Walk(configRoot, func(p string, info os.FileInfo, walkErr error) error {
 			if walkErr != nil || info == nil || info.Mode()&os.ModeSymlink != 0 {
 				return nil
 			}
-			c := filepath.ToSlash(filepath.Clean(p))
-			if isExcludedBackupPath(c) {
-				if info.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			rel := strings.TrimPrefix(c, "/")
-			if rel == "" {
-				return nil
-			}
-			if _, dup := seen[rel]; dup {
-				return nil
-			}
-			seen[rel] = struct{}{}
 			if info.IsDir() {
-				hdr, err := tar.FileInfoHeader(info, "")
-				if err != nil {
-					return nil
+				if rel, relErr := filepath.Rel(root, p); relErr == nil {
+					items = append(items, backupArchiveItem{
+						name:    filepath.ToSlash(rel) + "/",
+						mode:    int64(info.Mode().Perm()),
+						modTime: info.ModTime(),
+						isDir:   true,
+					})
 				}
-				hdr.Name = rel + "/"
-				return tw.WriteHeader(hdr)
+				return nil
+			}
+			if !info.Mode().IsRegular() || excludedConfig[info.Name()] {
+				return nil
+			}
+			rel, relErr := filepath.Rel(root, p)
+			if relErr != nil {
+				return nil
+			}
+			raw, readErr := os.ReadFile(p)
+			if readErr != nil {
+				return nil
+			}
+			appendBackupFile(&items, root, filepath.ToSlash(rel),
+				[]byte(sanitizeBackupUCIConfig(string(raw))),
+				int64(info.Mode().Perm()), info.ModTime())
+			return nil
+		})
+	}
+	items = append(items, backupArchiveItem{name: "etc/r3p/", mode: 0755, modTime: time.Now(), isDir: true})
+	for _, rel := range []string{"etc/r3p/version.json"} {
+		data, info, ok, err := readBackupRelativeFile(root, rel)
+		if err != nil || !ok {
+			continue
+		}
+		appendBackupFile(&items, root, rel, data, int64(info.Mode().Perm()), info.ModTime())
+	}
+	for _, rel := range []string{"etc/sysupgrade.conf", "etc/hosts", "etc/dnsmasq.conf"} {
+		data, info, ok, err := readBackupRelativeFile(root, rel)
+		if err != nil || !ok {
+			continue
+		}
+		appendBackupFile(&items, root, rel, data, int64(info.Mode().Perm()), info.ModTime())
+	}
+	if pubDB, dbErr := buildPublicSettingsDBSnapshotJSON(); dbErr == nil && len(pubDB) > 2 {
+		appendBackupFile(&items, root, "etc/r3p/r3p-db-sanitized.json", pubDB, 0644, time.Now())
+	}
+	return writeBackupTarGz(destPath, items)
+}
+
+func buildFullConfigTarGzAt(destPath, root string) error {
+	items := make([]backupArchiveItem, 0)
+	items = append(items, backupArchiveItem{name: "etc/", mode: 0755, modTime: time.Now(), isDir: true})
+	dirRoots := []string{"etc/config", "etc/r3p", "etc/crontabs", "etc/dropbear", "etc/samba"}
+	for _, dirRoot := range dirRoots {
+		absRoot := filepath.Join(root, filepath.FromSlash(dirRoot))
+		if st, err := os.Lstat(absRoot); err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		walkErr := filepath.Walk(absRoot, func(p string, info os.FileInfo, err error) error {
+			if err != nil || info == nil || info.Mode()&os.ModeSymlink != 0 {
+				return nil
+			}
+			rel, relErr := filepath.Rel(root, p)
+			if relErr != nil {
+				return nil
+			}
+			relSlash := filepath.ToSlash(rel)
+			if info.IsDir() {
+				items = append(items, backupArchiveItem{
+					name: relSlash + "/", mode: int64(info.Mode().Perm()),
+					modTime: info.ModTime(), isDir: true,
+				})
+				return nil
 			}
 			if !info.Mode().IsRegular() {
 				return nil
 			}
-			hdr, err := tar.FileInfoHeader(info, "")
-			if err != nil {
+			base := filepath.Base(p)
+			if strings.HasSuffix(base, ".lock") || strings.HasSuffix(base, "-wal") || strings.HasSuffix(base, "-shm") {
 				return nil
 			}
-			hdr.Name = rel
-			if err := tw.WriteHeader(hdr); err != nil {
-				return err
+			if relSlash == "etc/r3p/r3p.db" && isSystemBackupRoot(root) {
+				if data, ok := snapshotSettingsDBBytes(); ok {
+					appendBackupFile(&items, root, relSlash, data, int64(info.Mode().Perm()), info.ModTime())
+					return nil
+				}
 			}
-			rf, err := os.Open(c)
-			if err != nil {
+			data, readErr := os.ReadFile(p)
+			if readErr != nil {
 				return nil
 			}
-			_, _ = io.Copy(tw, io.LimitReader(rf, info.Size()))
-			_ = rf.Close()
+			appendBackupFile(&items, root, relSlash, data, int64(info.Mode().Perm()), info.ModTime())
 			return nil
 		})
-	}
-	if pubDB, dbErr := buildPublicSettingsDBSnapshotJSON(); dbErr == nil && len(pubDB) > 2 {
-		hdr := &tar.Header{
-			Name:    "etc/r3p/r3p-db-sanitized.json",
-			Mode:    0644,
-			Size:    int64(len(pubDB)),
-			ModTime: time.Now(),
-		}
-		if tw.WriteHeader(hdr) == nil {
-			_, _ = tw.Write(pubDB)
+		if walkErr != nil {
+			return walkErr
 		}
 	}
-	if err := tw.Close(); err != nil {
-		_ = gz.Close()
-		_ = f.Close()
-		return err
+	for _, rel := range []string{
+		"etc/passwd", "etc/shadow", "etc/group", "etc/rc.local", "etc/firewall.user",
+		"etc/sysupgrade.conf", "etc/hosts", "etc/dnsmasq.conf", "etc/vsftpd.conf",
+	} {
+		data, info, ok, err := readBackupRelativeFile(root, rel)
+		if err != nil {
+			return err
+		}
+		if ok {
+			appendBackupFile(&items, root, rel, data, int64(info.Mode().Perm()), info.ModTime())
+		}
 	}
-	if err := gz.Close(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
+	return writeBackupTarGz(destPath, items)
 }
 
-// GET /api/v1/system/backup
+func buildFullConfigTarGz(destPath string) error {
+	return buildFullConfigTarGzAt(destPath, backupSourceRoot)
+}
+
+// GET  /api/v1/system/backup  -> sanitized config archive (no secrets)
+// POST /api/v1/system/backup  -> AES-256-GCM encrypted full backup; JSON body
+//
+//	{"passphrase":"..."} (min 10 characters)
 func handleSystemBackup(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		var body struct {
+			Passphrase string `json:"passphrase"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, false, "invalid JSON body")
+			return
+		}
+		if err := validateBackupPassphrase(body.Passphrase); err != nil {
+			writeJSON(w, http.StatusBadRequest, false, err.Error())
+			return
+		}
+		if !requireOpenWrt(w) {
+			return
+		}
+		_ = syncSettingsDB()
+		tmpTar, err := os.CreateTemp("", "r3p-full-backup-*.tar.gz")
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, false, "Không thể tạo file tạm sao lưu: "+err.Error())
+			return
+		}
+		tarPath := tmpTar.Name()
+		tmpTar.Close()
+		defer os.Remove(tarPath)
+		if err := buildFullConfigTarGz(tarPath); err != nil {
+			writeJSON(w, http.StatusInternalServerError, false, "Không thể tạo gói sao lưu đầy đủ: "+err.Error())
+			return
+		}
+		encF, err := os.CreateTemp("", "r3p-full-backup-*.r3pbak")
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, false, "Không thể tạo file mã hóa tạm: "+err.Error())
+			return
+		}
+		encPath := encF.Name()
+		encF.Close()
+		defer os.Remove(encPath)
+		if err := encryptBackupFile(tarPath, encPath, body.Passphrase); err != nil {
+			writeJSON(w, http.StatusInternalServerError, false, "Không thể mã hóa bản sao lưu: "+err.Error())
+			return
+		}
+		f, err := os.Open(encPath)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, false, "Không thể đọc bản sao lưu đã mã hóa")
+			return
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, false, "Không thể đọc bản sao lưu đã mã hóa")
+			return
+		}
+		filename := fmt.Sprintf("r3p-full-backup-%s.r3pbak", time.Now().UTC().Format("20060102-150405"))
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+		http.ServeContent(w, r, filename, info.ModTime(), f)
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, false, "method not allowed")
+		return
+	}
+	// The old plaintext full-backup mode is deliberately removed. The
+	// encrypted POST path above is the only way to export all secrets.
+	if _, has := r.URL.Query()["include_secrets"]; has {
+		writeJSON(w, http.StatusBadRequest, false, "include_secrets is no longer supported; use POST /api/v1/system/backup with a passphrase")
+		return
+	}
 	if !requireOpenWrt(w) {
 		return
 	}
-	includeSecrets := r.URL.Query().Get("include_secrets") == "1"
 	// Guarantee /etc/r3p is preserved in sysupgrade.conf
-	if rawConf, err := os.ReadFile("/etc/sysupgrade.conf"); err == nil || os.IsNotExist(err) {
+	sysupgradeConf := filepath.Join(backupSourceRoot, "etc", "sysupgrade.conf")
+	if rawConf, err := os.ReadFile(sysupgradeConf); err == nil || os.IsNotExist(err) {
 		lines := strings.Split(string(rawConf), "\n")
 		hasR3p := false
 		for _, ln := range lines {
@@ -4364,7 +4650,7 @@ func handleSystemBackup(w http.ResponseWriter, r *http.Request) {
 				content += "\n"
 			}
 			content += "/etc/r3p\n"
-			_ = atomicWriteFile("/etc/sysupgrade.conf", []byte(content), 0644)
+			_ = atomicWriteFile(sysupgradeConf, []byte(content), 0644)
 		}
 	}
 
@@ -4378,18 +4664,9 @@ func handleSystemBackup(w http.ResponseWriter, r *http.Request) {
 	defer os.Remove(backupPath)
 
 	_ = syncSettingsDB()
-	if includeSecrets {
-		if _, err := runCmd(15, "sysupgrade", "-b", backupPath); err != nil {
-			if out, tarErr := runCmd(10, "tar", "-czf", backupPath, "/etc/config", "/etc/r3p", "/etc/crontabs", "/etc/passwd", "/etc/shadow", "/etc/dropbear"); tarErr != nil {
-				writeJSON(w, http.StatusInternalServerError, false, "Không thể tạo gói sao lưu cấu hình: "+out)
-				return
-			}
-		}
-	} else {
-		if err := buildSanitizedConfigTarGz(backupPath); err != nil {
-			writeJSON(w, http.StatusInternalServerError, false, "Không thể tạo gói sao lưu cấu hình: "+err.Error())
-			return
-		}
+	if err := buildSanitizedConfigTarGz(backupPath); err != nil {
+		writeJSON(w, http.StatusInternalServerError, false, "Không thể tạo gói sao lưu cấu hình: "+err.Error())
+		return
 	}
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", "attachment; filename=\"r3p-backup.tar.gz\"")
@@ -4419,6 +4696,7 @@ func handleSystemRestore(w http.ResponseWriter, r *http.Request) {
 
 	var origFilename string
 	var doReboot bool
+	var passphrase string
 
 	ct := r.Header.Get("Content-Type")
 	if strings.HasPrefix(ct, "multipart/form-data") {
@@ -4434,6 +4712,7 @@ func handleSystemRestore(w http.ResponseWriter, r *http.Request) {
 		defer file.Close()
 		origFilename = filepath.Base(header.Filename)
 		doReboot = r.FormValue("reboot") == "true" || r.FormValue("reboot") == "1"
+		passphrase = r.FormValue("passphrase")
 
 		out, err := os.OpenFile(restorePath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 		if err != nil {
@@ -4457,6 +4736,7 @@ func handleSystemRestore(w http.ResponseWriter, r *http.Request) {
 			origFilename = filepath.Base(origFilename)
 		}
 		doReboot = r.URL.Query().Get("reboot") == "true" || r.URL.Query().Get("reboot") == "1"
+		passphrase = r.URL.Query().Get("passphrase")
 
 		out, err := os.OpenFile(restorePath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 		if err != nil {
@@ -4471,6 +4751,35 @@ func handleSystemRestore(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// New encrypted-archive format is auto-detected by its magic header. Legacy
+	// .tar.gz backups (including old full/sanitized archives) continue to work
+	// without a passphrase.
+	tarPath := restorePath
+	encrypted, magicErr := isEncryptedBackupFile(restorePath)
+	if magicErr != nil {
+		writeJSON(w, http.StatusInternalServerError, false, "Không thể đọc file backup")
+		return
+	}
+	if encrypted {
+		if passphrase == "" {
+			writeJSON(w, http.StatusBadRequest, false, "Bản sao lưu đã mã hóa yêu cầu trường passphrase")
+			return
+		}
+		decFile, err := os.CreateTemp("", "r3p-restore-dec-*.tar.gz")
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, false, "Không thể tạo file tạm giải mã")
+			return
+		}
+		decPath := decFile.Name()
+		decFile.Close()
+		defer os.Remove(decPath)
+		if err := decryptBackupFileToFile(restorePath, decPath, passphrase); err != nil {
+			writeJSON(w, http.StatusBadRequest, false, "Không thể giải mã bản sao lưu: sai mật khẩu hoặc file bị hỏng")
+			return
+		}
+		tarPath = decPath
+	}
+
 	// Verify tar archive safety in pure Go (strictly whitelist allowed config prefixes & disallow unsafe symlinks)
 	allowedRestorePrefixes := []string{
 		"etc/config/",
@@ -4479,6 +4788,7 @@ func handleSystemRestore(w http.ResponseWriter, r *http.Request) {
 		"etc/dropbear/",
 		"etc/passwd",
 		"etc/shadow",
+		"etc/group",
 		"etc/rc.local",
 		"etc/firewall.user",
 		"etc/sysupgrade.conf",
@@ -4487,14 +4797,14 @@ func handleSystemRestore(w http.ResponseWriter, r *http.Request) {
 		"etc/samba/",
 		"etc/vsftpd.conf",
 	}
-	if _, safetyErr := inspectTarGzSafety(restorePath, false, allowedRestorePrefixes); safetyErr != nil {
+	if _, safetyErr := inspectTarGzSafety(tarPath, false, allowedRestorePrefixes); safetyErr != nil {
 		writeJSON(w, http.StatusBadRequest, false, "File tải lên không hợp lệ hoặc không an toàn: "+safetyErr.Error())
 		return
 	}
 
 	// Close settings DB handle before overwriting /etc/r3p via tar extract
 	_ = closeSettingsDB()
-	extractOut, extractErr := runCmd(15, "tar", "-xzf", restorePath, "-C", "/")
+	extractOut, extractErr := runCmd(15, "tar", "-xzf", tarPath, "-C", "/")
 	if extractErr != nil {
 		_ = initSettingsDB()
 		resetAIMemoryCaches()

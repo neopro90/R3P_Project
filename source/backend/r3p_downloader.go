@@ -35,8 +35,8 @@ var (
 	downloaderSchedulesFile = "/etc/r3p/downloader-schedules.json"
 	downloaderCookiesFile   = "/etc/r3p/downloader-cookies.txt"
 
-	legacyLocalConfigFile   = "/etc/r3p/local-downloader.json"
-	legacySdaDataDir        = "/mnt/sda1/download-host/data"
+	legacyLocalConfigFile = "/etc/r3p/local-downloader.json"
+	legacySdaDataDir      = "/mnt/sda1/download-host/data"
 )
 
 func isSda1Mounted() bool {
@@ -164,21 +164,21 @@ type TelegramRouteLogEntry struct {
 }
 
 var (
-	dlMu             sync.Mutex
-	dlConfig         DownloaderConfig
-	dlQueue          []*DownloadJob
-	dlSchedules      []*ScheduledDownload
-	dlTelegramLog    []TelegramRouteLogEntry
-	dlActiveCmds     = make(map[string]context.CancelFunc)
-	dlTgState        = "initializing" // unconfigured | disabled | initializing | polling | conflict | auth_error | error
-	dlTgLastErr      = ""
-	dlTgLastErrCode  = 0
-	dlTgLastPollAt   = ""
+	dlMu              sync.Mutex
+	dlConfig          DownloaderConfig
+	dlQueue           []*DownloadJob
+	dlSchedules       []*ScheduledDownload
+	dlTelegramLog     []TelegramRouteLogEntry
+	dlActiveCmds      = make(map[string]context.CancelFunc)
+	dlTgState         = "initializing" // unconfigured | disabled | initializing | polling | conflict | auth_error | error
+	dlTgLastErr       = ""
+	dlTgLastErrCode   = 0
+	dlTgLastPollAt    = ""
 	dlTgLastSuccessAt = ""
-	dlTgWebhookURL   = ""
-	dlBotUsername    = ""
-	dlTgPollCancel   context.CancelFunc
-	dlTgWakeCh       = make(chan struct{}, 1)
+	dlTgWebhookURL    = ""
+	dlBotUsername     = ""
+	dlTgPollCancel    context.CancelFunc
+	dlTgWakeCh        = make(chan struct{}, 1)
 )
 
 func randHex(n int) string {

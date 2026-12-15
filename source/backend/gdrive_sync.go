@@ -37,11 +37,11 @@ type GDriveFolderMapping struct {
 
 // GDriveSyncConfig stores configuration and runtime status for two-way Google Drive synchronization
 type GDriveSyncConfig struct {
-	Enabled         bool                  `json:"enabled"`
-	LocalDir        string                `json:"local_dir"`
-	DriveURL        string                `json:"drive_url"`
-	DriveFolderID   string                `json:"drive_folder_id"`
-	Folders         []GDriveFolderMapping `json:"folders"`
+	Enabled            bool                  `json:"enabled"`
+	LocalDir           string                `json:"local_dir"`
+	DriveURL           string                `json:"drive_url"`
+	DriveFolderID      string                `json:"drive_folder_id"`
+	Folders            []GDriveFolderMapping `json:"folders"`
 	AccessToken        string                `json:"access_token"`
 	RefreshToken       string                `json:"refresh_token"`
 	ClientID           string                `json:"client_id"`
@@ -52,12 +52,12 @@ type GDriveSyncConfig struct {
 	TokenAuthMode      string                `json:"token_auth_mode,omitempty"`
 	LastRefreshError   string                `json:"last_refresh_error,omitempty"`
 	IntervalMinutes    int                   `json:"interval_minutes"` // 15, 30, 60, 360, 720, 1440, 0 = manual
-	Direction       string                `json:"direction"`        // "two_way", "upload_only", "download_only"
-	LastSyncTime    string                `json:"last_sync_time"`
-	LastStatus      string                `json:"last_status"`      // "idle", "syncing", "success", "error"
-	LastLog         []string              `json:"last_log"`
-	FilesSynced     int                   `json:"files_synced"`
-	IsSyncing       bool                  `json:"is_syncing"`
+	Direction          string                `json:"direction"`        // "two_way", "upload_only", "download_only"
+	LastSyncTime       string                `json:"last_sync_time"`
+	LastStatus         string                `json:"last_status"` // "idle", "syncing", "success", "error"
+	LastLog            []string              `json:"last_log"`
+	FilesSynced        int                   `json:"files_synced"`
+	IsSyncing          bool                  `json:"is_syncing"`
 }
 
 type gdriveRawItem struct {

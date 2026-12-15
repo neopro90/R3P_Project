@@ -46,8 +46,8 @@ type OpenWrtPkgApp struct {
 const appReposConfigFile = "/etc/r3p/app_repos.json"
 
 var (
-	safePkgNamePattern    = regexp.MustCompile(`^[a-zA-Z0-9+_.-]{1,80}$`)
-	safeGitHubSegPattern  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$`)
+	safePkgNamePattern   = regexp.MustCompile(`^[a-zA-Z0-9+_.-]{1,80}$`)
+	safeGitHubSegPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$`)
 )
 
 func isSafePkgName(s string) bool {
@@ -710,21 +710,21 @@ func handlePackagesUpdateFeeds(w http.ResponseWriter, r *http.Request) {
 }
 
 var packageAliases = map[string]string{
-	"samba":          "samba4-server",
-	"samba-server":   "samba4-server",
-	"samba-sever":    "samba4-server",
-	"smb":            "samba4-server",
-	"cifs":           "samba4-server",
-	"ftp":            "vsftpd",
-	"ftp-server":     "vsftpd",
-	"wireguard":      "wireguard-tools",
-	"wg":             "wireguard-tools",
-	"shadowsocks":    "shadowsocks-libev-ss-server",
-	"v2ray":          "v2ray-core",
-	"xray":           "xray-core",
-	"aria2":          "aria2",
-	"iperf":          "iperf3",
-	"wget":           "wget-ssl",
+	"samba":        "samba4-server",
+	"samba-server": "samba4-server",
+	"samba-sever":  "samba4-server",
+	"smb":          "samba4-server",
+	"cifs":         "samba4-server",
+	"ftp":          "vsftpd",
+	"ftp-server":   "vsftpd",
+	"wireguard":    "wireguard-tools",
+	"wg":           "wireguard-tools",
+	"shadowsocks":  "shadowsocks-libev-ss-server",
+	"v2ray":        "v2ray-core",
+	"xray":         "xray-core",
+	"aria2":        "aria2",
+	"iperf":        "iperf3",
+	"wget":         "wget-ssl",
 }
 
 // POST /api/v1/packages/install

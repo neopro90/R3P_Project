@@ -1,0 +1,9 @@
+config samba
+	option workgroup 'WORKGROUP'
+	option charset 'UTF-8'
+	option description 'R3P Mini Server NAS'
+	option interface 'lan'
+	option enable_extra_tuning '1'
+
+# No SMB shares are exposed by default. Add users and shares explicitly from
+# the authenticated NAS page; guest access is an explicit admin choice.

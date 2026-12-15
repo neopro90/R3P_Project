@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { apiRequest, apiFetchRaw } from '@/services/api'
 import { useUiPreferences } from '@/composables/useUiPreferences'
+import { confirmAction } from '@/composables/useConfirm'
 
 const { t } = useUiPreferences()
 
@@ -54,6 +55,7 @@ const newUrl = ref('')
 const selectedQuality = ref('best')
 const addingJob = ref(false)
 const notice = ref<string | null>(null)
+const loadError = ref<string | null>(null)
 
 const showDebugPanel = ref(false)
 const runningDebug = ref(false)
@@ -106,8 +108,9 @@ async function fetchJobs() {
     if (res?.jobs) {
       jobs.value = res.jobs
     }
-  } catch {
-    // ignore
+    if (loadError.value?.startsWith('Không tải được hàng đợi')) loadError.value = null
+  } catch (err: any) {
+    loadError.value = 'Không tải được hàng đợi tải xuống: ' + (err?.message || err)
   }
 }
 
@@ -117,8 +120,8 @@ async function fetchDownloadSettings() {
     if (res?.output_directory) {
       outputDir.value = res.output_directory
     }
-  } catch {
-    // ignore
+  } catch (err: any) {
+    if (!loadError.value) loadError.value = 'Không tải được cấu hình thư mục tải xuống: ' + (err?.message || err)
   }
 }
 
@@ -136,8 +139,8 @@ async function fetchCookieStatus() {
       cookiesCount.value = res.cookiesCount || 0
       cookiesDomains.value = res.cookiesDomains || []
     }
-  } catch {
-    // ignore
+  } catch (err: any) {
+    if (!loadError.value) loadError.value = 'Không tải được trạng thái cookie: ' + (err?.message || err)
   }
 }
 
@@ -194,6 +197,12 @@ async function toggleCookiesEnabled() {
 }
 
 async function clearCookies() {
+  if (!(await confirmAction({
+    title: 'Xóa cookie downloader',
+    message: 'Xóa toàn bộ cookie đã lưu của trình tải xuống? Liên kết cần xác thực sẽ không tải được nữa.',
+    confirmLabel: 'Xóa cookie',
+    danger: true,
+  }))) return
   savingCookies.value = true
   try {
     await apiRequest('/download/cookies', { method: 'DELETE' })
@@ -253,8 +262,8 @@ async function fetchDownloadedFiles() {
         outputDir.value = res.output_directory
       }
     }
-  } catch {
-    // USB might not have files yet
+  } catch (err: any) {
+    if (!loadError.value) loadError.value = 'Không tải được thư viện tệp đã tải: ' + (err?.message || err)
   }
 }
 
@@ -290,6 +299,12 @@ async function addDownloadJob() {
 }
 
 async function deleteJob(id: string) {
+  if (!(await confirmAction({
+    title: 'Xóa tác vụ tải xuống',
+    message: `Xóa tác vụ #${id} khỏi hàng đợi?`,
+    confirmLabel: 'Xóa tác vụ',
+    danger: true,
+  }))) return
   try {
     await apiRequest(`/download/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' })
     await fetchJobs()
@@ -300,6 +315,12 @@ async function deleteJob(id: string) {
 }
 
 async function clearFinishedJobs() {
+  if (!(await confirmAction({
+    title: 'Dọn tác vụ đã xong',
+    message: 'Dọn sạch các tác vụ đã hoàn tất khỏi hàng đợi? Tệp đã tải trên ổ đĩa không bị xóa.',
+    confirmLabel: 'Dọn hàng đợi',
+    danger: true,
+  }))) return
   try {
     await apiRequest('/download/jobs', { method: 'DELETE' })
     notice.value = 'Đã dọn sạch các job đã hoàn tất!'
@@ -337,6 +358,12 @@ async function fetchTelegramLogs() {
 }
 
 async function clearTelegramLogs() {
+  if (!(await confirmAction({
+    title: 'Xóa nhật ký Telegram',
+    message: 'Xóa toàn bộ nhật ký phân tích tin nhắn Telegram?',
+    confirmLabel: 'Xóa nhật ký',
+    danger: true,
+  }))) return
   try {
     await apiRequest('/download/telegram/log', { method: 'DELETE' })
     telegramLogs.value = []
@@ -366,6 +393,12 @@ async function sendTelegramTest() {
 }
 
 async function runDiagnostic(autoFix = false) {
+  if (autoFix && !(await confirmAction({
+    title: 'Tự động sửa & đồng bộ',
+    message: 'Hệ thống sẽ tự động đồng bộ và sửa cấu hình downloader, gồm cấu hình dịch vụ và thư mục. Tiếp tục?',
+    confirmLabel: 'Chạy tự động sửa',
+    danger: true,
+  }))) return
   runningDebug.value = true
   debugNotice.value = autoFix ? 'Đang tự động đồng bộ và sửa cấu hình hệ thống…' : 'Đang kiểm tra kết nối IP, Telegram, Dịch vụ R3P và Thư mục…'
   try {
@@ -517,13 +550,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="h-full w-full overflow-y-auto p-3 space-y-3 bg-[#080b11]">
+  <div class="view-shell h-full w-full overflow-y-auto p-3 space-y-3 bg-[var(--bg-base)]">
     <!-- Floating Non-Shifting Notice Toast -->
     <div
       v-if="notice"
       class="r3p-toast"
       :class="notice.includes('Lỗi') ? 'r3p-toast-error' : 'r3p-toast-success'"
-    >
+     role="status" aria-live="polite">
       <span class="r3p-toast-text">{{ notice }}</span>
       <button type="button" class="text-xs opacity-75 hover:opacity-100 px-1 cursor-pointer" @click="notice = null">✕</button>
     </div>
@@ -533,11 +566,11 @@ onUnmounted(() => {
       <div class="flex items-center gap-3 min-w-0">
         <span class="w-3 h-3 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
         <div class="min-w-0">
-          <h1 class="text-[16px] font-bold text-gray-100 flex items-center gap-2">
-            <span class="truncate">{{ t('dl_heading') }}</span>
+          <h1 class="text-[16px] font-bold text-gray-100 flex flex-wrap items-center gap-2">
+            <span>{{ t('dl_heading') }}</span>
             <span class="badge badge-green text-xs font-mono font-bold">NATIVE YT-DLP</span>
           </h1>
-          <p class="text-xs text-gray-400 font-medium truncate">
+          <p class="text-xs text-gray-400 font-medium">
             {{ t('dl_sub') }}
           </p>
         </div>
@@ -563,10 +596,20 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <div
+      v-if="loadError"
+      class="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs"
+      style="background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--accent-danger)"
+      role="alert"
+    >
+      <span class="min-w-0 break-words">{{ loadError }}</span>
+      <button type="button" class="btn-secondary text-[11px] py-1 px-2.5" @click="fetchJobs(); fetchDownloadedFiles()">Thử lại</button>
+    </div>
+
     <!-- Diagnostic & Debug Panel -->
     <div
       v-if="showDebugPanel"
-      class="bg-[#0b1220] border border-sky-500/30 rounded-xl p-3.5 shadow-xl text-xs space-y-2.5"
+      class="bg-[var(--bg-surface)] border border-sky-500/30 rounded-xl p-3.5 shadow-xl text-xs space-y-2.5"
     >
       <div class="flex items-center justify-between pb-1.5 border-b border-white/10">
         <div class="flex items-center gap-2">
@@ -731,12 +774,11 @@ onUnmounted(() => {
             type="text"
             required
             class="w-full pro-input text-[14px] font-mono py-2.5 px-3.5 text-sky-300 placeholder-gray-400"
-            placeholder="Dán liên kết video, audio hoặc file tải xuống vào đây…"
-          />
+            placeholder="Dán liên kết video, audio hoặc file tải xuống vào đây…" aria-label="Dán liên kết video, audio hoặc file tải xuống vào đây…" />
         </div>
 
-        <div class="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-          <select v-model="selectedQuality" class="pro-input text-[13px] py-2 px-3 font-medium text-gray-100">
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+          <select v-model="selectedQuality" class="pro-input text-[13px] py-2 px-3 font-medium text-gray-100" aria-label="Chất lượng tải xuống">
             <option value="best">🎬 Video Tốt Nhất (Best)</option>
             <option value="1080p">📺 1080p Full HD</option>
             <option value="720p">📱 720p Tiết Kiệm</option>
@@ -745,7 +787,7 @@ onUnmounted(() => {
 
           <button
             type="submit"
-            class="btn-primary py-2 px-4 min-w-[144px] text-[13px] font-bold shrink-0 cursor-pointer shadow-md flex items-center gap-1.5"
+            class="btn-primary py-2 px-4 min-w-[144px] text-[13px] font-bold shrink-0 cursor-pointer shadow-md flex items-center justify-center gap-1.5 w-full sm:w-auto"
             :disabled="addingJob"
           >
             <span>⚡</span>
@@ -780,7 +822,7 @@ onUnmounted(() => {
               type="button"
               class="btn-secondary text-[11.5px] py-1 px-2.5"
               @click="showCookiePanel = !showCookiePanel"
-            >
+             :aria-expanded="showCookiePanel">
               {{ showCookiePanel ? 'Thu gọn' : '⚙️ Cấu Hình Cookie' }}
             </button>
           </div>
@@ -812,8 +854,7 @@ onUnmounted(() => {
             v-model="cookiesText"
             rows="4"
             class="w-full pro-input text-[11.5px] font-mono p-2 text-gray-200 placeholder-gray-500"
-            placeholder="# Netscape HTTP Cookie File&#10;.facebook.com	TRUE	/	TRUE	1799999999	c_user	..."
-          ></textarea>
+            placeholder="# Netscape HTTP Cookie File&#10;.facebook.com	TRUE	/	TRUE	1799999999	c_user	..." aria-label="Nội dung tệp cookies.txt (Netscape)"></textarea>
           <div class="flex justify-end">
             <button
               type="button"
@@ -832,13 +873,13 @@ onUnmounted(() => {
     <div class="pro-card p-4 space-y-3.5">
       <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/10">
         <div class="flex items-center gap-2">
-          <span class="pro-card-title">Danh Sách Hàng Đợi Tải Xuống (Queue Jobs)</span>
-          <span class="badge badge-blue font-mono font-bold">{{ jobs.length }} Jobs</span>
+          <span class="pro-card-title">Danh Sách Hàng Đợi Tải Xuống (Hàng đợi tác vụ)</span>
+          <span class="badge badge-blue font-mono font-bold">{{ jobs.length }} Tác vụ</span>
         </div>
 
         <!-- Filter Tabs & Actions -->
-        <div class="flex items-center gap-2 text-[12.5px]">
-          <div class="flex items-center bg-black/30 border border-white/10 rounded-lg p-0.5 gap-0.5">
+        <div class="flex flex-wrap items-center gap-2 text-[12.5px]">
+          <div class="flex flex-wrap items-center bg-black/30 border border-white/10 rounded-lg p-0.5 gap-0.5">
             <button
               type="button"
               class="px-3 py-1.5 rounded-md font-semibold transition cursor-pointer"
@@ -981,7 +1022,7 @@ onUnmounted(() => {
             type="button"
             class="btn-secondary text-xs py-1 px-2.5 font-semibold flex items-center gap-1 cursor-pointer"
             @click="showEditOutputDir = !showEditOutputDir"
-          >
+           :aria-expanded="showEditOutputDir">
             ⚙️ {{ showEditOutputDir ? 'Đóng Cài Đặt Thư Mục' : 'Đổi Thư Mục Lưu Trữ' }}
           </button>
           <RouterLink to="/files" class="text-xs text-sky-400 hover:underline font-semibold">
@@ -992,7 +1033,7 @@ onUnmounted(() => {
       </div>
 
       <!-- Output Directory Settings Panel -->
-      <div v-if="showEditOutputDir" class="p-3 rounded-lg bg-[#0d1627] border border-sky-500/30 space-y-2 text-xs">
+      <div v-if="showEditOutputDir" class="p-3 rounded-lg bg-[var(--bg-surface)] border border-sky-500/30 space-y-2 text-xs">
         <div class="font-bold text-sky-300 flex items-center justify-between">
           <span>⚙️ Cấu Hình Thư Mục Lưu Trữ Video Tải Về</span>
           <span class="text-gray-400 font-mono text-[11px]">Đường dẫn tuyệt đối trên R3P</span>
@@ -1002,8 +1043,7 @@ onUnmounted(() => {
             v-model="outputDir"
             type="text"
             class="pro-input mono flex-1 min-w-[280px]"
-            placeholder="/mnt/sda1/downloads"
-          />
+            placeholder="/mnt/sda1/downloads" aria-label="Thư mục lưu trữ tải xuống" />
           <button
             type="button"
             class="btn-primary text-xs py-1.5 px-3 font-bold"

@@ -10,9 +10,12 @@ build/wsl-runtime/
 build/go-cache/
 build/output/
 build/firmware/
-build/files/
-!build/files/etc/uci-defaults/
-!build/files/etc/uci-defaults/*
+# Generated into the overlay at build time: the API binary and the SPA.
+build/files/usr/
+build/files/www/
+# Everything under build/files/etc (init scripts, UCI config, version.json,
+# uci-defaults) is required for a reproducible clean-clone firmware build and
+# is intentionally trackable. Do not ignore the directory as a whole.
 build/artifacts/*.bin
 
 # Allow firmware distribution binaries
@@ -35,3 +38,8 @@ tmp/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Release signing material & local audit artifacts (never commit)
+build/keys/
+reports/audit/
+reports/cookies.txt

@@ -74,14 +74,14 @@ export function useSSE() {
           networkStore.updateTrafficRates(rx, tx)
         }
       } catch (cause) {
-        error.value = `Invalid monitor event: ${(cause as Error).message}`
+        error.value = `Sự kiện giám sát không hợp lệ: ${(cause as Error).message}`
         console.error('[SSE] Failed to parse event data', cause)
       }
     }
     evtSource.onerror = () => {
       isConnected.value = false
       systemStore.setConnected(false)
-      error.value = 'Live updates are disconnected; retrying automatically.'
+      error.value = 'Mất kết nối cập nhật trực tiếp; đang tự kết nối lại.'
     }
   }
 

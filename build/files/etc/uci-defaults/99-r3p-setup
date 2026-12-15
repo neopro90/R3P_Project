@@ -5,6 +5,7 @@
 # ============================================================
 
 # Hostname & Timezone (OpenWrt musl TZ string ICT-7 = Asia/Ho_Chi_Minh UTC+7)
+chmod 755 /etc/config 2>/dev/null || true
 uci set system.@system[0].hostname='R3P-Router'
 uci set system.@system[0].timezone='ICT-7'
 uci set system.@system[0].zonename='Asia/Ho_Chi_Minh'
@@ -15,10 +16,11 @@ uci set network.lan.ipaddr='192.168.2.1'
 uci set network.lan.netmask='255.255.255.0'
 uci commit network
 
-# Default 2.4GHz Wi-Fi AP & factory-boot SSH onboarding (initial image only).
-# IMPORTANT: Change the root password, Wi-Fi PSK, and generate an API token in
-# Access/System settings immediately after first boot (see SECURITY_MODEL.md).
-# Initial SSID: r3pminisever, Initial PSK: admin1234, Initial Host: 192.168.2.1
+# Default 2.4GHz Wi-Fi AP onboarding (initial image only).
+# A unique per-device Wi-Fi PSK is generated below. The admin password is
+# intentionally usable only from the LAN during first provisioning; the API
+# blocks password logins with the known default credential from remote IPs.
+# Initial SSID: r3pminisever, Initial Host: 192.168.2.1
 [ -s /etc/config/wireless ] || wifi config
 uci set wireless.radio0.disabled='0'
 uci -q set wireless.radio0.country='VN'
@@ -29,12 +31,37 @@ uci set wireless.default_radio0.network='lan'
 uci set wireless.default_radio0.mode='ap'
 uci set wireless.default_radio0.ssid='r3pminisever'
 uci set wireless.default_radio0.encryption='psk2'
-uci set wireless.default_radio0.key='admin1234'
+WIFI_PSK="$(dd if=/dev/urandom bs=16 count=1 2>/dev/null | hexdump -v -e '1/1 "%02x"' | cut -c1-16)"
+[ "${#WIFI_PSK}" -eq 16 ] || WIFI_PSK="$(date +%s | sha256sum | cut -c1-16)"
+uci set wireless.default_radio0.key="$WIFI_PSK"
 uci set wireless.default_radio0.disabled='0'
+
+# Secure any additional AP interfaces (for example the 5GHz radio) with the
+# same per-device PSK. Do not enable them implicitly and never touch STA/WWAN
+# sections. This prevents an open secondary AP if the admin enables it later.
+for ap in $(uci -q show wireless | sed -n "s/^wireless\.\([^.]*\)\.mode='ap'$/\1/p"); do
+    [ "$ap" = "default_radio0" ] && continue
+    uci set wireless.$ap.key="$WIFI_PSK"
+    uci set wireless.$ap.encryption='psk2'
+done
 uci commit wireless
 
-# Set root password to 'root'
+# Initial LAN provisioning credential. The API refuses this known default from
+# non-private remote addresses (see auth.go). The admin must change it from LAN
+# before using remote management.
 echo -e "root\nroot" | passwd root
+
+umask 077
+cat > /root/r3p-first-boot-credentials.txt <<EOF
+R3P Home Server — first-boot credentials
+Wi-Fi SSID : r3pminisever
+Wi-Fi PSK  : $WIFI_PSK
+Admin user : root
+Admin pass : root  (LAN only; change immediately)
+After changing the admin password, remote login is enabled.
+This file is root-only (0600). Delete it after saving the credentials.
+EOF
+chmod 600 /root/r3p-first-boot-credentials.txt
 
 # Dropbear SSH: bind dual-stack to allow access over both IPv4 and IPv6
 uci set dropbear.@dropbear[0].Port='22'
@@ -51,59 +78,19 @@ ln -sfn /mnt/sda1 /mnt/sda 2>/dev/null
 # Clean up any legacy Share -> share symlink so Share can be an independent folder
 [ -L /mnt/sda1/Share ] && rm -f /mnt/sda1/Share 2>/dev/null
 
-# Clean up default OpenWrt ksmbd testshare/share and configure canonical R3P shares
+# Clean up default OpenWrt ksmbd testshare/share. No SMB share is exposed by
+# default; create shares explicitly from the NAS page after authentication.
 if [ -f /etc/config/ksmbd ]; then
     while uci -q delete ksmbd.@share[0]; do :; done
     uci set ksmbd.@globals[0].workgroup='WORKGROUP'
     uci set ksmbd.@globals[0].description='R3P Mini Server NAS'
     uci set ksmbd.@globals[0].interface='lan'
-    uci set ksmbd.@globals[0].allow_guest_ipc='1'
-
-    uci add ksmbd share >/dev/null
-    uci set ksmbd.@share[-1].name='USB_Storage'
-    uci set ksmbd.@share[-1].path='/mnt/sda1/share'
-    uci set ksmbd.@share[-1].read_only='no'
-    uci set ksmbd.@share[-1].guest_ok='yes'
-    uci set ksmbd.@share[-1].create_mask='0666'
-    uci set ksmbd.@share[-1].dir_mask='0777'
-    uci set ksmbd.@share[-1].force_root='1'
-    uci set ksmbd.@share[-1].browseable='yes'
-
-    uci add ksmbd share >/dev/null
-    uci set ksmbd.@share[-1].name='USB_Downloads'
-    uci set ksmbd.@share[-1].path='/mnt/sda1/downloads'
-    uci set ksmbd.@share[-1].read_only='no'
-    uci set ksmbd.@share[-1].guest_ok='yes'
-    uci set ksmbd.@share[-1].create_mask='0666'
-    uci set ksmbd.@share[-1].dir_mask='0777'
-    uci set ksmbd.@share[-1].force_root='1'
-    uci set ksmbd.@share[-1].browseable='yes'
-
-    uci add ksmbd share >/dev/null
-    uci set ksmbd.@share[-1].name='NAND_Share'
-    uci set ksmbd.@share[-1].path='/overlay/share'
-    uci set ksmbd.@share[-1].read_only='no'
-    uci set ksmbd.@share[-1].guest_ok='yes'
-    uci set ksmbd.@share[-1].create_mask='0666'
-    uci set ksmbd.@share[-1].dir_mask='0777'
-    uci set ksmbd.@share[-1].force_root='1'
-    uci set ksmbd.@share[-1].browseable='yes'
+    uci -q set ksmbd.@globals[0].allow_guest_ipc='0' || true
 
     uci commit ksmbd
 fi
 
-# Provision ksmbd SMB users (ksmbd has its own user DB, separate from Linux shadow)
-# Add root user with password 'root' so Windows clients can authenticate
-if command -v ksmbd.useradd >/dev/null 2>&1; then
-    ksmbd.useradd -a root -p root 2>/dev/null || ksmbd.useradd root -p root 2>/dev/null || true
-fi
-# Also set up samba4 passdb for compatibility (ignored if smbpasswd not installed)
-(echo root; echo root) | smbpasswd -a -s root 2>/dev/null || true
-
-[ -x /etc/init.d/ksmbd ] && {
-    /etc/init.d/ksmbd enable
-    /etc/init.d/ksmbd restart 2>/dev/null || true
-}
+# SMB users/shares are provisioned explicitly from the authenticated NAS UI.
 
 # Ensure /etc/r3p configs and AI blueprints are preserved during sysupgrade & backups
 grep -q '^/etc/r3p' /etc/sysupgrade.conf 2>/dev/null || echo '/etc/r3p' >> /etc/sysupgrade.conf

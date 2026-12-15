@@ -1,0 +1,2 @@
+config uhttpd main
+	option enabled 0

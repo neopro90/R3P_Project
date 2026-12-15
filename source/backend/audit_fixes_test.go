@@ -298,6 +298,9 @@ func TestNASShareStandardizationAndKsmbdSync(t *testing.T) {
 }
 
 func TestFacebookPhotoPostDownload(t *testing.T) {
+	if os.Getenv("R3P_LIVE_NETWORK_TESTS") != "1" {
+		t.Skip("live Facebook network test; set R3P_LIVE_NETWORK_TESTS=1 to run")
+	}
 	fbURL := "https://www.facebook.com/share/p/1Dp8WAP65G/"
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()

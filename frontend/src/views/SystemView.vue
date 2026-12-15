@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useSystemStore } from '@/stores/system'
-import { apiRequest, apiFetchRaw } from '@/services/api'
+import { apiRequest, apiFetchRaw, apiURL } from '@/services/api'
 import { useUiPreferences } from '@/composables/useUiPreferences'
+import { confirmAction } from '@/composables/useConfirm'
+import { isEncryptedBackupFilename, validateBackupPassphrase } from '@/utils/r3p'
 
 const { t } = useUiPreferences()
 
@@ -62,17 +64,19 @@ const errorMsg = ref<string | null>(null)
 const editHostname = ref('R3P-Router')
 const editTimezone = ref('ICT-7')
 const savingSettings = ref(false)
-const includeSecrets = ref(false)
 const downloadingBackup = ref(false)
+const downloadingEncrypted = ref(false)
+const backupPassphrase = ref('')
+const backupPassphraseConfirm = ref('')
 
 // Firmware & GitHub Update State
 const currentVer = ref<SystemVersionInfo>({
-  version: 'v1.1.25',
-  revision: 25,
-  released_at: '2026-11-14',
+  version: '—',
+  revision: 0,
+  released_at: '—',
   repo_url: 'https://github.com/neopro90/R3P_Project.git',
   branch: 'main',
-  commit_sha: 'v1.1.25',
+  commit_sha: '',
   changelog: '',
 })
 
@@ -172,6 +176,15 @@ async function checkUpdateFromGitHub() {
 }
 
 async function triggerGitHubUpdate(mode: 'os_bundle' | 'sysupgrade') {
+  const confirmed = await confirmAction({
+    title: mode === 'sysupgrade' ? 'Tải firmware từ GitHub' : 'Cập nhật R3P OS từ GitHub',
+    message: mode === 'sysupgrade'
+      ? 'Hệ thống sẽ tải firmware sysupgrade từ GitHub và chuẩn bị cập nhật. Hãy chắc chắn nguồn phát hành đáng tin cậy.\n\nTiếp tục?'
+      : 'Hệ thống sẽ tải và cài gói cập nhật R3P OS từ GitHub. Quá trình có thể làm gián đoạn dịch vụ và khởi động lại router.\n\nTiếp tục?',
+    confirmLabel: mode === 'sysupgrade' ? 'Tải firmware' : 'Cập nhật ngay',
+    danger: true,
+  })
+  if (!confirmed) return
   updatingFromGh.value = true
   errorMsg.value = null
   notice.value = mode === 'os_bundle'
@@ -248,12 +261,13 @@ async function applyStagedFirmware() {
     errorMsg.value = 'File Firmware chưa vượt qua kiểm tra hợp lệ. Vui lòng tích xác nhận Force Flash nếu thực sự muốn tiếp tục.'
     return
   }
-  if (!stagedFw.value.valid && forceFlash.value) {
-    const confirmed = window.confirm(
-      'CẢNH BÁO: File Firmware chưa vượt qua kiểm tra hợp lệ chuẩn! Bạn có chắc chắn muốn thực hiện Force Flash không? Thao tác sai có thể làm thiết bị không khởi động lại được.'
-    )
-    if (!confirmed) return
-  }
+  const confirmed = await confirmAction({
+    title: 'Flash firmware lên router',
+    message: `${stagedFw.value.valid ? 'Firmware đã vượt qua kiểm tra.' : 'CẢNH BÁO: Firmware chưa vượt qua kiểm tra hợp lệ chuẩn (Force Flash)!'}\n\nThiết bị sẽ khởi động lại. Không tắt nguồn trong quá trình nạp firmware. Thao tác sai có thể làm router không khởi động được.\n\nTiếp tục Flash?`,
+    confirmLabel: 'Flash ngay',
+    danger: true,
+  })
+  if (!confirmed) return
   applyingFw.value = true
   errorMsg.value = null
   notice.value = 'Đang thực thi cập nhật Firmware / OS... Vui lòng chờ hệ thống khởi động lại dịch vụ!'
@@ -293,7 +307,13 @@ async function fetchLogs() {
 
 const clearingLogs = ref(false)
 async function clearAllLogs() {
-  if (!confirm('Bạn có chắc chắn muốn xóa sạch toàn bộ bộ đệm nhật ký hệ thống (logread & dmesg)?')) return
+  const confirmed = await confirmAction({
+    title: 'Xóa nhật ký hệ thống',
+    message: 'Xóa sạch toàn bộ bộ đệm nhật ký hệ thống (logread & dmesg)? Thao tác này không thể hoàn tác.',
+    confirmLabel: 'Xóa log',
+    danger: true,
+  })
+  if (!confirmed) return
   clearingLogs.value = true
   try {
     await apiRequest('/logs', { method: 'DELETE' })
@@ -354,6 +374,7 @@ const restoreFileInput = ref<HTMLInputElement | null>(null)
 const restoreModalOpen = ref(false)
 const selectedRestoreFile = ref<File | null>(null)
 const restoreReboot = ref(true)
+const restorePassphrase = ref('')
 
 function openRestorePicker() {
   restoreFileInput.value?.click()
@@ -363,12 +384,17 @@ function handleRestoreFileChange(e: Event) {
   const target = e.target as HTMLInputElement
   if (target.files && target.files.length > 0) {
     selectedRestoreFile.value = target.files[0]
+    restorePassphrase.value = ''
     restoreModalOpen.value = true
   }
 }
 
 async function executeRestore() {
   if (!selectedRestoreFile.value) return
+  if (isEncryptedBackupFilename(selectedRestoreFile.value.name) && !restorePassphrase.value.trim()) {
+    errorMsg.value = 'Vui lòng nhập mật khẩu giải mã cho tệp .r3pbak.'
+    return
+  }
   restoringConfig.value = true
   notice.value = `Đang tải file '${selectedRestoreFile.value.name}' và khôi phục cấu hình hệ thống...`
   errorMsg.value = null
@@ -377,6 +403,9 @@ async function executeRestore() {
     const formData = new FormData()
     formData.append('file', selectedRestoreFile.value)
     formData.append('reboot', restoreReboot.value ? 'true' : 'false')
+    if (restorePassphrase.value.trim()) {
+      formData.append('passphrase', restorePassphrase.value)
+    }
 
     const resp = await apiFetchRaw('/system/restore', {
       method: 'POST',
@@ -390,6 +419,7 @@ async function executeRestore() {
 
     restoreModalOpen.value = false
     selectedRestoreFile.value = null
+    restorePassphrase.value = ''
     if (restoreFileInput.value) restoreFileInput.value.value = ''
 
     if (payload.data?.reboot) {
@@ -411,8 +441,7 @@ async function downloadBackup() {
   downloadingBackup.value = true
   errorMsg.value = null
   try {
-    const query = includeSecrets.value ? '?include_secrets=1' : ''
-    const resp = await apiFetchRaw(`/system/backup${query}`)
+    const resp = await apiFetchRaw('/system/backup')
     if (!resp.ok) {
       let msg = `HTTP ${resp.status}`
       try {
@@ -425,14 +454,12 @@ async function downloadBackup() {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = includeSecrets.value ? 'r3p-backup-with-secrets.tar.gz' : 'r3p-backup.tar.gz'
+    a.download = 'r3p-backup.tar.gz'
     document.body.appendChild(a)
     a.click()
     a.remove()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
-    notice.value = includeSecrets.value
-      ? 'Đã tải bản sao lưu cấu hình (kèm bí mật)!'
-      : 'Đã tải bản sao lưu cấu hình (đã lọc bí mật)!'
+    notice.value = 'Đã tải bản sao lưu cấu hình an toàn (đã lọc bí mật)!'
     setTimeout(() => { notice.value = null }, 4000)
   } catch (err: any) {
     errorMsg.value = 'Lỗi tải bản sao lưu: ' + (err?.message || err)
@@ -441,12 +468,72 @@ async function downloadBackup() {
   }
 }
 
+async function downloadEncryptedBackup() {
+  const pass = backupPassphrase.value
+  const passError = validateBackupPassphrase(pass)
+  if (passError) {
+    errorMsg.value = passError
+    return
+  }
+  if (pass !== backupPassphraseConfirm.value) {
+    errorMsg.value = 'Mật khẩu xác nhận không khớp.'
+    return
+  }
+  const confirmed = await confirmAction({
+    title: 'Sao lưu đầy đủ (mã hoá)',
+    message: 'Bản sao lưu này chứa TOÀN BỘ bí mật của router: mật khẩu root, khóa API, TLS key, cấu hình Wi-Fi/PPPoE, token Telegram và Google Drive.\n\nHãy lưu trữ cẩn thận và không chia sẻ công khai. Tiếp tục tải?',
+    confirmLabel: 'Tải bản sao lưu',
+    danger: true,
+  })
+  if (!confirmed) return
+  downloadingEncrypted.value = true
+  errorMsg.value = null
+  try {
+    const resp = await fetch(apiURL('/system/backup'), {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/octet-stream',
+      },
+      body: JSON.stringify({ passphrase: pass }),
+    })
+    if (!resp.ok) {
+      let message = `HTTP ${resp.status}`
+      try {
+        const payload = await resp.json()
+        message = payload?.error || payload?.message || message
+      } catch {
+        // keep HTTP status
+      }
+      throw new Error(message)
+    }
+    const blob = await resp.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `r3p-backup-full-${new Date().toISOString().slice(0, 10)}.r3pbak`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    backupPassphrase.value = ''
+    backupPassphraseConfirm.value = ''
+    notice.value = 'Đã tạo bản sao lưu đầy đủ có mã hoá (.r3pbak)!'
+    setTimeout(() => { notice.value = null }, 5000)
+  } catch (err: any) {
+    errorMsg.value = 'Lỗi tạo bản sao lưu đầy đủ: ' + (err?.message || err)
+  } finally {
+    downloadingEncrypted.value = false
+  }
+}
+
 async function fetchDbSummary() {
   try {
     const res = await apiRequest<SettingsDBSummary>('/system/db')
     if (res) dbSummary.value = res
-  } catch {
-    // ignore non-OpenWrt dev mode
+  } catch (err: any) {
+    errorMsg.value = 'Không đọc được thông tin CSDL: ' + (err?.message || err)
   }
 }
 
@@ -474,6 +561,8 @@ interface AutoBackupConfig {
   backup_type: 'full' | 'config' | 'db'
   target_dir: string
   retention_days: number
+  encrypt: boolean
+  passphrase: string
   last_run?: string
   last_status?: string
   last_file?: string
@@ -495,6 +584,8 @@ const autoBackupConfig = ref<AutoBackupConfig>({
   backup_type: 'full',
   target_dir: '/mnt/sda1/backups',
   retention_days: 14,
+  encrypt: false,
+  passphrase: '',
 })
 const existingBackups = ref<BackupFileItem[]>([])
 const loadingAutoBackup = ref(false)
@@ -523,7 +614,12 @@ async function fetchAutoBackup() {
   try {
     const res = await apiRequest<{ config: AutoBackupConfig; backups: BackupFileItem[] }>('/system/autobackup')
     if (res?.config) {
-      autoBackupConfig.value = res.config
+      autoBackupConfig.value = {
+        ...autoBackupConfig.value,
+        ...res.config,
+        encrypt: Boolean(res.config.encrypt),
+        passphrase: res.config.passphrase || '',
+      }
       if (['0 2 * * *', '0 3 * * *', '0 4 * * *', '0 */12 * * *', '0 2 * * 0'].includes(res.config.schedule)) {
         selectedSchedulePreset.value = res.config.schedule
       } else {
@@ -534,14 +630,29 @@ async function fetchAutoBackup() {
     if (res?.backups) {
       existingBackups.value = res.backups
     }
-  } catch {
-    // dev mode fallback
+  } catch (err: any) {
+    errorMsg.value = 'Không tải được cấu hình sao lưu tự động: ' + (err?.message || err)
   } finally {
     loadingAutoBackup.value = false
   }
 }
 
 async function saveAutoBackup() {
+  if (autoBackupConfig.value.encrypt) {
+    const pass = autoBackupConfig.value.passphrase.trim()
+    const masked = /[•*]/.test(pass)
+    if (!pass) {
+      errorMsg.value = 'Vui lòng nhập mật khẩu mã hoá cho bản sao lưu tự động.'
+      return
+    }
+    if (!masked) {
+      const passError = validateBackupPassphrase(pass)
+      if (passError) {
+        errorMsg.value = passError
+        return
+      }
+    }
+  }
   savingAutoBackup.value = true
   errorMsg.value = null
   try {
@@ -552,7 +663,14 @@ async function saveAutoBackup() {
       method: 'POST',
       body: JSON.stringify(autoBackupConfig.value),
     })
-    if (res?.config) autoBackupConfig.value = res.config
+    if (res?.config) {
+      autoBackupConfig.value = {
+        ...autoBackupConfig.value,
+        ...res.config,
+        encrypt: Boolean(res.config.encrypt),
+        passphrase: res.config.passphrase || '',
+      }
+    }
     if (res?.backups) existingBackups.value = res.backups
     notice.value = res?.message || 'Đã lưu cài đặt tự động sao lưu và đồng bộ sang /etc/crontabs/root!'
     setTimeout(() => { notice.value = null }, 4000)
@@ -570,7 +688,14 @@ async function runAutoBackupNow() {
     const res = await apiRequest<{ message: string; created_file: string; config: AutoBackupConfig; backups: BackupFileItem[] }>('/system/autobackup/run', {
       method: 'POST',
     })
-    if (res?.config) autoBackupConfig.value = res.config
+    if (res?.config) {
+      autoBackupConfig.value = {
+        ...autoBackupConfig.value,
+        ...res.config,
+        encrypt: Boolean(res.config.encrypt),
+        passphrase: res.config.passphrase || '',
+      }
+    }
     if (res?.backups) existingBackups.value = res.backups
     notice.value = res?.message || `Đã tạo bản sao lưu ${res?.created_file || ''} thành công!`
     setTimeout(() => { notice.value = null }, 4500)
@@ -583,10 +708,7 @@ async function runAutoBackupNow() {
 
 async function downloadBackupItem(file: BackupFileItem) {
   try {
-    const token = localStorage.getItem('r3p_token') || ''
-    const resp = await fetch(`/api/v1/system/autobackup/file?file=${encodeURIComponent(file.name)}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
+    const resp = await apiFetchRaw(`/system/autobackup/file?file=${encodeURIComponent(file.name)}`)
     if (!resp.ok) throw new Error('HTTP ' + resp.status)
     const blob = await resp.blob()
     const url = URL.createObjectURL(blob)
@@ -603,10 +725,16 @@ async function downloadBackupItem(file: BackupFileItem) {
 }
 
 async function deleteBackupItem(file: BackupFileItem) {
-  if (!confirm(`Bạn có chắc chắn muốn xóa bản sao lưu "${file.name}"?`)) return
+  const confirmed = await confirmAction({
+    title: 'Xóa bản sao lưu',
+    message: `Bạn có chắc chắn muốn xóa bản sao lưu "${file.name}"? Thao tác này không thể hoàn tác.`,
+    confirmLabel: 'Xóa',
+    danger: true,
+  })
+  if (!confirmed) return
   deletingBackupFile.value = file.name
   try {
-    const res = await apiRequest<{ message: string; backups: BackupFileItem[] }>(`/api/v1/system/autobackup/file?file=${encodeURIComponent(file.name)}`, {
+    const res = await apiRequest<{ message: string; backups: BackupFileItem[] }>(`/system/autobackup/file?file=${encodeURIComponent(file.name)}`, {
       method: 'DELETE',
     })
     if (res?.backups) existingBackups.value = res.backups
@@ -632,15 +760,15 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto p-3 space-y-3 bg-[#080b11]">
+  <div class="view-shell h-full overflow-y-auto p-3 space-y-3">
     <!-- Floating Toast Notifications (Never shift layout) -->
-    <div v-if="errorMsg" class="r3p-toast r3p-toast-error">
+    <div v-if="errorMsg" class="r3p-toast r3p-toast-error" role="status" aria-live="polite">
       <div class="flex items-start justify-between gap-3">
         <span class="r3p-toast-text">{{ errorMsg }}</span>
         <button type="button" class="text-rose-300 hover:text-white shrink-0 font-bold" @click="errorMsg = null">✕</button>
       </div>
     </div>
-    <div v-else-if="notice" class="r3p-toast r3p-toast-success">
+    <div v-else-if="notice" class="r3p-toast r3p-toast-success" role="status" aria-live="polite">
       <div class="flex items-start justify-between gap-3">
         <span class="r3p-toast-text">{{ notice }}</span>
         <button type="button" class="text-emerald-300 hover:text-white shrink-0 font-bold" @click="notice = null">✕</button>
@@ -653,7 +781,7 @@ onMounted(async () => {
         <div class="min-w-0">
           <span class="pro-card-title text-sky-400">{{ t('sys_ota_heading') }}</span>
           <p class="text-[11px] text-gray-400 mt-0.5 truncate">
-            {{ t('sys_current_ver') }} <strong class="mono text-emerald-400">{{ currentVer.version }} (Revision #{{ currentVer.revision }})</strong> ·
+            {{ t('sys_current_ver') }} <strong class="mono text-emerald-400">{{ currentVer.version }} (Bản sửa đổi #{{ currentVer.revision }})</strong> ·
             <code class="mono text-sky-300">{{ currentVer.repo_url }}</code>
           </p>
         </div>
@@ -667,20 +795,19 @@ onMounted(async () => {
         <!-- Left Column: Online Update via GitHub URL -->
         <div class="p-3 rounded-lg bg-black/40 border border-white/10 flex flex-col justify-between gap-2.5 min-w-0">
           <div>
-            <div class="flex items-center justify-between mb-2 gap-2">
-              <span class="text-xs font-bold text-sky-300 uppercase truncate">🌐 Cập Nhật Qua URL Từ GitHub Repository</span>
-              <span class="badge badge-purple">OTA / GITHUB SYNC</span>
+            <div class="flex flex-wrap items-center justify-between mb-2 gap-2">
+              <span class="text-xs font-bold text-sky-300 uppercase">🌐 Cập Nhật Qua URL Từ GitHub Repository</span>
+              <span class="badge badge-purple">ĐỒNG BỘ OTA / GITHUB</span>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-4 gap-2 mb-2.5">
               <div class="sm:col-span-3">
-                <label class="block text-[10px] text-gray-400 uppercase mb-1">GitHub Repository URL</label>
+                <label class="block text-[10px] text-gray-400 uppercase mb-1">URL kho GitHub</label>
                 <input
                   v-model="currentVer.repo_url"
                   type="text"
                   class="pro-input w-full mono text-xs"
-                  placeholder="https://github.com/neopro90/R3P_Project.git"
-                />
+                  placeholder="https://github.com/neopro90/R3P_Project.git" aria-label="URL kho GitHub" />
               </div>
               <div>
                 <label class="block text-[10px] text-gray-400 uppercase mb-1">Nhánh (Branch)</label>
@@ -688,8 +815,7 @@ onMounted(async () => {
                   v-model="currentVer.branch"
                   type="text"
                   class="pro-input w-full mono text-xs"
-                  placeholder="main"
-                />
+                  placeholder="main" aria-label="Nhánh (Branch)" />
               </div>
             </div>
 
@@ -715,7 +841,7 @@ onMounted(async () => {
                 <span class="mono text-purple-300 truncate">{{ ghCheck.commit_sha }} — {{ ghCheck.commit_message }}</span>
               </div>
               <div v-if="ghCheck.changelog" class="text-[10.5px] text-gray-300 pt-1 border-t border-white/5 break-words">
-                📝 <strong>Changelog:</strong> {{ ghCheck.changelog }}
+                📝 <strong>Nhật ký thay đổi:</strong> {{ ghCheck.changelog }}
               </div>
             </div>
           </div>
@@ -751,25 +877,24 @@ onMounted(async () => {
         <!-- Right Column: Manual Firmware Upload (.bin / .tar.gz / r3p-api) -->
         <div class="p-3 rounded-lg bg-black/40 border border-white/10 flex flex-col justify-between gap-2.5 min-w-0">
           <div>
-            <div class="flex items-center justify-between mb-2 gap-2">
-              <span class="text-xs font-bold text-emerald-300 uppercase truncate">📁 Cập Nhật Firmware Thủ Công (Upload File)</span>
-              <span class="badge badge-blue">SYSUPGRADE / OS BUNDLE</span>
+            <div class="flex flex-wrap items-center justify-between mb-2 gap-2">
+              <span class="text-xs font-bold text-emerald-300 uppercase">📁 Cập Nhật Firmware Thủ Công (Upload File)</span>
+              <span class="badge badge-blue">SYSUPGRADE / GÓI OS</span>
             </div>
 
             <p class="text-[11px] text-gray-400 mb-2">
               Hỗ trợ tải lên file <code class="mono text-sky-300">openwrt-*-sysupgrade.bin</code>, gói cập nhật <code class="mono text-emerald-300">r3p-update-bundle.tar.gz</code> hoặc binary <code class="mono">r3p-api</code>. Hệ thống sẽ tự động kiểm tra mã băm SHA256 và <code class="mono">sysupgrade -T</code>.
             </p>
 
-            <div class="flex items-center gap-2 mb-2.5">
+            <div class="flex flex-col sm:flex-row sm:items-center gap-2 mb-2.5">
               <input
                 type="file"
                 accept=".bin,.tar.gz,.tgz,.ipk,.apk,*"
-                class="pro-input flex-1 text-xs min-w-0 file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-xs file:bg-sky-500/20 file:text-sky-300 hover:file:bg-sky-500/30"
-                @change="onFileSelected"
-              />
+                class="pro-input w-full sm:flex-1 text-xs min-w-0 file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-xs file:bg-sky-500/20 file:text-sky-300 hover:file:bg-sky-500/30"
+            @change="onFileSelected" aria-label="Chọn tệp firmware để tải lên" />
               <button
                 type="button"
-                class="btn-primary text-xs whitespace-nowrap min-w-[148px] justify-center shrink-0"
+                class="btn-primary text-xs whitespace-nowrap min-w-[148px] justify-center shrink-0 w-full sm:w-auto"
                 :disabled="!selectedFwFile || uploadingFw"
                 @click="uploadManualFirmware"
               >
@@ -830,13 +955,13 @@ onMounted(async () => {
       <!-- Hardware Specs -->
       <div class="pro-card">
         <div class="pro-card-header">
-          <span class="pro-card-title">Hardware Specifications</span>
+          <span class="pro-card-title">Thông số phần cứng</span>
           <span class="badge badge-blue">MT7621AT</span>
         </div>
 
         <div class="space-y-1.5 text-[11.5px]">
           <div class="flex justify-between py-1 border-b border-white/5">
-            <span class="text-gray-400">Board Model</span>
+            <span class="text-gray-400">Mẫu bo mạch</span>
             <span class="font-medium text-gray-200">Xiaomi Mi Router 3 Pro (R3P)</span>
           </div>
           <div class="flex justify-between py-1 border-b border-white/5">
@@ -844,7 +969,7 @@ onMounted(async () => {
             <span class="mono text-gray-200">MT7621AT 880MHz (2C/4T)</span>
           </div>
           <div class="flex justify-between py-1 border-b border-white/5">
-            <span class="text-gray-400">RAM Memory</span>
+            <span class="text-gray-400">Bộ nhớ RAM</span>
             <span
               class="mono text-emerald-400"
               :title="system.ramReserved > 0 ? `Vật lý ${system.ramPhysical} MB DDR3 (${system.ramTotal} MB khả dụng cho HĐH, ${system.ramReserved} MB giữ cho Kernel/DMA)` : ''"
@@ -853,7 +978,7 @@ onMounted(async () => {
             </span>
           </div>
           <div class="flex justify-between py-1 border-b border-white/5">
-            <span class="text-gray-400">Flash Chip</span>
+            <span class="text-gray-400">Chip flash</span>
             <span class="mono text-purple-400">ESMT F59L2G81A 256MB SLC</span>
           </div>
           <div class="flex justify-between py-1">
@@ -866,29 +991,29 @@ onMounted(async () => {
       <!-- OS & Kernel Info -->
       <div class="pro-card">
         <div class="pro-card-header">
-          <span class="pro-card-title">Operating System & Kernel</span>
-          <span class="badge badge-green">RUNNING</span>
+          <span class="pro-card-title">Hệ điều hành & Kernel</span>
+          <span class="badge badge-green">ĐANG CHẠY</span>
         </div>
 
         <div class="space-y-1.5 text-[11.5px]">
           <div class="flex justify-between py-1 border-b border-white/5">
-            <span class="text-gray-400">R3P OS Revision</span>
+            <span class="text-gray-400">Phiên bản R3P OS</span>
             <span class="font-semibold text-emerald-400 mono">{{ currentVer.version }} (Rev {{ currentVer.revision }})</span>
           </div>
           <div class="flex justify-between py-1 border-b border-white/5">
-            <span class="text-gray-400">Distribution</span>
+            <span class="text-gray-400">Bản phân phối</span>
             <span class="font-semibold text-sky-400">OpenWrt {{ system.firmwareVersion || '—' }}</span>
           </div>
           <div class="flex justify-between py-1 border-b border-white/5">
-            <span class="text-gray-400">Linux Kernel</span>
+            <span class="text-gray-400">Nhân Linux</span>
             <span class="mono text-emerald-400">{{ system.kernel || '—' }}</span>
           </div>
           <div class="flex justify-between py-1 border-b border-white/5">
-            <span class="text-gray-400">Load Average</span>
+            <span class="text-gray-400">Tải trung bình</span>
             <span class="mono text-gray-300">{{ system.loadAvg.map(n => n.toFixed(2)).join(' / ') }}</span>
           </div>
           <div class="flex justify-between py-1">
-            <span class="text-gray-400">System Uptime</span>
+            <span class="text-gray-400">Thời gian hoạt động</span>
             <span class="mono text-amber-400">{{ system.uptimeFormatted || '—' }}</span>
           </div>
         </div>
@@ -898,18 +1023,18 @@ onMounted(async () => {
       <form class="pro-card flex flex-col justify-between" @submit.prevent="saveSystemSettings">
         <div>
           <div class="pro-card-header">
-            <span class="pro-card-title">System Identity & Timezone</span>
+            <span class="pro-card-title">Danh tính hệ thống & Múi giờ</span>
             <span class="badge badge-purple">UCI SYSTEM</span>
           </div>
 
           <div class="space-y-2 text-[12px]">
             <div>
-              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Router Hostname</label>
-              <input v-model="editHostname" type="text" required class="w-full pro-input mono" />
+              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Tên máy router</label>
+              <input v-model="editHostname" type="text" required class="w-full pro-input mono" aria-label="Tên máy router" />
             </div>
             <div>
               <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Múi Giờ Hệ Thống (Timezone POSIX)</label>
-              <select v-model="editTimezone" class="w-full pro-input mono">
+              <select v-model="editTimezone" class="w-full pro-input mono" aria-label="Múi Giờ Hệ Thống (Timezone POSIX)">
                 <option value="ICT-7">Asia/Ho_Chi_Minh (GMT+7 · Việt Nam / Indochina)</option>
                 <option value="UTC">UTC (GMT+0 · Giờ Quốc Tế Phối Hợp)</option>
                 <option value="CST-8">Asia/Singapore / Thượng Hải (GMT+8)</option>
@@ -921,7 +1046,7 @@ onMounted(async () => {
 
         <div class="mt-3 pt-2 border-t border-white/5 flex justify-end">
           <button type="submit" :disabled="savingSettings" class="btn-primary text-[11px] min-w-[164px] justify-center">
-            {{ savingSettings ? 'Applying…' : 'Save Hostname & Timezone' }}
+            {{ savingSettings ? 'Applying…' : 'Lưu Tên máy & Timezone' }}
           </button>
         </div>
       </form>
@@ -931,9 +1056,9 @@ onMounted(async () => {
     <div class="pro-card">
       <div class="pro-card-header flex-wrap gap-2">
         <div class="flex items-center gap-2">
-          <span class="pro-card-title">Firmware Settings Database &amp; Auto Backup</span>
+          <span class="pro-card-title">CSDL cấu hình firmware & Sao lưu tự động</span>
           <span v-if="dbSummary" class="badge badge-green mono text-[10px]">{{ dbSummary.engine.toUpperCase() }} v{{ dbSummary.schema_version }}</span>
-          <span v-if="autoBackupConfig.enabled" class="badge badge-blue text-[10px]">⏰ Auto Backup ON</span>
+          <span v-if="autoBackupConfig.enabled" class="badge badge-blue text-[10px]">⏰ Tự động sao lưu: BẬT</span>
         </div>
         <div class="flex items-center gap-1.5">
           <button
@@ -999,7 +1124,7 @@ onMounted(async () => {
           </div>
           <div class="p-2 rounded bg-black/40 border border-white/5">
             <div class="text-gray-400 text-[10px] uppercase">Tổng Tham Số</div>
-            <div class="mono text-amber-300 font-bold">{{ dbSummary.total_keys }} keys</div>
+            <div class="mono text-amber-300 font-bold">{{ dbSummary.total_keys }} khoá</div>
           </div>
           <div class="p-2 rounded bg-black/40 border border-white/5">
             <div class="text-gray-400 text-[10px] uppercase">Di Trú JSON Cũ</div>
@@ -1021,7 +1146,7 @@ onMounted(async () => {
 
       <!-- Tab 2: Auto Backup Configuration & History -->
       <div v-else-if="dbActiveTab === 'autobackup'" class="space-y-3 text-xs">
-        <div class="p-3 rounded-lg bg-[#0c1322] border border-sky-500/25 space-y-3">
+        <div class="p-3 rounded-lg bg-[var(--bg-surface)] border border-sky-500/25 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
             <div class="flex items-center gap-2">
               <label class="flex items-center gap-2 cursor-pointer font-bold text-sky-300 text-xs">
@@ -1041,8 +1166,7 @@ onMounted(async () => {
               <select
                 v-model="selectedSchedulePreset"
                 class="pro-input mono text-xs w-full mb-1"
-                @change="onSchedulePresetChange"
-              >
+                @change="onSchedulePresetChange" aria-label="1. Lịch Chạy Cron">
                 <option value="0 2 * * *">Hàng ngày lúc 02:00 sáng (Khuyên dùng)</option>
                 <option value="0 3 * * *">Hàng ngày lúc 03:00 sáng</option>
                 <option value="0 4 * * *">Hàng ngày lúc 04:00 sáng</option>
@@ -1056,8 +1180,7 @@ onMounted(async () => {
                   type="text"
                   class="pro-input mono text-xs w-full"
                   placeholder="Ví dụ: 30 1 * * *"
-                  @input="onCustomScheduleInput"
-                />
+            @input="onCustomScheduleInput" aria-label="Biểu thức Cron tùy chỉnh" />
                 <span class="text-[10px] text-gray-400">Chuẩn 5 trường: phút giờ ngày tháng thứ</span>
               </div>
             </div>
@@ -1065,7 +1188,7 @@ onMounted(async () => {
             <!-- 2. Backup Type -->
             <div>
               <label class="block text-[10.5px] text-gray-400 uppercase mb-1 font-semibold">2. Loại Sao Lưu</label>
-              <select v-model="autoBackupConfig.backup_type" class="pro-input text-xs w-full">
+              <select v-model="autoBackupConfig.backup_type" class="pro-input text-xs w-full" aria-label="2. Loại Sao Lưu">
                 <option value="full">📦 Toàn Hệ Thống (sysupgrade -b kèm mật khẩu/ssh)</option>
                 <option value="config">🛡️ Cấu Hình An Toàn (Đã lọc bỏ mật khẩu nhạy cảm)</option>
                 <option value="db">💾 Chỉ Cơ Sở Dữ Liệu BoltDB (settings.db snapshot)</option>
@@ -1079,8 +1202,7 @@ onMounted(async () => {
                 v-model="autoBackupConfig.target_dir"
                 type="text"
                 class="pro-input mono text-xs w-full mb-1"
-                placeholder="/mnt/sda1/backups"
-              />
+                placeholder="/mnt/sda1/backups" aria-label="3. Thư Mục Lưu Trữ" />
               <div class="flex items-center gap-1 flex-wrap text-[10px]">
                 <span class="text-gray-400">Gợi ý:</span>
                 <button
@@ -1112,7 +1234,7 @@ onMounted(async () => {
             <!-- 4. Retention Days -->
             <div>
               <label class="block text-[10.5px] text-gray-400 uppercase mb-1 font-semibold">4. Thời Gian Lưu Tối Đa</label>
-              <select v-model.number="autoBackupConfig.retention_days" class="pro-input text-xs w-full">
+              <select v-model.number="autoBackupConfig.retention_days" class="pro-input text-xs w-full" aria-label="4. Thời Gian Lưu Tối Đa">
                 <option :value="7">Giữ trong 7 ngày (Tự xóa bản cũ)</option>
                 <option :value="14">Giữ trong 14 ngày</option>
                 <option :value="30">Giữ trong 30 ngày (Khuyên dùng)</option>
@@ -1120,6 +1242,28 @@ onMounted(async () => {
                 <option :value="90">Giữ trong 90 ngày</option>
                 <option :value="0">Không giới hạn (Không tự xóa)</option>
               </select>
+            </div>
+
+            <div class="md:col-span-2 lg:col-span-4 p-3 rounded-xl border" style="background: var(--bg-surface); border-color: var(--border-subtle)">
+              <label class="flex items-start gap-2.5 cursor-pointer">
+                <input v-model="autoBackupConfig.encrypt" type="checkbox" class="mt-0.5 rounded accent-sky-500 w-4 h-4 shrink-0" />
+                <span>
+                  <span class="font-semibold block text-[12px]">Mã hoá bản sao lưu tự động</span>
+                  <span class="text-[11px]" style="color: var(--text-muted)">Bản sao lưu đầy đủ chứa mật khẩu, khoá API, TLS key và toàn bộ cấu hình nhạy cảm. Bản mã hoá dùng định dạng .r3pbak và cần mật khẩu để khôi phục.</span>
+                </span>
+              </label>
+              <div v-if="autoBackupConfig.encrypt" class="mt-3 max-w-md">
+                <label for="autobackup-passphrase" class="block text-[11px] font-semibold mb-1" style="color: var(--text-secondary)">Mật khẩu mã hoá (tối thiểu 10 ký tự)</label>
+                <input
+                  id="autobackup-passphrase"
+                  v-model="autoBackupConfig.passphrase"
+                  type="password"
+                  autocomplete="new-password"
+                  class="pro-input mono w-full"
+                  placeholder="Nhập mật khẩu mới hoặc giữ nguyên giá trị đã lưu"
+                />
+                <p class="text-[10.5px] mt-1" style="color: var(--text-muted)">Giá trị đã lưu được máy chủ trả về ở dạng che. Nhập mật khẩu mới để thay đổi; nếu không đổi, hệ thống giữ mật khẩu hiện tại.</p>
+              </div>
             </div>
           </div>
 
@@ -1150,7 +1294,7 @@ onMounted(async () => {
             <span class="font-bold text-gray-300 text-xs flex items-center gap-1.5">
               <span>📁 Danh Sách Bản Sao Lưu Trong</span>
               <code class="text-emerald-400 text-[11px] mono">{{ autoBackupConfig.target_dir }}</code>
-              <span class="badge badge-purple mono text-[10px]">{{ existingBackups.length }} files</span>
+              <span class="badge badge-purple mono text-[10px]">{{ existingBackups.length }} tệp</span>
             </span>
             <button
               type="button"
@@ -1210,7 +1354,7 @@ onMounted(async () => {
                       :disabled="deletingBackupFile === b.name"
                       title="Xóa file sao lưu này khỏi ổ đĩa"
                       @click="deleteBackupItem(b)"
-                    >
+                     aria-label="Xóa file sao lưu này khỏi ổ đĩa">
                       {{ deletingBackupFile === b.name ? 'Đang xóa…' : 'Xóa' }}
                     </button>
                   </td>
@@ -1225,34 +1369,18 @@ onMounted(async () => {
     <!-- 3. Power, Backup & Memory Maintenance -->
     <div class="pro-card">
       <div class="pro-card-header">
-        <span class="pro-card-title">Maintenance, Backup & Power Controls</span>
+        <span class="pro-card-title">Bảo trì, nhật ký & khởi động lại</span>
       </div>
 
       <div class="flex flex-wrap items-center gap-2.5">
-        <button type="button" class="btn-secondary text-[11.5px]" @click="flushRam">
-          Flush Memory Cache (drop_caches)
-        </button>
-
-        <div class="flex flex-wrap items-center gap-2">
-          <label class="flex items-center gap-1.5 text-[11px] text-gray-300 px-2 py-1 rounded bg-white/5 border border-white/10 cursor-pointer" title="Mặc định bản sao lưu sẽ lọc bỏ mật khẩu, API key và session secrets để an toàn khi chia sẻ.">
-            <input v-model="includeSecrets" type="checkbox" class="rounded accent-sky-500" />
-            <span>Kèm bí mật (<code class="mono text-sky-300">include_secrets</code>)</span>
-          </label>
-          <button
-            type="button"
-            :disabled="downloadingBackup"
-            class="btn-primary text-[11.5px]"
-            @click="downloadBackup"
-          >
-            {{ downloadingBackup ? '⏳ Đang nén bản sao lưu…' : '↓ Download Config Backup (tar.gz)' }}
-          </button>
-        </div>
+        <button type="button" class="btn-secondary text-[11.5px]" @click="flushRam"> Giải phóng cache bộ nhớ (drop_caches) </button>
 
         <!-- Restore Config Button & Hidden File Input -->
         <input
           ref="restoreFileInput"
           type="file"
-          accept=".tar.gz,.gz,application/gzip,application/x-gzip"
+          accept=".tar.gz,.gz,.r3pbak,application/gzip,application/x-gzip,application/octet-stream"
+          aria-label="Chọn tệp sao lưu để khôi phục"
           class="hidden"
           @change="handleRestoreFileChange"
         />
@@ -1263,11 +1391,11 @@ onMounted(async () => {
           @click="openRestorePicker"
         >
           <span>↑</span>
-          <span>{{ restoringConfig ? 'Đang nạp file...' : 'Restore Config Backup (.tar.gz)' }}</span>
+          <span>{{ restoringConfig ? 'Đang nạp file...' : 'Khôi phục cấu hình (.tar.gz / .r3pbak)' }}</span>
         </button>
 
         <button type="button" class="btn-secondary text-[11.5px] min-w-[144px] justify-center" :disabled="loadingLogs" @click="fetchLogs">
-          {{ loadingLogs ? 'Reading Logs…' : 'Refresh System Log ↻' }}
+          {{ loadingLogs ? 'Đang đọc log…' : 'Làm mới nhật ký ↻' }}
         </button>
 
         <button
@@ -1276,7 +1404,7 @@ onMounted(async () => {
           :disabled="clearingLogs"
           @click="clearAllLogs"
         >
-          {{ clearingLogs ? 'Đang xóa...' : '🗑 Xóa Sạch Log (Clear)' }}
+          {{ clearingLogs ? 'Đang xóa...' : '🗑 Xóa sạch log' }}
         </button>
 
         <button
@@ -1285,45 +1413,134 @@ onMounted(async () => {
           class="btn-danger text-[11.5px] ml-auto min-w-[120px] justify-center"
           @click="rebootConfirm = true"
         >
-          Reboot Router…
+          Khởi động lại router…
         </button>
 
         <div v-else class="flex items-center gap-2 bg-red-500/20 border border-red-500/30 px-3 py-1 rounded ml-auto">
-          <span class="text-[11.5px] text-red-200 font-semibold">Confirm hardware reboot?</span>
+          <span class="text-[11.5px] text-red-200 font-semibold">Xác nhận khởi động lại router?</span>
           <button
             type="button"
             :disabled="rebooting"
             class="btn-danger text-[11px] py-0.5 px-2 min-w-[104px] justify-center"
             @click="triggerReboot"
           >
-            {{ rebooting ? 'Rebooting…' : 'Yes, Reboot Now' }}
+            {{ rebooting ? 'Đang khởi động lại…' : 'Khởi động lại ngay' }}
           </button>
           <button
             type="button"
             class="btn-secondary text-[11px] py-0.5 px-2"
             @click="rebootConfirm = false"
           >
-            Cancel
+            Hủy
           </button>
         </div>
       </div>
     </div>
 
+    <!-- 3b. Config backup: safe archive and encrypted full archive -->
+    <div class="pro-card">
+      <div class="pro-card-header">
+        <span class="pro-card-title">Sao lưu cấu hình</span>
+      </div>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="surface-panel p-4 space-y-3">
+          <div>
+            <h3 class="text-sm font-bold">Sao lưu an toàn</h3>
+            <p class="text-xs mt-1" style="color: var(--text-muted)">
+              Tải bản sao lưu cấu hình đã được lược bỏ mật khẩu, khoá API, TLS key và các bí mật khác. Phù hợp để chia sẻ hoặc lưu trữ thông thường.
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn-primary"
+            :disabled="downloadingBackup"
+            @click="downloadBackup"
+          >
+            {{ downloadingBackup ? 'Đang nén bản sao lưu…' : 'Tải bản sao lưu an toàn (.tar.gz)' }}
+          </button>
+        </div>
+
+        <form class="surface-panel p-4 space-y-3" @submit.prevent="downloadEncryptedBackup">
+          <div>
+            <h3 class="text-sm font-bold">Sao lưu đầy đủ (mã hoá)</h3>
+            <p class="text-xs mt-1" style="color: var(--accent-warning)">
+              <strong>Cảnh báo:</strong> bản sao lưu này chứa toàn bộ bí mật của router. Chỉ tải khi thực sự cần và bảo quản tệp .r3pbak cẩn thận.
+            </p>
+          </div>
+          <div>
+            <label for="backup-passphrase" class="block text-[11px] font-semibold uppercase tracking-wider mb-1" style="color: var(--text-muted)">Mật khẩu mã hoá (tối thiểu 10 ký tự)</label>
+            <input
+              id="backup-passphrase"
+              v-model="backupPassphrase"
+              type="password"
+              autocomplete="new-password"
+              minlength="10"
+              required
+              class="pro-input mono w-full"
+              placeholder="Nhập mật khẩu mã hoá"
+            />
+          </div>
+          <div>
+            <label for="backup-passphrase-confirm" class="block text-[11px] font-semibold uppercase tracking-wider mb-1" style="color: var(--text-muted)">Nhập lại mật khẩu</label>
+            <input
+              id="backup-passphrase-confirm"
+              v-model="backupPassphraseConfirm"
+              type="password"
+              autocomplete="new-password"
+              minlength="10"
+              required
+              class="pro-input mono w-full"
+              placeholder="Nhập lại mật khẩu mã hoá"
+            />
+          </div>
+          <button
+            type="submit"
+            class="btn-danger"
+            :disabled="downloadingEncrypted || validateBackupPassphrase(backupPassphrase) !== null || backupPassphrase !== backupPassphraseConfirm"
+          >
+            {{ downloadingEncrypted ? 'Đang tạo bản sao lưu đầy đủ…' : 'Tải bản sao lưu đầy đủ (.r3pbak)' }}
+          </button>
+        </form>
+      </div>
+    </div>
+
     <!-- Modal Xác Nhận Restore Config -->
-    <div v-if="restoreModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-      <div class="bg-gray-900 border border-amber-500/50 rounded-xl max-w-md w-full p-5 shadow-2xl space-y-4">
+    <div
+      v-if="restoreModalOpen"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="restore-dialog-title"
+      v-modal="{ onClose: () => { restoreModalOpen = false; selectedRestoreFile = null } }"
+      @click.self="restoreModalOpen = false; selectedRestoreFile = null"
+    >
+      <div class="modal-panel max-w-md p-5 space-y-4">
         <div class="flex items-center gap-2 text-amber-400 font-bold text-base">
           <span class="text-lg">⚠️</span>
-          <span>Khôi Phục Cấu Hình Router</span>
+          <span id="restore-dialog-title">Khôi Phục Cấu Hình Router</span>
         </div>
         <div class="text-xs text-gray-300 space-y-2">
           <p>Bạn sắp nạp lại toàn bộ cấu hình từ file backup:</p>
           <div class="px-3 py-2 rounded bg-black/60 border border-gray-700 font-mono text-emerald-400 text-[11.5px] break-all">
-            {{ selectedRestoreFile?.name }} ({{ ((selectedRestoreFile?.size || 0) / 1024).toFixed(1) }} KB)
+              {{ selectedRestoreFile?.name }} ({{ ((selectedRestoreFile?.size || 0) / 1024).toFixed(1) }} KB)
           </div>
           <p class="text-gray-400 leading-relaxed">
             Hệ thống sẽ nạp lại mật khẩu root, mạng Wi-Fi, tường lửa, DNS, DuckDNS và cơ sở dữ liệu trợ lý AI từ bản sao lưu này.
           </p>
+          <p v-if="isEncryptedBackupFilename(selectedRestoreFile?.name)" class="text-amber-300 leading-relaxed">
+            Tệp .r3pbak được mã hoá. Nhập mật khẩu đã dùng khi tạo bản sao lưu.
+          </p>
+        </div>
+        <div v-if="isEncryptedBackupFilename(selectedRestoreFile?.name)">
+          <label for="restore-passphrase" class="block text-[11px] font-semibold uppercase tracking-wider mb-1" style="color: var(--text-muted)">Mật khẩu giải mã</label>
+          <input
+            id="restore-passphrase"
+            v-model="restorePassphrase"
+            type="password"
+            autocomplete="current-password"
+            class="pro-input mono w-full"
+            placeholder="Nhập mật khẩu của tệp .r3pbak"
+          />
         </div>
         <div class="flex items-center gap-2 pt-2 border-t border-gray-800">
           <input id="restoreRebootCheck" v-model="restoreReboot" type="checkbox" class="accent-sky-500 rounded cursor-pointer" />
@@ -1334,19 +1551,19 @@ onMounted(async () => {
         <div class="flex justify-end gap-2.5 pt-2">
           <button
             type="button"
-            class="btn-secondary text-xs px-3 py-1.5"
+            class="btn-secondary text-xs"
             :disabled="restoringConfig"
-            @click="restoreModalOpen = false; selectedRestoreFile = null"
+            @click="restoreModalOpen = false; selectedRestoreFile = null; restorePassphrase = ''"
           >
             Hủy Bỏ
           </button>
           <button
             type="button"
-            class="px-4 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition cursor-pointer shadow"
+            class="btn-danger"
             :disabled="restoringConfig"
             @click="executeRestore"
           >
-            {{ restoringConfig ? 'Đang Nạp File...' : 'Xác Nhận Khôi Phục' }}
+            {{ restoringConfig ? 'Đang nạp file...' : 'Xác nhận khôi phục' }}
           </button>
         </div>
       </div>
@@ -1356,7 +1573,7 @@ onMounted(async () => {
     <div class="pro-card">
       <div class="pro-card-header flex-wrap gap-2">
         <div class="flex items-center gap-2">
-          <span class="pro-card-title">System & Kernel Log Buffer (/sbin/logread · {{ filteredLogs.length }} dòng)</span>
+          <span class="pro-card-title">Nhật ký hệ thống & kernel (/sbin/logread · {{ filteredLogs.length }} dòng)</span>
           <span class="text-[11px] text-gray-400 hidden sm:inline">(Mới nhất ở trên cùng)</span>
         </div>
         <div class="flex items-center gap-2">
@@ -1372,14 +1589,13 @@ onMounted(async () => {
             v-model="logFilter"
             type="search"
             class="pro-input w-56 mono text-[11px]"
-            placeholder="Tìm kiếm dòng log…"
-          />
+            placeholder="Tìm kiếm dòng log…" aria-label="Tìm kiếm dòng log…" />
         </div>
       </div>
 
       <div class="bg-black/60 rounded border border-white/5 p-2 font-mono text-[10.5px] text-gray-300 h-64 overflow-y-auto space-y-0.5">
-        <div v-if="loadingLogs" class="text-gray-500">Reading /sbin/logread stream…</div>
-        <div v-else-if="!filteredLogs.length" class="text-gray-500">No matching log lines.</div>
+        <div v-if="loadingLogs" class="text-gray-500">Đang đọc /sbin/logread…</div>
+        <div v-else-if="!filteredLogs.length" class="text-gray-500">Không có dòng nhật ký phù hợp.</div>
         <div v-for="(l, idx) in filteredLogs" :key="idx" class="leading-tight hover:bg-white/[0.04] px-1 rounded">
           <span class="text-sky-500 select-none">›</span> {{ l }}
         </div>

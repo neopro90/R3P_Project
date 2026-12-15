@@ -230,19 +230,15 @@ func migrateLegacyJSONToDBLocked(db *bbolt.DB, overwriteExisting bool) (int, err
 }
 
 var safePublicDBSnapshotKeys = map[string]bool{
-	bucketSettings + "/adblock":                 true,
-	bucketSettings + "/autobackup":              true,
-	bucketSettings + "/ftp_config":              true,
-	bucketSettings + "/ui_preferences":          true,
-	bucketSettings + "/version":                 true,
-	bucketSettings + "/iot_broker":              true,
-	bucketCollections + "/app_repos":            true,
-	bucketCollections + "/plugins":              true,
-	bucketCollections + "/shares":               true,
-	bucketCollections + "/iot_devices":          true,
-	bucketCollections + "/ai_memory":            true,
-	bucketCollections + "/ai_quick_commands":    true,
-	bucketCollections + "/downloader_schedules": true,
+	bucketSettings + "/adblock":              true,
+	bucketSettings + "/ftp_config":           true,
+	bucketSettings + "/ui_preferences":       true,
+	bucketSettings + "/version":              true,
+	bucketSettings + "/iot_broker":           true,
+	bucketCollections + "/plugins":           true,
+	bucketCollections + "/shares":            true,
+	bucketCollections + "/iot_devices":       true,
+	bucketCollections + "/ai_quick_commands": true,
 }
 
 func importPublicSettingsDBSnapshot(raw []byte) (int, error) {
@@ -493,6 +489,25 @@ func buildPublicSettingsDBSnapshotJSON() ([]byte, error) {
 		return nil
 	})
 	return json.MarshalIndent(out, "", "  ")
+}
+
+// snapshotSettingsDBBytes returns a consistent bbolt snapshot for the full
+// backup path. The caller may use it instead of copying the live DB file.
+func snapshotSettingsDBBytes() ([]byte, bool) {
+	settingsDBMu.RLock()
+	db := settingsDB
+	settingsDBMu.RUnlock()
+	if db == nil {
+		return nil, false
+	}
+	var buf bytes.Buffer
+	if err := db.View(func(tx *bbolt.Tx) error {
+		_, err := tx.WriteTo(&buf)
+		return err
+	}); err != nil {
+		return nil, false
+	}
+	return buf.Bytes(), true
 }
 
 // GET / POST /api/v1/system/db

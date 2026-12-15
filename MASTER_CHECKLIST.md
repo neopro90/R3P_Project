@@ -2,6 +2,8 @@
 
 This master checklist tracks the completion of all 59 tasks across all 15 phases as defined in `MASTER EXECUTION PROMPT — R3P HOME SERVER OS.md`.
 
+**Status note (2026-12-15):** `[x]` means implementation or evidence exists in the repository; `[ ]` means not verified, partial, or not complete. Several tasks were completed under labels other than the original task names, and `TASK_REGISTER.md` uses its own local numbering for later entries. This checklist is a planning tracker, not a substitute for CI results, hardware testing or a final release audit. See `PROJECT_STATUS.md` for current release readiness.
+
 ---
 
 ## Phase 0 — Project Initialization and Inventory
@@ -21,7 +23,7 @@ This master checklist tracks the completion of all 59 tasks across all 15 phases
 ## Phase 3 — System Architecture
 - [x] **TASK 008** — Architecture design (Modular monolith, backend & frontend design)
 - [x] **TASK 009** — Architecture boundaries (Adapter layer, command isolation, validation)
-- [x] **TASK 010** — API specification (REST `/api/v1/` routes and WebSocket endpoints)
+- [x] **TASK 010** — API specification (REST `/api/v1/` routes and SSE endpoints; no WebSocket)
 
 ## Phase 4 — Resource and Compatibility Engineering
 - [x] **TASK 011** — Resource budget (RAM, CPU, Flash, USB storage allocations)
@@ -29,7 +31,7 @@ This master checklist tracks the completion of all 59 tasks across all 15 phases
 - [x] **TASK 013** — Package compatibility (Aria2, Samba, MQTT, SQLite, nftables, etc.)
 
 ## Phase 5 — Firmware Build System
-- [x] **TASK 014** — Build environment (WSL ImageBuilder reproducible setup)
+- [x] **TASK 014** — Build environment (WSL ImageBuilder setup; reproducibility still being tightened)
 - [x] **TASK 015** — Firmware configuration (Package selection, minimal LuCI-free footprint)
 - [x] **TASK 016** — Build baseline firmware (Baseline image generation and checksum)
 - [x] **TASK 017** — Image validation (Metadata, layout, kernel and rootfs verification)
@@ -37,22 +39,22 @@ This master checklist tracks the completion of all 59 tasks across all 15 phases
 ## Phase 6 — Backend Implementation
 - [x] **TASK 018** — Backend foundation (Modular Go REST daemon, logging, router config)
 - [x] **TASK 019** — System adapter (SystemInfo, Network, Wireless, Firewall, Storage adapters)
-- [x] **TASK 020** — Backend tests (Unit tests, adapter tests, API tests)
+- [x] **TASK 020** — Backend tests (Unit/adapter/API tests; see `source/backend/*_test.go`)
 - [x] **TASK 021** — Backend cross-build (`mipsle` static binary generation)
 
 ## Phase 7 — Frontend Implementation
 - [x] **TASK 022** — UI foundation (Vue 3 + TypeScript, Tailwind / Glassmorphism)
-- [x] **TASK 023** — Implement all pages (Dashboard, Monitor, Download, Wireless, Firewall, NAS, Access, Automation, Apps, IoT, Plugins, System, Config)
-- [x] **TASK 024** — Frontend quality (Build validation, bundle size, lint, responsive testing)
+- [x] **TASK 023** — Implement all pages (Dashboard, Monitor, Download, Wireless, Firewall, NAS, Access, Automation, Apps, IoT, Plugins, System, Config, plus later views)
+- [ ] **TASK 024** — Frontend quality (build validation exists; lint script and full responsive/component test coverage are not established; redesign in progress for v1.1.37)
 
 ## Phase 8 — System Service Implementation
-- [ ] **TASK 025** — Network services (Interfaces, DHCP, DNS, routing)
-- [ ] **TASK 026** — Wireless services (2.4/5GHz configuration, hostapd integration)
-- [ ] **TASK 027** — Firewall services (Zone rules, port forward, connection tracking)
-- [ ] **TASK 028** — NAS services (USB detection, mount management, SMB/SFTP)
-- [ ] **TASK 029** — Download service (Aria2 JSON-RPC daemon, queue management)
-- [ ] **TASK 030** — Automation service (Scheduler, cron, webhook triggers)
-- [ ] **TASK 031** — Plugin service (Plugin manifest, lifecycle, sandboxing)
+- [x] **TASK 025** — Network services (Interfaces, DHCP, DNS, routing)
+- [x] **TASK 026** — Wireless services (2.4/5GHz configuration, hostapd integration)
+- [x] **TASK 027** — Firewall services (Zone rules, port forward, connection tracking)
+- [x] **TASK 028** — NAS services (USB detection, mount management, SMB/SFTP)
+- [x] **TASK 029** — Download service (Aria2 JSON-RPC daemon, queue management)
+- [x] **TASK 030** — Automation service (Scheduler and cron implemented; webhook triggers not implemented)
+- [x] **TASK 031** — Plugin service (Plugin manifest, lifecycle, allowlisted execution)
 
 ## Phase 9 — Android Application
 - [ ] **TASK 032** — Android project audit (Project inspection / setup)
@@ -60,38 +62,38 @@ This master checklist tracks the completion of all 59 tasks across all 15 phases
 - [ ] **TASK 034** — Android tests (APK build and API integration tests)
 
 ## Phase 10 — Security Hardening
-- [ ] **TASK 035** — Authentication (Password hashing, session management, token auth)
-- [ ] **TASK 036** — Authorization (RBAC: Admin, Operator, Read-only)
-- [ ] **TASK 037** — Secrets (Credentials isolation, config encryption)
-- [ ] **TASK 038** — Security tests (Injection, path traversal, permission checks)
+- [x] **TASK 035** — Authentication (Password hashing, session management, token auth; v1.1.37 adds session revocation, 12-character minimum and LAN-only first-boot default)
+- [ ] **TASK 036** — Authorization (RBAC: Admin, Operator, Read-only — not implemented; current model is single admin role)
+- [ ] **TASK 037** — Secrets (Credentials isolation and sanitized/encrypted backups are implemented; general at-rest encryption of all configuration is not implemented)
+- [x] **TASK 038** — Security tests (Injection, path traversal, permission and SSRF checks; unit tests plus CI workflow)
 
 ## Phase 11 — Deployment Preparation
-- [ ] **TASK 039** — Identify exact hardware again (Pre-flash verification)
-- [ ] **TASK 040** — Full backup (Factory, bdata, config backup verification)
-- [ ] **TASK 041** — Recovery plan (TFTP and u-boot recovery documentation)
-- [ ] **TASK 042** — Flash safety gate (Checklist verification before write)
+- [ ] **TASK 039** — Identify exact hardware again (Pre-flash verification — manual audit exists; no enforced repeat gate)
+- [ ] **TASK 040** — Full backup (Factory, bdata and config backup mechanics exist; per-release verification evidence is not documented)
+- [x] **TASK 041** — Recovery plan (TFTP and U-Boot recovery documentation in `deployment/recovery/RECOVERY_PLAN.md`)
+- [ ] **TASK 042** — Flash safety gate (Manual confirmation checks exist; no enforced signed-image gate on every path)
 
 ## Phase 12 — Live Hardware Deployment
-- [ ] **TASK 043** — Deployment staging (Staged deployment pipeline)
-- [ ] **TASK 044** — Firmware installation (Sysupgrade execution)
-- [ ] **TASK 045** — Backend deployment (Binary installation & procd registration)
-- [ ] **TASK 046** — Frontend deployment (Static web assets to `/www`)
-- [ ] **TASK 047** — Service deployment (Service enabling and dependency order)
+- [x] **TASK 043** — Deployment staging (Staged deployment pipeline — `scripts/package-and-deploy.py`, manual)
+- [x] **TASK 044** — Firmware installation (Sysupgrade execution — manual evidence in `TASK_REGISTER.md`)
+- [x] **TASK 045** — Backend deployment (Binary installation & procd registration — manual)
+- [x] **TASK 046** — Frontend deployment (Static web assets to `/www` — manual)
+- [x] **TASK 047** — Service deployment (Service enabling and dependency order — manual)
 
 ## Phase 13 — Hardware Acceptance Testing
-- [ ] **TASK 048** — System test (Boot, SSH, Web, API, Network verification)
-- [ ] **TASK 049** — Functional test (End-to-end verification of all UI modules)
-- [ ] **TASK 050** — Stress test (CPU/RAM/traffic load testing)
-- [ ] **TASK 051** — Stability test (Process restart, persistence, rotation)
-- [ ] **TASK 052** — Resource acceptance (Idle and load resource profile audit)
+- [x] **TASK 048** — System test (Boot, SSH, Web, API, Network — manual checks only)
+- [ ] **TASK 049** — Functional test (End-to-end verification of all UI modules — manual spot checks only; no repeatable E2E suite)
+- [ ] **TASK 050** — Stress test (CPU/RAM/traffic load testing — not evidenced)
+- [ ] **TASK 051** — Stability test (Process restart, persistence, rotation — not evidenced)
+- [ ] **TASK 052** — Resource acceptance (Idle and load resource profile audit — not evidenced)
 
 ## Phase 14 — Bug Fix and Regression
-- [ ] **TASK 053** — Bug tracking (`BUG_REGISTER.md` maintenance)
-- [ ] **TASK 054** — Regression testing (Verification after fixes)
-- [ ] **TASK 055** — Final integration (Multi-service cohesion verification)
+- [ ] **TASK 053** — Bug tracking (`BUG_REGISTER.md` does not exist)
+- [ ] **TASK 054** — Regression testing (Unit tests exist; no release regression checklist/evidence yet)
+- [ ] **TASK 055** — Final integration (Multi-service cohesion verification — pending)
 
 ## Phase 15 — Release and Handover
-- [ ] **TASK 056** — Release build (Final images, binaries, web bundles)
-- [ ] **TASK 057** — Release documentation (Installation, user and admin guides)
-- [ ] **TASK 058** — Final audit (Complete end-to-end audit)
-- [ ] **TASK 059** — Final release (Versioned package under `releases/`)
+- [ ] **TASK 056** — Release build (v1.1.37 firmware images, binaries and web bundles still being prepared/signed)
+- [ ] **TASK 057** — Release documentation (partially refreshed for v1.1.37; installation and operator guides remain thin)
+- [ ] **TASK 058** — Final audit (pending)
+- [ ] **TASK 059** — Final release (versioned signed package under `releases/` pending)

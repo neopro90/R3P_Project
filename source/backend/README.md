@@ -7,20 +7,34 @@ $env:GOOS = "linux"
 $env:GOARCH = "mipsle"
 $env:GOMIPS = "softfloat"
 $env:CGO_ENABLED = "0"
-go build -ldflags="-s -w" -trimpath -o ..\output\r3p-api .
+go build -ldflags="-s -w" -trimpath -o ..\..\build\artifacts\r3p-api .
 ```
 
-The firmware build uses `build/cross-compile-go-v2.sh` to strip the MIPSLE binary and UPX-pack it with `--best --lzma`. `scripts/build-custom.sh` also handles an unpacked API binary idempotently before staging; `scripts/verify-custom.sh` runs `upx -t` and checks that the packaged API matches the staged binary. UPX is a build-time dependency only. The compressed binary's execution/startup/RAM behavior has not been tested on the router.
+Signed releases set the version, revision and build date through `-ldflags="-X main.Version=… -X main.RevisionStr=… -X main.BuildDate=…"`; see `scripts/upload-github-rev.ps1` and `docs/RELEASE_SIGNING.md`. The firmware build scripts under `scripts/`/`build/` may additionally UPX-pack the binary; validate the packaged artifact on the target before deployment.
 
 ## Authentication
 
-All `/api/v1` routes except `/api/v1/health` and the session-creation `POST /api/v1/auth/session` require an authenticated session. Set `R3P_API_TOKEN` or provide a non-empty token file at `/etc/r3p/api-token` (override its path with `R3P_API_TOKEN_FILE`). There is no built-in/default credential. The client submits the token once; the server issues an eight-hour HttpOnly, SameSite=Strict cookie. `DELETE /api/v1/auth/session` revokes the session.
+All `/api/v1` routes except `/api/v1/health` and the session-creation `POST /api/v1/auth/session` require an authenticated session. Login accepts either the generated API token (set `R3P_API_TOKEN`, or the non-empty token file `/etc/r3p/api-token`; override its path with `R3P_API_TOKEN_FILE`) or the OS `root` password from `/etc/shadow`. The API token is independent of the root password. A successful login issues an eight-hour HttpOnly, SameSite=Strict cookie; `DELETE /api/v1/auth/session` revokes the current session, and changing the root password revokes all sessions and never overwrites the API token. New root passwords must be 12–64 characters. The shipped first-boot `root`/`root` password is accepted only from loopback, RFC1918/ULA or link-local addresses until the administrator changes it; weak/default password logins from remote addresses are rejected.
 
-Use the API only on a trusted management network and enable HTTPS before deployment. Set `R3P_TLS_CERT` and `R3P_TLS_KEY` together to make the Go listener use TLS 1.2 or newer. If neither is configured, it serves plain HTTP; authentication does not encrypt the token or traffic, so do not expose that configuration to an untrusted network.
+Use the API only on a trusted management network and enable HTTPS before deployment. Set `R3P_TLS_CERT` and `R3P_TLS_KEY` together to make the Go listener use TLS 1.2 or newer. If neither is configured, it serves plain HTTP; authentication does not encrypt the token or traffic, so do not expose that configuration to an untrusted network. Responses carry CSP, Permissions-Policy, nosniff and frame/referrer headers; HSTS is added when the request used TLS. Cross-origin websites cannot read API responses because same-origin validation compares scheme, hostname and effective port.
 
-The firmware init service creates a random 256-bit API token on first boot and stores it in `/etc/r3p/api-token` with root-only permissions. It also writes a copy to `/root/r3p-api-token` so an administrator can retrieve it over local root SSH after securing SSH access. The token is never baked into the image or printed to logs. The init service runs `r3p-api generate-cert CERT_PATH KEY_PATH` to create a self-signed ECDSA TLS certificate and private key on first boot; the private key is root-only. The firmware serves the SPA and API together at `https://<router-host>:8443`. Browsers must be configured to trust the router certificate (or explicitly accept its warning) before entering credentials; use a trusted certificate for production.
+The firmware init service creates a random 256-bit API token on first boot and stores it in `/etc/r3p/api-token` with root-only permissions. It also writes a copy to `/root/r3p-api-token` so an administrator can retrieve it over local root SSH after securing SSH access. The token is never baked into the image or printed to logs. The init service runs `r3p-api generate-cert CERT_PATH KEY_PATH` to create a self-signed ECDSA TLS certificate and private key on first boot; the private key is root-only. The certificate covers `localhost`, the router hostname, active interface IPv4 addresses and, when `/etc/r3p/ddns.json` is configured, the DDNS hostname (for example `<name>.duckdns.org`). The firmware serves the SPA and API together at `https://<router-host>:8443`. Self-signed certificates still produce browser warnings; use a trusted certificate for production.
 
-Cross-origin requests are allowed only when the request Origin and API Host have the same hostname. Wildcard CORS is not enabled.
+Cross-origin requests are allowed only when the request Origin matches the request's scheme, hostname and effective port. Wildcard CORS is not enabled.
+
+## Backups and restore
+
+- `GET /api/v1/system/backup` returns a genuinely sanitized allowlist archive (no `/etc/shadow`, API token/TLS key, Wi-Fi/network/DDNS secrets, crontabs, Samba data, credentials JSON or `r3p.db`). `include_secrets=1` is rejected with HTTP 400.
+- `POST /api/v1/system/backup` with `{"passphrase":"…"}` (minimum 10 characters) returns an encrypted `.r3pbak` full backup using AES-256-GCM and PBKDF2-HMAC-SHA256 (200,000 iterations). It contains the complete `/etc/config`, `/etc/r3p`, Dropbear/Samba credentials and other configuration/state required for an immediate restore.
+- The restore endpoint accepts legacy `.tar.gz` uploads and encrypted `.r3pbak` uploads with a `passphrase` form field. Auto-backup settings support `encrypt` and a masked `passphrase`; scheduled backups are encrypted when enabled. The stored passphrase is root-only device state and is not returned by the API.
+
+## AI execution gates
+
+- `allow_exec` and `auto_execute` are independent booleans and default to `false`. LLM-generated tool blocks require `auto_execute`; direct `!command` execution from the UI or an allowlisted Telegram chat requires `allow_exec`. Telegram AI is disabled by default. The live configuration may explicitly enable these gates; source defaults remain off.
+
+## Remote updates
+
+- GitHub-driven bundle, binary and sysupgrade updates verify a detached Ed25519 `.sig`; sysupgrade additionally requires a matching `.sha256` sidecar. Manual admin uploads are authenticated but treated as admin-trusted and validated for format/safety rather than signature. Key handling is documented in [`docs/RELEASE_SIGNING.md`](../../docs/RELEASE_SIGNING.md).
 
 ## Unified Settings DB & UI Preferences
 
@@ -34,7 +48,7 @@ Cross-origin requests are allowed only when the request Origin and API Host have
 ## Mini-server module status
 
 - `GET /api/v1/modules` reports observed process/package/storage state for SSH, DNS, adblock-fast, Telegram, aria2, ksmbd, and Photo Library. `active`, `enabled`, `installed`, and `not-installed` have different meanings; service process presence does not prove complete health.
-- OpenWrt firmware includes `dropbear`, `dnsmasq`, `adblock-fast`, `aria2`, `ksmbd-server`, and `kmod-fs-ksmbd`. `ksmbd` is not enabled and no SMB share is created by default. Adblock Fast being installed/enabled does not independently prove that DNS filtering is active.
+- OpenWrt firmware includes `dropbear`, `dnsmasq`, `adblock-fast`, `aria2`, `ksmbd-server`, and `kmod-fs-ksmbd`. Neither Samba4 nor ksmbd ships a default share; the factory share list is empty and no SMB users are created. `ksmbd` is not enabled by default. Adblock Fast being installed/enabled does not independently prove that DNS filtering is active.
 - `/etc/init.d/r3p-aria2` starts aria2 with JSON-RPC restricted to loopback. A random first-boot RPC secret is stored root-only in `/etc/r3p/aria2-rpc-token`; the frontend never sees it.
 
 ## Downloads and Telegram Auto Download

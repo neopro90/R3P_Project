@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -113,6 +114,13 @@ func TestBackupExclusionsAndDDNSMasking(t *testing.T) {
 		"/etc/r3p/r3p.db",
 		"/etc/r3p/r3p.db.lock",
 		"/etc/r3p/api-token",
+		"/etc/r3p/api.key",
+		"/etc/r3p/aria2.conf",
+		"/etc/r3p/backups/wireless.bak",
+		"/etc/config/wireless",
+		"/etc/config/network",
+		"/etc/config/ddns",
+		"/root/r3p-api-token",
 		"/etc/r3p/sessions.json",
 		"/etc/r3p/ai.json",
 		"/etc/r3p/ai_config.json",
@@ -126,7 +134,7 @@ func TestBackupExclusionsAndDDNSMasking(t *testing.T) {
 			t.Errorf("expected secret path %q to be excluded from sanitized backup", p)
 		}
 	}
-	for _, p := range []string{"/etc/config/network", "/etc/config/firewall", "/etc/r3p/version.json"} {
+	for _, p := range []string{"/etc/config/firewall", "/etc/r3p/version.json"} {
 		if isExcludedBackupPath(p) {
 			t.Errorf("expected config path %q NOT to be excluded", p)
 		}
@@ -147,5 +155,21 @@ func TestBackupExclusionsAndDDNSMasking(t *testing.T) {
 	handleFirmwareApply(rr, req)
 	if rr.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 from handleFirmwareApply outside OpenWrt, got %d", rr.Code)
+	}
+
+	// GET must refuse the legacy plaintext-secrets switch.
+	legacyReq := httptest.NewRequest(http.MethodGet, "/api/v1/system/backup?include_secrets=1", nil)
+	legacyRec := httptest.NewRecorder()
+	handleSystemBackup(legacyRec, legacyReq)
+	if legacyRec.Code != http.StatusBadRequest {
+		t.Fatalf("include_secrets GET status = %d, want 400", legacyRec.Code)
+	}
+
+	// The encrypted POST requires a passphrase of at least 10 characters.
+	shortReq := httptest.NewRequest(http.MethodPost, "/api/v1/system/backup", strings.NewReader(`{"passphrase":"short"}`))
+	shortRec := httptest.NewRecorder()
+	handleSystemBackup(shortRec, shortReq)
+	if shortRec.Code != http.StatusBadRequest {
+		t.Fatalf("short backup passphrase status = %d, want 400", shortRec.Code)
 	}
 }

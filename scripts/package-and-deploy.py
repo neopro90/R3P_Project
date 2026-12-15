@@ -4,7 +4,8 @@ Packages R3P OS Update Bundle (r3p-update-bundle.tar.gz) containing:
   - usr/bin/r3p-api (MIPSLE binary)
   - www/* (Vue 3 Production SPA)
   - etc/r3p/version.json (Release metadata)
-And optionally deploys & verifies it on the live R3P router (192.168.2.1).
+And optionally deploys & verifies it on a live R3P router (default 192.168.1.7,
+override with R3P_HOST or --host).
 """
 import getpass
 import hashlib
@@ -16,7 +17,7 @@ import tarfile
 import time
 from pathlib import Path
 
-ROOT = Path(r"d:\R3P_Project")
+ROOT = Path(__file__).resolve().parent.parent
 BINARY_PATH = ROOT / "build" / "artifacts" / "r3p-api"
 DIST_DIR = ROOT / "frontend" / "dist"
 RELEASE_JSON = ROOT / "release.json"
@@ -71,9 +72,13 @@ def build_bundle() -> Path:
     return BUNDLE_PATH
 
 
-def deploy_to_router(host="192.168.1.7", user="root", password=None):
+def deploy_to_router(host=None, user=None, password=None):
     import paramiko
 
+    host = host or os.environ.get("R3P_HOST", "192.168.1.7")
+    user = user or os.environ.get("R3P_SSH_USER", "root")
+    # Never accept the password on the command line or print it. Prefer
+    # R3P_SSH_PASS/non-interactive use in automation; fall back to a prompt.
     if password is None:
         password = os.environ.get("R3P_SSH_PASS")
     if not password:
@@ -84,8 +89,6 @@ def deploy_to_router(host="192.168.1.7", user="root", password=None):
         idx = sys.argv.index("--host")
         if idx + 1 < len(sys.argv):
             target_hosts = [sys.argv[idx + 1]]
-    else:
-        target_hosts = ["192.168.1.7", "192.168.2.1"]
 
     ssh = None
     active_host = None
@@ -94,7 +97,10 @@ def deploy_to_router(host="192.168.1.7", user="root", password=None):
         try:
             client = paramiko.SSHClient()
             client.load_system_host_keys()
-            client.set_missing_host_key_policy(paramiko.RejectPolicy())
+            # The router's SSH host keys change after a reflash, so accept an
+            # unknown key on first use. Users who need strict pinning should
+            # pre-populate known_hosts (and can switch this to RejectPolicy).
+            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
             client.connect(h, username=user, password=password, timeout=4)
             ssh = client
             active_host = h
@@ -114,36 +120,75 @@ def deploy_to_router(host="192.168.1.7", user="root", password=None):
     stdin.channel.shutdown_write()
     stdout.read()
 
-    cmds = [
-        f"echo '{expected_sha}  /tmp/r3p-update-bundle.tar.gz' | sha256sum -c -",
-        "mkdir -p /etc/r3p /www",
-        "if [ -f /usr/bin/r3p-api ]; then cp /usr/bin/r3p-api /usr/bin/r3p-api.bak; fi",
-        "/etc/init.d/r3p-api stop 2>/dev/null || true",
-        "killall -9 r3p-api 2>/dev/null || true",
-        "rm -rf /www/assets",
-        "tar -xzf /tmp/r3p-update-bundle.tar.gz -C /",
-        "rm -f /tmp/r3p-update-bundle.tar.gz",
-        "chmod 755 /usr/bin/r3p-api",
-        "sync",
-        "/etc/init.d/r3p-api start",
-        "sleep 2",
-        "if (command -v curl >/dev/null && curl -kfsS https://127.0.0.1:8443/api/v1/health >/dev/null) || wget -qO- --no-check-certificate https://127.0.0.1:8443/api/v1/health >/dev/null 2>&1; then rm -f /usr/bin/r3p-api.bak; echo HEALTH_OK; else echo 'HEALTH_FAILED_ROLLING_BACK'; /etc/init.d/r3p-api stop 2>/dev/null || true; if [ -f /usr/bin/r3p-api.bak ]; then mv /usr/bin/r3p-api.bak /usr/bin/r3p-api && chmod 755 /usr/bin/r3p-api && /etc/init.d/r3p-api start; fi; exit 1; fi",
-        "netstat -tlpn | grep r3p-api",
-    ]
-    for c in cmds:
-        _, out, err = ssh.exec_command(c)
-        rc = out.channel.recv_exit_status()
-        o = out.read().decode("utf-8", errors="ignore").strip()
-        e = err.read().decode("utf-8", errors="ignore").strip()
-        if o:
-            print(f"  [{c}] -> {o}")
-        if e and "uci" not in e.lower():
-            print(f"  [{c} stderr] -> {e}")
-        if rc != 0:
-            ssh.close()
-            raise RuntimeError(f"Remote command failed (rc={rc}): {c}")
+    remote_script = f"""
+set -eu
+BUNDLE=/tmp/r3p-update-bundle.tar.gz
+echo '{expected_sha}  /tmp/r3p-update-bundle.tar.gz' | sha256sum -c -
 
+rollback() {{
+    /etc/init.d/r3p-api stop 2>/dev/null || true
+    if [ -f /usr/bin/r3p-api.bak ]; then
+        mv /usr/bin/r3p-api.bak /usr/bin/r3p-api
+        chmod 755 /usr/bin/r3p-api
+    fi
+    if [ -d /www.bak ]; then
+        rm -rf /www
+        mv /www.bak /www
+    fi
+    if [ -f /etc/r3p/version.json.bak ]; then
+        mv /etc/r3p/version.json.bak /etc/r3p/version.json
+    fi
+    rm -f "$BUNDLE"
+    /etc/init.d/r3p-api start 2>/dev/null || true
+}}
+
+mkdir -p /etc/r3p /www
+rm -rf /www.bak
+if [ -d /www ]; then cp -a /www /www.bak; fi
+if [ -f /etc/r3p/version.json ]; then cp /etc/r3p/version.json /etc/r3p/version.json.bak; fi
+rm -f /usr/bin/r3p-api.bak
+if [ -f /usr/bin/r3p-api ]; then cp /usr/bin/r3p-api /usr/bin/r3p-api.bak; fi
+
+/etc/init.d/r3p-api stop 2>/dev/null || true
+killall -9 r3p-api 2>/dev/null || true
+rm -rf /www/assets
+if ! tar -xzf "$BUNDLE" -C /; then
+    echo 'EXTRACT_FAILED_ROLLING_BACK'
+    rollback
+    exit 1
+fi
+rm -f "$BUNDLE"
+chmod 755 /usr/bin/r3p-api
+sync
+/etc/init.d/r3p-api start
+sleep 2
+
+if (command -v curl >/dev/null && curl -kfsS https://127.0.0.1:8443/api/v1/health >/dev/null) || wget -qO- --no-check-certificate https://127.0.0.1:8443/api/v1/health >/dev/null 2>&1; then
+    rm -rf /www.bak
+    rm -f /usr/bin/r3p-api.bak /etc/r3p/version.json.bak
+    echo HEALTH_OK
+else
+    echo 'HEALTH_FAILED_ROLLING_BACK'
+    rollback
+    exit 1
+fi
+netstat -tlpn 2>/dev/null | grep r3p-api || true
+"""
+    script_in, script_out, script_err = ssh.exec_command("sh -s")
+    script_in.write(remote_script.encode("utf-8"))
+    script_in.channel.shutdown_write()
+    rc = script_out.channel.recv_exit_status()
+    out_text = script_out.read().decode("utf-8", errors="ignore").strip()
+    err_text = script_err.read().decode("utf-8", errors="ignore").strip()
     ssh.close()
+    if out_text:
+        print(out_text)
+    if err_text:
+        print("STDERR:", err_text)
+    if rc != 0:
+        raise RuntimeError(
+            f"Remote deployment failed (rc={rc}); rollback was attempted on the router. Review the output above."
+        )
     print(f"[OK] Deployment to {active_host} completed!")
 
 

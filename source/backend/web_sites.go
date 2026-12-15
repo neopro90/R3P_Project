@@ -9,6 +9,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	posixpath "path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -27,8 +28,22 @@ var (
 	webSitesList []WebSiteEntry
 	webSitesOnce sync.Once
 
-	siteSlugRegex = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
+	siteSlugRegex   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
+	siteDomainRegex = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$`)
 )
+
+const staticSiteSandboxCSP = "sandbox allow-scripts allow-forms allow-popups allow-downloads"
+
+func normalizeSiteDomain(raw string) (string, error) {
+	domain := strings.ToLower(strings.TrimSpace(raw))
+	if domain == "" {
+		return "", nil
+	}
+	if strings.Contains(domain, "..") || !siteDomainRegex.MatchString(domain) {
+		return "", fmt.Errorf("invalid site domain")
+	}
+	return domain, nil
+}
 
 // WebSiteEntry describes a hosted static site/blog or a lightweight reverse-proxied app.
 type WebSiteEntry struct {
@@ -251,6 +266,16 @@ func webSitesMiddleware(fallback http.Handler) http.Handler {
 		}
 
 		if matched.Mode == "proxy" {
+			// Reverse-proxy entries are intentionally Domain-only: their
+			// response is a third-party app and must not share the management
+			// origin/route namespace. Reject legacy route-prefix proxy entries.
+			if matchedByPrefix {
+				http.Error(w, "Reverse-proxy sites must be accessed through their configured Domain", http.StatusForbidden)
+				return
+			}
+			// Do not impose the management SPA CSP on a third-party proxied
+			// application; it may set its own policy.
+			w.Header().Del("Content-Security-Policy")
 			target, err := url.Parse(matched.ProxyTarget)
 			if err != nil {
 				http.Error(w, "Invalid proxy target", http.StatusBadGateway)
@@ -287,6 +312,16 @@ func webSitesMiddleware(fallback http.Handler) http.Handler {
 			http.Redirect(w, r, matched.RoutePrefix+"/", http.StatusMovedPermanently)
 			return
 		}
+		// Static sites served under a same-origin route prefix are untrusted
+		// content. A sandbox without allow-same-origin makes the document's JS
+		// unable to read privileged same-origin API responses/cookies.
+		if matchedByPrefix {
+			w.Header().Set("Content-Security-Policy", staticSiteSandboxCSP)
+		} else {
+			// Domain-matched hosted sites are isolated by their hostname and
+			// must not inherit the admin SPA's script/connect restrictions.
+			w.Header().Del("Content-Security-Policy")
+		}
 		rel := path
 		if matchedByPrefix {
 			rel = strings.TrimPrefix(path, matched.RoutePrefix)
@@ -294,20 +329,55 @@ func webSitesMiddleware(fallback http.Handler) http.Handler {
 		if rel == "" || rel == "/" {
 			rel = "/index.html"
 		}
-		cleanRel := filepath.Clean(filepath.FromSlash(rel))
-		if strings.Contains(cleanRel, "..") {
-			http.Error(w, "Forbidden", http.StatusForbidden)
-			return
+		for _, seg := range strings.Split(strings.ReplaceAll(rel, "\\", "/"), "/") {
+			if seg == ".." {
+				http.Error(w, "Forbidden", http.StatusForbidden)
+				return
+			}
 		}
-		fullPath := filepath.Join(matched.RootDir, cleanRel)
-		if info, err := os.Stat(fullPath); err == nil && info.IsDir() {
-			fullPath = filepath.Join(fullPath, "index.html")
+		cleanRel := posixpath.Clean("/" + strings.TrimPrefix(rel, "/"))
+		relPath := strings.TrimPrefix(cleanRel, "/")
+		if relPath == "" {
+			relPath = "index.html"
 		}
-		if _, err := os.Stat(fullPath); err != nil {
+		relPath = filepath.FromSlash(relPath)
+		root, rootErr := os.OpenRoot(matched.RootDir)
+		if rootErr != nil {
 			http.NotFound(w, r)
 			return
 		}
-		http.ServeFile(w, r, fullPath)
+		defer root.Close()
+		f, openErr := root.Open(relPath)
+		if openErr != nil {
+			http.NotFound(w, r)
+			return
+		}
+		info, statErr := f.Stat()
+		if statErr != nil {
+			_ = f.Close()
+			http.NotFound(w, r)
+			return
+		}
+		if info.IsDir() {
+			_ = f.Close()
+			f, openErr = root.Open(filepath.Join(relPath, "index.html"))
+			if openErr != nil {
+				http.NotFound(w, r)
+				return
+			}
+			info, statErr = f.Stat()
+			if statErr != nil {
+				_ = f.Close()
+				http.NotFound(w, r)
+				return
+			}
+		}
+		defer f.Close()
+		if !info.Mode().IsRegular() {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 	})
 }
 
@@ -353,8 +423,26 @@ func handleWebSites(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		domain, err := normalizeSiteDomain(body.Domain)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, false, err.Error())
+			return
+		}
 		prefixRaw := strings.TrimSpace(body.RoutePrefix)
-		if prefixRaw == "" && strings.TrimSpace(body.Domain) == "" {
+		// Proxy entries are Domain-only. Serving a third-party app under the
+		// admin origin/route prefix would let it call /api/v1 with the admin
+		// cookie (SameSite does not protect same-origin), so reject it.
+		if mode == "proxy" {
+			if domain == "" {
+				writeJSON(w, http.StatusBadRequest, false, "reverse-proxy entries require a custom Domain")
+				return
+			}
+			if prefixRaw != "" {
+				writeJSON(w, http.StatusBadRequest, false, "reverse-proxy entries cannot use a route prefix; use a custom Domain")
+				return
+			}
+		}
+		if prefixRaw == "" && domain == "" {
 			prefixRaw = "/sites/" + slug
 		}
 		prefix, err := validateSiteRoutePrefix(prefixRaw)
@@ -362,8 +450,6 @@ func handleWebSites(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, false, err.Error())
 			return
 		}
-		domain := strings.ToLower(strings.TrimSpace(body.Domain))
-
 		var rootDir, proxyTarget string
 		if mode == "static" {
 			dirRaw := strings.TrimSpace(body.RootDir)
@@ -462,47 +548,67 @@ func handleWebSiteItem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		webSitesMu.Lock()
-		var updated *WebSiteEntry
+		idx := -1
 		for i := range webSitesList {
 			if webSitesList[i].ID == id {
-				if body.Enabled != nil {
-					webSitesList[i].Enabled = *body.Enabled
-				}
-				if body.Domain != nil {
-					webSitesList[i].Domain = strings.ToLower(strings.TrimSpace(*body.Domain))
-				}
-				if body.RoutePrefix != nil {
-					p, pErr := validateSiteRoutePrefix(*body.RoutePrefix)
-					if pErr != nil {
-						webSitesMu.Unlock()
-						writeJSON(w, http.StatusBadRequest, false, pErr.Error())
-						return
-					}
-					webSitesList[i].RoutePrefix = p
-				}
-				if body.ProxyTarget != nil && webSitesList[i].Mode == "proxy" {
-					pt, ptErr := validateProxyTargetURL(*body.ProxyTarget)
-					if ptErr != nil {
-						webSitesMu.Unlock()
-						writeJSON(w, http.StatusBadRequest, false, ptErr.Error())
-						return
-					}
-					webSitesList[i].ProxyTarget = pt
-				}
-				if body.StripPrefix != nil {
-					webSitesList[i].StripPrefix = *body.StripPrefix
-				}
-				webSitesList[i].UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-				cp := webSitesList[i]
-				updated = &cp
+				idx = i
 				break
 			}
 		}
-		if updated == nil {
+		if idx < 0 {
 			webSitesMu.Unlock()
 			writeJSON(w, http.StatusNotFound, false, "Không tìm thấy site")
 			return
 		}
+		cand := webSitesList[idx]
+		if body.Enabled != nil {
+			cand.Enabled = *body.Enabled
+		}
+		if body.Domain != nil {
+			d, dErr := normalizeSiteDomain(*body.Domain)
+			if dErr != nil {
+				webSitesMu.Unlock()
+				writeJSON(w, http.StatusBadRequest, false, dErr.Error())
+				return
+			}
+			cand.Domain = d
+		}
+		if body.RoutePrefix != nil {
+			p, pErr := validateSiteRoutePrefix(*body.RoutePrefix)
+			if pErr != nil {
+				webSitesMu.Unlock()
+				writeJSON(w, http.StatusBadRequest, false, pErr.Error())
+				return
+			}
+			cand.RoutePrefix = p
+		}
+		if cand.Mode == "proxy" {
+			if cand.Domain == "" {
+				webSitesMu.Unlock()
+				writeJSON(w, http.StatusBadRequest, false, "reverse-proxy entries require a custom Domain")
+				return
+			}
+			if cand.RoutePrefix != "" {
+				webSitesMu.Unlock()
+				writeJSON(w, http.StatusBadRequest, false, "reverse-proxy entries cannot use a route prefix; use a custom Domain")
+				return
+			}
+		}
+		if body.ProxyTarget != nil && cand.Mode == "proxy" {
+			pt, ptErr := validateProxyTargetURL(*body.ProxyTarget)
+			if ptErr != nil {
+				webSitesMu.Unlock()
+				writeJSON(w, http.StatusBadRequest, false, ptErr.Error())
+				return
+			}
+			cand.ProxyTarget = pt
+		}
+		if body.StripPrefix != nil {
+			cand.StripPrefix = *body.StripPrefix
+		}
+		cand.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		webSitesList[idx] = cand
+		updated := cand
 		_ = saveWebSitesLocked()
 		webSitesMu.Unlock()
 		writeJSON(w, http.StatusOK, true, updated)

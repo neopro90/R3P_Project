@@ -32,20 +32,20 @@ import (
 	"time"
 )
 
-var Version = "v1.1.33"
+var Version = "v1.1.37"
 
-// RevisionStr can be overridden via -ldflags="-X main.RevisionStr=33"
-var RevisionStr = "33"
+// RevisionStr can be overridden via -ldflags="-X main.RevisionStr=37"
+var RevisionStr = "37"
 
 func currentRevision() int {
 	if n, err := strconv.Atoi(strings.TrimSpace(RevisionStr)); err == nil && n > 0 {
 		return n
 	}
-	return 33
+	return 37
 }
 
 // BuildDate is injected at compile time via -ldflags="-X main.BuildDate=..."
-var BuildDate = "2026-11-14"
+var BuildDate = "2026-12-15"
 
 var startTime = time.Now()
 
@@ -1048,6 +1048,13 @@ func corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("Permissions-Policy", "geolocation=(), microphone=(), camera=(), payment=(), usb=()")
+		// The SPA has no inline scripts; inline style attributes are used by
+		// Vue, and the Browser Bridge needs to reach https AI endpoints.
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https:; media-src 'self' blob: data:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'")
+		if r.TLS != nil {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			if origin := r.Header.Get("Origin"); origin != "" {
 				if !sameOriginForRequest(origin, r) {
@@ -1725,6 +1732,30 @@ func buildMonitorPayload() map[string]interface{} {
 	}
 }
 
+const (
+	maxSSESubscribers = 16
+	sseMaxLifetime    = 30 * time.Minute
+	sseWriteTimeout   = 10 * time.Second
+)
+
+var sseSlots = make(chan struct{}, maxSSESubscribers)
+
+func tryAcquireSSESlot() bool {
+	select {
+	case sseSlots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func releaseSSESlot() {
+	select {
+	case <-sseSlots:
+	default:
+	}
+}
+
 func handleMonitorStream(w http.ResponseWriter, r *http.Request) {
 	if !requireOpenWrt(w) {
 		return
@@ -1735,39 +1766,61 @@ func handleMonitorStream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if !tryAcquireSSESlot() {
+		w.Header().Set("Retry-After", "5")
+		writeJSON(w, http.StatusServiceUnavailable, false, "monitor stream capacity reached; retry shortly")
+		return
+	}
+	defer releaseSSESlot()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 
-	flusher, ok := w.(http.Flusher)
-	if !ok {
+	if _, ok := w.(http.Flusher); !ok {
 		http.Error(w, "streaming not supported", http.StatusInternalServerError)
 		return
 	}
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
 
-	writeSample := func() {
+	writeSample := func() bool {
 		data, err := json.Marshal(buildMonitorPayload())
 		if err != nil {
-			return
+			return true
 		}
-		fmt.Fprintf(w, "data: %s\n\n", data)
-		flusher.Flush()
+		// Bound a slow-reading client with a per-write deadline instead of
+		// clearing the server deadline forever.
+		_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+			return false
+		}
+		if err := rc.Flush(); err != nil {
+			return false
+		}
+		return true
 	}
 
 	// Flush initial sample immediately so dashboards do not wait 2 seconds on connect
-	writeSample()
+	if !writeSample() {
+		return
+	}
 
 	ctx := r.Context()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
+	lifetime := time.NewTimer(sseMaxLifetime)
+	defer lifetime.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-lifetime.C:
+			return
 		case <-ticker.C:
-			writeSample()
+			if !writeSample() {
+				return
+			}
 		}
 	}
 }
@@ -2030,6 +2083,14 @@ func main() {
 					retDays = d
 				}
 			}
+			// The cron command only carries type/dir/retention. Encryption
+			// settings and the passphrase therefore have to be loaded from the
+			// persisted settings before running the backup.
+			if err := initSettingsDB(); err != nil {
+				log.Printf("auto backup settings database init notice: %v", err)
+			} else {
+				defer closeSettingsDB()
+			}
 			created, err := executeAutoBackup(bType, tDir, retDays)
 			if err != nil {
 				log.Fatalf("auto backup failed: %v", err)
@@ -2089,7 +2150,7 @@ func main() {
 	mux.HandleFunc("/api/v1/system", cors(handleSystem, "GET"))
 	mux.HandleFunc("/api/v1/system/ping", cors(handleSystemPing, "GET"))
 	mux.HandleFunc("/api/v1/system/nslookup", cors(handleSystemNslookup, "GET"))
-	mux.HandleFunc("/api/v1/system/backup", cors(handleSystemBackup, "GET"))
+	mux.HandleFunc("/api/v1/system/backup", cors(handleSystemBackup, "GET", "POST"))
 	mux.HandleFunc("/api/v1/system/autobackup", cors(handleSystemAutoBackup, "GET", "POST"))
 	mux.HandleFunc("/api/v1/system/autobackup/run", cors(handleSystemAutoBackupRun, "POST"))
 	mux.HandleFunc("/api/v1/system/autobackup/file", cors(handleSystemAutoBackupFile, "GET", "DELETE"))
@@ -2226,12 +2287,13 @@ func main() {
 	mux.Handle("/", webSitesMiddleware(spaHandler{dir: staticDir}))
 
 	srv := &http.Server{
-		Addr:           listenAddr,
-		Handler:        corsMiddleware(auth.middleware(gzipMiddleware(mux))),
-		ReadTimeout:    30 * time.Second,
-		WriteTimeout:   30 * time.Second, // Streaming endpoints clear deadline via http.ResponseController
-		IdleTimeout:    120 * time.Second,
-		MaxHeaderBytes: 1 << 20,
+		Addr:              listenAddr,
+		Handler:           corsMiddleware(auth.middleware(gzipMiddleware(mux))),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       10 * time.Minute, // long firmware/package/AI operations and large uploads
+		WriteTimeout:      10 * time.Minute, // SSE overrides this with per-write deadlines
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 	if tlsCert != "" {
 		srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
@@ -2288,12 +2350,13 @@ func main() {
 			port80Handler = corsMiddleware(auth.middleware(mux))
 		}
 		http80Srv = &http.Server{
-			Addr:           bind + ":80",
-			Handler:        port80Handler,
-			ReadTimeout:    30 * time.Second,
-			WriteTimeout:   30 * time.Second,
-			IdleTimeout:    120 * time.Second,
-			MaxHeaderBytes: 1 << 20,
+			Addr:              bind + ":80",
+			Handler:           port80Handler,
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       10 * time.Minute,
+			WriteTimeout:      10 * time.Minute,
+			IdleTimeout:       120 * time.Second,
+			MaxHeaderBytes:    1 << 20,
 		}
 		go func() {
 			log.Printf("R3P HTTP :80 listener starting on %s:80 (tls_redirect=%v)", bind, tlsCert != "" && os.Getenv("R3P_ALLOW_HTTP") != "1")

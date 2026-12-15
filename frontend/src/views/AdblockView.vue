@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { apiRequest } from '@/services/api'
 import { copyToClipboard as copyText } from '@/composables/useClipboard'
 import { useUiPreferences } from '@/composables/useUiPreferences'
+import { confirmAction } from '@/composables/useConfirm'
 
 const { t } = useUiPreferences()
 
@@ -97,13 +98,20 @@ async function loadAdStreams() {
       streamStats.value = res.stats
     }
   } catch (e) {
-    console.warn(e)
+    errorMsg.value = 'Không tải được luồng phân tích quảng cáo: ' + ((e as Error).message || e)
   } finally {
     loadingStreams.value = false
   }
 }
 
 async function blockDomainFromStream(domain: string) {
+  const confirmed = await confirmAction({
+    title: 'Chặn tên miền trong luồng',
+    message: `Thêm "${domain}" vào danh sách chặn toàn mạng? Thiết bị trong LAN sẽ không truy cập được tên miền này.`,
+    confirmLabel: 'Chặn tên miền',
+    danger: true,
+  })
+  if (!confirmed) return
   try {
     const res = await apiRequest<{ blocked: boolean }>('/adblock/streams', {
       method: 'POST',
@@ -120,6 +128,13 @@ async function blockDomainFromStream(domain: string) {
 }
 
 async function clearStreamHistory() {
+  const confirmed = await confirmAction({
+    title: 'Xóa lịch sử luồng',
+    message: 'Xóa toàn bộ lịch sử luồng phân tích quảng cáo? Thao tác này không thể hoàn tác.',
+    confirmLabel: 'Xóa lịch sử',
+    danger: true,
+  })
+  if (!confirmed) return
   try {
     await apiRequest('/adblock/streams', { method: 'DELETE' })
     showNotice('Đã xóa lịch sử luồng phân tích!')
@@ -192,7 +207,13 @@ const testResult = ref<{
 
 const clearingDnsLogs = ref(false)
 async function clearDnsLogs() {
-  if (!confirm('Bạn có muốn xóa sạch toàn bộ nhật ký truy vấn DNS?')) return
+  const confirmed = await confirmAction({
+    title: 'Xóa nhật ký DNS',
+    message: 'Xóa sạch toàn bộ nhật ký truy vấn DNS và log hệ thống? Thao tác này không thể hoàn tác.',
+    confirmLabel: 'Xóa log',
+    danger: true,
+  })
+  if (!confirmed) return
   clearingDnsLogs.value = true
   try {
     await apiRequest('/adblock/streams', { method: 'DELETE' })
@@ -285,7 +306,17 @@ async function saveGlobalConfig() {
 }
 
 async function toggleAdblockMaster() {
-  config.value.enabled = !config.value.enabled
+  const next = !config.value.enabled
+  const confirmed = await confirmAction({
+    title: next ? 'Bật AdBlock DNS' : 'Tắt AdBlock DNS',
+    message: next
+      ? 'Bật chặn quảng cáo DNS cho toàn bộ mạng? Tên miền quảng cáo và theo dõi sẽ bị chặn.'
+      : 'Tắt chặn quảng cáo DNS sẽ cho phép tất cả tên miền trong danh sách chặn truy cập bình thường. Tiếp tục?',
+    confirmLabel: next ? 'Bật AdBlock' : 'Tắt AdBlock',
+    danger: !next,
+  })
+  if (!confirmed) return
+  config.value.enabled = next
   await saveGlobalConfig()
 }
 
@@ -343,6 +374,12 @@ async function toggleSource(src: AdblockSource) {
 }
 
 async function deleteSource(id: string) {
+  if (!(await confirmAction({
+    title: 'Xóa nguồn danh sách chặn',
+    message: 'Xóa nguồn danh sách chặn này khỏi cấu hình AdBlock?',
+    confirmLabel: 'Xóa nguồn',
+    danger: true,
+  }))) return
   try {
     const res = await apiRequest<{ config: AdblockConfig }>(`/adblock/lists?id=${encodeURIComponent(id)}`, {
       method: 'DELETE',
@@ -375,6 +412,12 @@ async function addCustomDomain(listType: 'blacklist' | 'whitelist') {
 }
 
 async function removeCustomDomain(listType: 'blacklist' | 'whitelist', domain: string) {
+  if (!(await confirmAction({
+    title: 'Xóa tên miền tùy chỉnh',
+    message: `Xóa "${domain}" khỏi ${listType === 'blacklist' ? 'danh sách chặn' : 'danh sách cho phép'}?`,
+    confirmLabel: 'Xóa tên miền',
+    danger: true,
+  }))) return
   try {
     const res = await apiRequest<{ config: AdblockConfig; total_blocked?: number }>(
       `/adblock/domains?list_type=${listType}&domain=${encodeURIComponent(domain)}`,
@@ -417,13 +460,13 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto p-3 space-y-3 bg-[#080b11]">
+  <div class="view-shell h-full overflow-y-auto p-3 space-y-3 bg-[var(--bg-base)]">
     <!-- Floating Non-Shifting Notices -->
-    <div v-if="notice" class="r3p-toast r3p-toast-success">
+    <div v-if="notice" class="r3p-toast r3p-toast-success" role="status" aria-live="polite">
       <span class="r3p-toast-text">✓ {{ notice }}</span>
       <button type="button" class="text-xs opacity-80 hover:opacity-100 px-1 cursor-pointer" @click="notice = null">✕</button>
     </div>
-    <div v-if="errorMsg" class="r3p-toast r3p-toast-error">
+    <div v-if="errorMsg" class="r3p-toast r3p-toast-error" role="status" aria-live="polite">
       <span class="r3p-toast-text">⚠ {{ errorMsg }}</span>
       <button type="button" class="text-xs opacity-80 hover:opacity-100 px-1 cursor-pointer" @click="errorMsg = null">✕</button>
     </div>
@@ -436,16 +479,16 @@ onMounted(() => {
             class="w-3 h-3 rounded-full shrink-0"
             :class="config.enabled ? 'bg-emerald-400 animate-pulse' : 'bg-red-400'"
           ></span>
-          <span class="pro-card-title text-sm truncate">{{ t('adblock_banner') }}</span>
+        <span class="pro-card-title text-sm">{{ t('adblock_banner') }}</span>
           <span class="badge" :class="config.enabled ? 'badge-green' : 'badge-orange'">
             {{ config.enabled ? t('adblock_active') : t('adblock_disabled') }}
           </span>
           <span class="badge" :class="config.force_dns ? 'badge-blue' : 'badge-gray'">
-            FORCE DNS: {{ config.force_dns ? 'ON' : 'OFF' }}
+            FORCE DNS: {{ config.force_dns ? 'BẬT' : 'TẮT' }}
           </span>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <button
             type="button"
             class="text-[11.5px] py-1 px-3 min-w-[138px] rounded font-semibold transition"
@@ -607,14 +650,14 @@ onMounted(() => {
     </details>
 
     <!-- Real-Time Ad Stream Inspector & Pattern Recognizer -->
-    <div class="pro-card border border-purple-500/35 bg-gradient-to-r from-purple-500/[0.05] via-black/30 to-sky-500/[0.05] space-y-3">
+    <div class="pro-card border border-purple-500/35 bg-gradient-to-r from-purple-500/[0.05] via-transparent to-sky-500/[0.05] space-y-3">
       <div class="pro-card-header flex-wrap gap-2">
         <div class="flex items-center gap-2">
           <span class="text-base">🔍</span>
           <span class="pro-card-title text-purple-300">
             Trình Bóc Tách & Nhận Dạng Luồng Quảng Cáo Thời Gian Thực (Ad Stream Inspector)
           </span>
-          <span class="badge badge-purple">AI PATTERN RECOGNIZER</span>
+          <span class="badge badge-purple">NHẬN DẠNG MẪU AI</span>
         </div>
         <div class="flex items-center gap-2">
           <button type="button" class="btn-secondary text-[11px] py-1 min-w-[126px]" :disabled="loadingStreams" @click="loadAdStreams">
@@ -743,7 +786,7 @@ onMounted(() => {
           <label class="flex items-start gap-2.5 p-2.5 rounded bg-black/30 border border-white/5 cursor-pointer hover:border-sky-500/30">
             <input v-model="config.force_dns" type="checkbox" class="mt-0.5 rounded" />
             <div>
-              <div class="font-semibold text-sky-300">Ép buộc DNS toàn mạng LAN (Force DNS Port 53)</div>
+              <div class="font-semibold text-sky-300">Ép buộc DNS toàn mạng LAN (Force DNS Cổng 53)</div>
               <div class="text-[11px] text-gray-400">Chuyển hướng mọi truy vấn cổng 53 về Router, ngăn thiết bị tự đặt DNS 8.8.8.8 vượt qua AdBlock.</div>
             </div>
           </label>
@@ -799,13 +842,12 @@ onMounted(() => {
               v-model="upstreamDnsInput"
               type="text"
               class="w-full pro-input mono"
-              placeholder="1.1.1.1, 8.8.8.8, 9.9.9.9"
-            />
+              placeholder="1.1.1.1, 8.8.8.8, 9.9.9.9" aria-label="Upstream DNS Servers (Cách nhau dấu phẩy)" />
           </div>
 
           <div>
             <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Lịch Tự Động Cập Nhật (Cron)</label>
-            <select v-model="config.update_schedule" class="w-full pro-input mono">
+            <select v-model="config.update_schedule" class="w-full pro-input mono" aria-label="Lịch Tự Động Cập Nhật (Cron)">
               <option value="0 3 * * *">Mỗi ngày lúc 03:00 sáng (0 3 * * *)</option>
               <option value="0 */12 * * *">Mỗi 12 tiếng (0 */12 * * *)</option>
               <option value="0 4 * * 0">Mỗi Chủ Nhật lúc 04:00 (0 4 * * 0)</option>
@@ -814,7 +856,7 @@ onMounted(() => {
 
           <div>
             <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Chế Độ Phản Hồi Khi Chặn</label>
-            <select v-model="config.block_mode" class="w-full pro-input mono">
+            <select v-model="config.block_mode" class="w-full pro-input mono" aria-label="Chế Độ Phản Hồi Khi Chặn">
               <option value="zero_ip">0.0.0.0 (Null IP — Tốc độ phản hồi tức thì)</option>
               <option value="nxdomain">NXDOMAIN (Tên miền không tồn tại)</option>
             </select>
@@ -827,7 +869,7 @@ onMounted(() => {
         <div>
           <div class="pro-card-header">
             <span class="pro-card-title">🔍 Kiểm Tra Chặn Tên Miền Thực Tế</span>
-            <span class="badge badge-blue">NSLOOKUP TEST</span>
+            <span class="badge badge-blue">KIỂM TRA NSLOOKUP</span>
           </div>
           <p class="text-[11px] text-gray-400 mb-2">
             Nhập bất kỳ tên miền nào (VD: <code class="mono text-sky-300">doubleclick.net</code>, <code class="mono text-sky-300">ads.tiktok.com</code>) để kiểm tra xem DNS Router đã chặn hay chưa.
@@ -837,8 +879,7 @@ onMounted(() => {
               v-model="testDomainInput"
               type="text"
               class="pro-input flex-1 mono text-xs min-w-0"
-              placeholder="Nhập tên miền cần test…"
-            />
+              placeholder="Nhập tên miền cần test…" aria-label="Nhập tên miền cần test…" />
             <button type="submit" class="btn-primary text-xs px-3 min-w-[96px]" :disabled="testingDomain">
               {{ testingDomain ? 'Đang test…' : 'Kiểm Tra' }}
             </button>
@@ -885,7 +926,7 @@ onMounted(() => {
           <span class="pro-card-title">📋 Nguồn Danh Sách Chặn Quảng Cáo & Mã Độc (Blocklist Subscriptions)</span>
           <span class="badge badge-blue">{{ config.sources.length }} Nguồn</span>
         </div>
-        <button type="button" class="btn-primary text-[11px] py-1 min-w-[205px]" @click="showAddSource = !showAddSource">
+        <button type="button" class="btn-primary text-[11px] py-1 min-w-[205px]" @click="showAddSource = !showAddSource" :aria-expanded="showAddSource">
           {{ showAddSource ? '✕ Đóng' : '+ Thêm URL Danh Sách Chặn Mới' }}
         </button>
       </div>
@@ -893,7 +934,7 @@ onMounted(() => {
       <!-- Add New Blocklist Source Form -->
       <form
         v-if="showAddSource"
-        class="mb-3 p-3 rounded bg-[#0d1526] border border-sky-500/40 grid grid-cols-1 md:grid-cols-4 gap-2 text-xs"
+        class="mb-3 p-3 rounded bg-[var(--bg-surface)] border border-sky-500/40 grid grid-cols-1 md:grid-cols-4 gap-2 text-xs"
         @submit.prevent="addSourceList"
       >
         <input
@@ -901,17 +942,15 @@ onMounted(() => {
           type="text"
           required
           class="pro-input"
-          placeholder="Tên bộ lọc (VD: OISD Big / VnAdblock)"
-        />
+          placeholder="Tên bộ lọc (VD: OISD Big / VnAdblock)" aria-label="Tên bộ lọc (VD: OISD Big / VnAdblock)" />
         <input
           v-model="newSource.url"
           type="url"
           required
           class="pro-input mono md:col-span-2"
-          placeholder="https://raw.githubusercontent.com/.../hosts.txt"
-        />
+          placeholder="https://raw.githubusercontent.com/.../hosts.txt" aria-label="https://raw.githubusercontent.com/.../hosts.txt" />
         <div class="flex gap-1.5">
-          <select v-model="newSource.category" class="pro-input flex-1">
+          <select v-model="newSource.category" class="pro-input flex-1" aria-label="Phân loại nguồn chặn">
             <option value="Ads & Trackers">Ads & Trackers</option>
             <option value="Malware">Malware & Phishing</option>
             <option value="Telemetry">Telemetry</option>
@@ -927,7 +966,7 @@ onMounted(() => {
           <thead>
             <tr>
               <th>Trạng Thái</th>
-              <th>Tên Bộ Lọc (Blocklist Name)</th>
+              <th>Tên Bộ Lọc (Blocklist Tên)</th>
               <th>Phân Loại</th>
               <th>URL Nguồn</th>
               <th>Số Tên Miền</th>
@@ -939,7 +978,7 @@ onMounted(() => {
             <tr v-for="s in config.sources" :key="s.id">
               <td>
                 <span class="badge" :class="s.enabled ? 'badge-green' : 'badge-gray'">
-                  {{ s.enabled ? 'ENABLED' : 'DISABLED' }}
+                  {{ s.enabled ? 'ĐANG BẬT' : 'ĐANG TẮT' }}
                 </span>
               </td>
               <td class="font-semibold text-gray-100">{{ s.name }}</td>
@@ -988,8 +1027,7 @@ onMounted(() => {
             v-model="newBlacklistDomain"
             type="text"
             class="pro-input flex-1 mono text-xs min-w-0"
-            placeholder="VD: ads.example.com, tracker.net"
-          />
+            placeholder="VD: ads.example.com, tracker.net" aria-label="VD: ads.example.com, tracker.net" />
           <button type="submit" class="btn-danger text-xs px-3">+ Chặn Tên Miền</button>
         </form>
         <div class="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-1">
@@ -1018,8 +1056,7 @@ onMounted(() => {
             v-model="newWhitelistDomain"
             type="text"
             class="pro-input flex-1 mono text-xs min-w-0"
-            placeholder="VD: analytics.google.com, github.com"
-          />
+            placeholder="VD: analytics.google.com, github.com" aria-label="VD: analytics.google.com, github.com" />
           <button type="submit" class="btn-primary text-xs px-3">+ Cho Phép</button>
         </form>
         <div class="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-1">
@@ -1048,8 +1085,7 @@ onMounted(() => {
             v-model="logFilter"
             type="search"
             class="pro-input w-52 mono text-[11px]"
-            placeholder="Lọc theo tên miền hoặc IP…"
-          />
+            placeholder="Lọc theo tên miền hoặc IP…" aria-label="Lọc theo tên miền hoặc IP…" />
           <button type="button" class="btn-secondary text-[11px] py-1" @click="loadAdblock">↻ Tải lại</button>
           <button
             type="button"

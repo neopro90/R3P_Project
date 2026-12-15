@@ -96,7 +96,8 @@ describe('useUiPreferences composable', () => {
     expect(prefs.state.theme).toBe('light')
     expect(prefs.state.sidebarCollapsed).toBe(true)
     expect(prefs.state.accent).toBe('teal')
-    expect(prefs.state.lang).toBe('en')
+    // The interface is Vietnamese-first; legacy server `lang` values are ignored.
+    expect(prefs.state.lang).toBe('vi')
     expect(prefs.state.hassStyle).toBe('hass-neon')
     expect(document.documentElement.dataset.theme).toBe('light')
     prefs.setServerSync(false)

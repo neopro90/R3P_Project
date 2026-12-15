@@ -302,13 +302,13 @@ type StagedFirmwareInfo struct {
 
 const (
 	versionConfigFile = "/etc/r3p/version.json"
-	stagedFwPath      = "/tmp/r3p-staged-firmware.bin"
-	stagedMetaPath    = "/tmp/r3p-staged-meta.json"
+	stagedMetaPath    = "/etc/r3p/staged-firmware.json"
 )
 
 var (
-	fwUpdateMu  sync.Mutex
-	fwUpdateLog []string
+	fwUpdateMu   sync.Mutex
+	fwUpdateLog  []string
+	firmwareOpMu sync.Mutex
 )
 
 func appendFwLog(msg string) {
@@ -403,13 +403,57 @@ func loadStagedFirmwareInfo() StagedFirmwareInfo {
 	var info StagedFirmwareInfo
 	if b, err := os.ReadFile(stagedMetaPath); err == nil {
 		if json.Unmarshal(b, &info) == nil {
-			if st, err := os.Stat(info.Path); err == nil && st.Size() > 0 {
+			cleanPath := filepath.Clean(info.Path)
+			// Staged payloads are always created by us under /tmp with a
+			// random r3p-* name. Never trust a metadata path pointing elsewhere.
+			if !strings.HasPrefix(cleanPath, "/tmp/r3p-") {
+				return StagedFirmwareInfo{Present: false}
+			}
+			if st, err := os.Lstat(cleanPath); err == nil && st.Mode().IsRegular() && st.Size() > 0 {
+				info.Path = cleanPath
 				info.Present = true
 				return info
 			}
 		}
 	}
 	return StagedFirmwareInfo{Present: false}
+}
+
+func createFirmwareTemp(pattern string) (string, error) {
+	f, err := os.CreateTemp("/tmp", pattern)
+	if err != nil {
+		return "", err
+	}
+	path := f.Name()
+	if err := f.Chmod(0600); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return "", err
+	}
+	return path, nil
+}
+
+func discardStagedFirmware() {
+	old := loadStagedFirmwareInfo()
+	if old.Present && strings.HasPrefix(filepath.Clean(old.Path), "/tmp/r3p-") {
+		_ = os.Remove(old.Path)
+	}
+	_ = os.Remove(stagedMetaPath)
+}
+
+func saveStagedFirmwareInfo(meta StagedFirmwareInfo) error {
+	b, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll("/etc/r3p", 0700); err != nil {
+		return err
+	}
+	return atomicWriteFile(stagedMetaPath, b, 0600)
 }
 
 // GET /api/v1/system/firmware/status
@@ -606,26 +650,26 @@ func handleFirmwareGitHubCheck(w http.ResponseWriter, r *http.Request) {
 	appendFwLog(statusMsg)
 
 	writeJSON(w, http.StatusOK, true, map[string]interface{}{
-		"reachable":         reachable,
-		"repo_url":          repoURL,
-		"owner":             owner,
-		"repo":              repo,
-		"branch":            branch,
-		"current_version":   cur.Version,
-		"current_revision":  cur.Revision,
-		"remote_version":    remoteVer,
-		"remote_revision":   remoteRev,
-		"update_available":  updateAvailable,
-		"released_at":       remoteReleasedAt,
-		"commit_sha":        commitSHA,
-		"commit_message":    commitMsg,
-		"commit_date":       commitDate,
-		"changelog":         remoteChangelog,
-		"bundle_url":        fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s/build/artifacts/r3p-update-bundle.tar.gz", owner, repo, branch),
-		"binary_url":        fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s/build/artifacts/r3p-api", owner, repo, branch),
-		"sysupgrade_url":    fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s/R3P-Firmware-Sysupgrade.bin", owner, repo, branch),
-		"message":           statusMsg,
-		"logs":              getFwLogs(),
+		"reachable":        reachable,
+		"repo_url":         repoURL,
+		"owner":            owner,
+		"repo":             repo,
+		"branch":           branch,
+		"current_version":  cur.Version,
+		"current_revision": cur.Revision,
+		"remote_version":   remoteVer,
+		"remote_revision":  remoteRev,
+		"update_available": updateAvailable,
+		"released_at":      remoteReleasedAt,
+		"commit_sha":       commitSHA,
+		"commit_message":   commitMsg,
+		"commit_date":      commitDate,
+		"changelog":        remoteChangelog,
+		"bundle_url":       fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s/build/artifacts/r3p-update-bundle.tar.gz", owner, repo, branch),
+		"binary_url":       fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s/build/artifacts/r3p-api", owner, repo, branch),
+		"sysupgrade_url":   fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s/R3P-Firmware-Sysupgrade.bin", owner, repo, branch),
+		"message":          statusMsg,
+		"logs":             getFwLogs(),
 	})
 }
 
@@ -638,6 +682,8 @@ func handleFirmwareGitHubUpdate(w http.ResponseWriter, r *http.Request) {
 	if !requireOpenWrt(w) {
 		return
 	}
+	firmwareOpMu.Lock()
+	defer firmwareOpMu.Unlock()
 	var body struct {
 		RepoURL      string `json:"repo_url"`
 		Branch       string `json:"branch"`
@@ -680,33 +726,52 @@ func handleFirmwareGitHubUpdate(w http.ResponseWriter, r *http.Request) {
 	if mode == "sysupgrade" {
 		fwURL := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s/R3P-Firmware-Sysupgrade.bin", owner, repo, branch)
 		appendFwLog("Đang tải R3P-Firmware-Sysupgrade.bin từ GitHub: " + fwURL)
-		_ = os.Remove(stagedFwPath)
-		if dlErr := downloadURLToFileLimit(dlClient, fwURL, stagedFwPath, 48<<20); dlErr != nil {
+		discardStagedFirmware()
+		stagePath, tempErr := createFirmwareTemp("r3p-firmware-*.bin")
+		if tempErr != nil {
+			writeJSON(w, http.StatusInternalServerError, false, "Không thể tạo file tạm cho firmware: "+tempErr.Error())
+			return
+		}
+		if dlErr := downloadURLToFileLimit(dlClient, fwURL, stagePath, 48<<20); dlErr != nil {
+			_ = os.Remove(stagePath)
 			appendFwLog("Lỗi tải R3P-Firmware-Sysupgrade.bin từ GitHub: " + dlErr.Error())
 			writeJSON(w, http.StatusBadGateway, false, "Không thể tải R3P-Firmware-Sysupgrade.bin từ GitHub (Kiểm tra kết nối Internet hoặc file trên nhánh "+branch+"): "+dlErr.Error())
 			return
 		}
-		if shaOK, shaErr := verifyOptionalRemoteSHA256(dlClient, fwURL+".sha256", stagedFwPath); shaErr != nil {
-			_ = os.Remove(stagedFwPath)
+		shaOK, shaErr := verifyOptionalRemoteSHA256(dlClient, fwURL+".sha256", stagePath)
+		if shaErr != nil {
+			_ = os.Remove(stagePath)
 			appendFwLog("Lỗi kiểm tra checksum SHA256: " + shaErr.Error())
 			writeJSON(w, http.StatusBadGateway, false, "Kiểm tra checksum SHA256 thất bại: "+shaErr.Error())
 			return
-		} else if shaOK {
-			appendFwLog("Đã xác thực chữ ký SHA256 sidecar khớp hoàn toàn.")
 		}
-		st, err := os.Stat(stagedFwPath)
+		if !shaOK {
+			_ = os.Remove(stagePath)
+			appendFwLog("Từ chối firmware vì thiếu sidecar SHA256 trên kho phát hành.")
+			writeJSON(w, http.StatusBadGateway, false, "Từ chối firmware: thiếu file R3P-Firmware-Sysupgrade.bin.sha256 trên kho phát hành.")
+			return
+		}
+		appendFwLog("Đã xác thực checksum SHA256 sidecar.")
+		if sigErr := verifyRemoteReleaseSignature(dlClient, fwURL+".sig", stagePath); sigErr != nil {
+			_ = os.Remove(stagePath)
+			appendFwLog("Từ chối firmware do chữ ký số không hợp lệ: " + sigErr.Error())
+			writeJSON(w, http.StatusBadGateway, false, "Firmware chưa vượt qua xác thực chữ ký số Ed25519: "+sigErr.Error())
+			return
+		}
+		appendFwLog("Đã xác thực chữ ký số Ed25519 của firmware.")
+		st, err := os.Stat(stagePath)
 		if err != nil || st.Size() < 1024*1024 {
-			_ = os.Remove(stagedFwPath)
+			_ = os.Remove(stagePath)
 			writeJSON(w, http.StatusBadGateway, false, "File firmware tải về không hợp lệ (< 1MB)")
 			return
 		}
-		chkOut, chkErr := runCmd(10, "sysupgrade", "-T", stagedFwPath)
+		chkOut, chkErr := runCmd(10, "sysupgrade", "-T", stagePath)
 		valid := chkErr == nil
-		sha := fileSHA256(stagedFwPath)
+		sha := fileSHA256(stagePath)
 		meta := StagedFirmwareInfo{
 			Present:    true,
 			Filename:   "R3P-Firmware-Sysupgrade.bin (GitHub)",
-			Path:       stagedFwPath,
+			Path:       stagePath,
 			SizeBytes:  st.Size(),
 			SHA256:     sha,
 			FormatType: "sysupgrade_bin",
@@ -714,9 +779,7 @@ func handleFirmwareGitHubUpdate(w http.ResponseWriter, r *http.Request) {
 			CheckMsg:   chkOut,
 			UploadedAt: time.Now().Format("2006-01-02 15:04:05"),
 		}
-		if b, err := json.MarshalIndent(meta, "", "  "); err == nil {
-			_ = os.WriteFile(stagedMetaPath, b, 0644)
-		}
+		_ = saveStagedFirmwareInfo(meta)
 		appendFwLog(fmt.Sprintf("Đã tải xong R3P-Firmware-Sysupgrade.bin (%.2f MB, SHA256: %s). Sẵn sàng Flash!", float64(st.Size())/(1024*1024), shortSHA(sha)))
 		writeJSON(w, http.StatusOK, true, map[string]interface{}{
 			"staged":  meta,
@@ -728,8 +791,12 @@ func handleFirmwareGitHubUpdate(w http.ResponseWriter, r *http.Request) {
 
 	// Default Mode: "os_bundle" (Download r3p-update-bundle.tar.gz or r3p-api binary + release.json from GitHub and hot-upgrade!)
 	bundleURL := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s/build/artifacts/r3p-update-bundle.tar.gz", owner, repo, branch)
-	tmpBundle := "/tmp/r3p-github-update.tar.gz"
-	_ = os.Remove(tmpBundle)
+	discardStagedFirmware()
+	tmpBundle, tempErr := createFirmwareTemp("r3p-github-bundle-*.tar.gz")
+	if tempErr != nil {
+		writeJSON(w, http.StatusInternalServerError, false, "Không thể tạo file tạm cho gói cập nhật: "+tempErr.Error())
+		return
+	}
 	defer func() { _ = os.Remove(tmpBundle) }()
 	appendFwLog("Đang tải gói cập nhật R3P OS Bundle: " + bundleURL)
 	err := downloadURLToFileLimit(dlClient, bundleURL, tmpBundle, 32<<20)
@@ -746,6 +813,13 @@ func handleFirmwareGitHubUpdate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			appendFwLog("Đã xác thực SHA256 sidecar của OS Bundle.")
+			if sigErr := verifyRemoteReleaseSignature(dlClient, bundleURL+".sig", tmpBundle); sigErr != nil {
+				_ = os.Remove(tmpBundle)
+				appendFwLog("Từ chối gói cập nhật do chữ ký số không hợp lệ: " + sigErr.Error())
+				writeJSON(w, http.StatusBadGateway, false, "Gói cập nhật chưa vượt qua xác thực chữ ký số Ed25519: "+sigErr.Error())
+				return
+			}
+			appendFwLog("Đã xác thực chữ ký số Ed25519 của OS Bundle.")
 			if _, safetyErr := inspectTarGzSafety(tmpBundle, false, []string{"usr/", "www/", "etc/", "sbin/", "lib/"}); safetyErr != nil {
 				appendFwLog("Gói cập nhật không hợp lệ hoặc chứa đường dẫn không an toàn: " + safetyErr.Error())
 				writeJSON(w, http.StatusBadGateway, false, "Gói cập nhật tải về không hợp lệ: "+safetyErr.Error())
@@ -772,8 +846,11 @@ func handleFirmwareGitHubUpdate(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Fallback: download build/artifacts/r3p-api directly
 		binURL := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s/build/artifacts/r3p-api", owner, repo, branch)
-		tmpBin := "/tmp/r3p-api.new"
-		_ = os.Remove(tmpBin)
+		tmpBin, binTempErr := createFirmwareTemp("r3p-github-api-*.bin")
+		if binTempErr != nil {
+			writeJSON(w, http.StatusInternalServerError, false, "Không thể tạo file tạm cho binary: "+binTempErr.Error())
+			return
+		}
 		defer func() { _ = os.Remove(tmpBin) }()
 		appendFwLog("Đang tải trực tiếp binary r3p-api từ GitHub: " + binURL)
 		if binErr := downloadURLToFileLimit(dlClient, binURL, tmpBin, 24<<20); binErr != nil {
@@ -792,6 +869,13 @@ func handleFirmwareGitHubUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		appendFwLog("Đã xác thực SHA256 sidecar của binary r3p-api.")
+		if sigErr := verifyRemoteReleaseSignature(dlClient, binURL+".sig", tmpBin); sigErr != nil {
+			_ = os.Remove(tmpBin)
+			appendFwLog("Từ chối binary r3p-api do chữ ký số không hợp lệ: " + sigErr.Error())
+			writeJSON(w, http.StatusBadGateway, false, "Binary r3p-api chưa vượt qua xác thực chữ ký số Ed25519: "+sigErr.Error())
+			return
+		}
+		appendFwLog("Đã xác thực chữ ký số Ed25519 của binary r3p-api.")
 		if st, sErr := os.Stat(tmpBin); sErr == nil && st.Size() > 1024*1024 && isMIPSLEELF32Binary(tmpBin) {
 			_ = os.Chmod(tmpBin, 0755)
 			_ = os.Remove("/usr/bin/r3p-api.old")
@@ -873,6 +957,8 @@ func handleFirmwareManualUpload(w http.ResponseWriter, r *http.Request) {
 	if !requireOpenWrt(w) {
 		return
 	}
+	firmwareOpMu.Lock()
+	defer firmwareOpMu.Unlock()
 
 	r.Body = http.MaxBytesReader(w, r.Body, 48<<20) // up to 48MB
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
@@ -886,17 +972,27 @@ func handleFirmwareManualUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	_ = os.Remove(stagedFwPath)
-	out, err := os.OpenFile(stagedFwPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+	discardStagedFirmware()
+	stagePath, err := createFirmwareTemp("r3p-upload-*.bin")
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, false, "Không thể tạo file tạm trong /tmp: "+err.Error())
+		return
+	}
+	keepStaged := false
+	defer func() {
+		if !keepStaged {
+			_ = os.Remove(stagePath)
+		}
+	}()
+	out, err := os.OpenFile(stagePath, os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, false, "Không thể mở file tạm trong /tmp: "+err.Error())
 		return
 	}
 	hasher := sha256.New()
 	written, copyErr := io.Copy(io.MultiWriter(out, hashherWriter{hasher}), file)
 	out.Close()
 	if copyErr != nil {
-		_ = os.Remove(stagedFwPath)
 		writeJSON(w, http.StatusInternalServerError, false, "Lỗi khi ghi file firmware: "+copyErr.Error())
 		return
 	}
@@ -911,7 +1007,7 @@ func handleFirmwareManualUpload(w http.ResponseWriter, r *http.Request) {
 
 	if strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") {
 		formatType = "os_bundle_targz"
-		entryCount, sErr := inspectTarGzSafety(stagedFwPath, false, []string{"usr/", "www/", "etc/", "sbin/", "lib/"})
+		entryCount, sErr := inspectTarGzSafety(stagePath, false, []string{"usr/", "www/", "etc/", "sbin/", "lib/"})
 		if sErr != nil {
 			valid = false
 			checkMsg = "Gói .tar.gz không hợp lệ hoặc không an toàn: " + sErr.Error()
@@ -921,7 +1017,7 @@ func handleFirmwareManualUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if lower == "r3p-api" || strings.HasPrefix(lower, "r3p-api") {
 		formatType = "r3p_api_binary"
-		valid = written > 1024*1024 && isMIPSLEELF32Binary(stagedFwPath)
+		valid = written > 1024*1024 && isMIPSLEELF32Binary(stagePath)
 		if valid {
 			checkMsg = "Binary ELF32 MIPSLE r3p-api sẵn sàng cập nhật nóng."
 		} else {
@@ -929,7 +1025,7 @@ func handleFirmwareManualUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		formatType = "sysupgrade_bin"
-		chkOut, chkErr := runCmd(10, "sysupgrade", "-T", stagedFwPath)
+		chkOut, chkErr := runCmd(10, "sysupgrade", "-T", stagePath)
 		valid = chkErr == nil
 		if valid {
 			checkMsg = "Kiểm tra sysupgrade -T: Hợp lệ cho Xiaomi Mi Router 3 Pro (mir3p)."
@@ -941,7 +1037,7 @@ func handleFirmwareManualUpload(w http.ResponseWriter, r *http.Request) {
 	meta := StagedFirmwareInfo{
 		Present:    true,
 		Filename:   fname,
-		Path:       stagedFwPath,
+		Path:       stagePath,
 		SizeBytes:  written,
 		SHA256:     sha,
 		FormatType: formatType,
@@ -949,9 +1045,11 @@ func handleFirmwareManualUpload(w http.ResponseWriter, r *http.Request) {
 		CheckMsg:   checkMsg,
 		UploadedAt: time.Now().Format("2006-01-02 15:04:05"),
 	}
-	if b, err := json.MarshalIndent(meta, "", "  "); err == nil {
-		_ = os.WriteFile(stagedMetaPath, b, 0644)
+	if err := saveStagedFirmwareInfo(meta); err != nil {
+		writeJSON(w, http.StatusInternalServerError, false, "Không thể lưu thông tin firmware tạm: "+err.Error())
+		return
 	}
+	keepStaged = true
 
 	appendFwLog(fmt.Sprintf("Đã tải lên thủ công '%s' (%.2f MB, Loại: %s, SHA256: %s)", fname, float64(written)/(1024*1024), formatType, shortSHA(sha)))
 
@@ -979,6 +1077,8 @@ func handleFirmwareApply(w http.ResponseWriter, r *http.Request) {
 	if !requireOpenWrt(w) {
 		return
 	}
+	firmwareOpMu.Lock()
+	defer firmwareOpMu.Unlock()
 	var body struct {
 		KeepSettings bool `json:"keep_settings"`
 		Force        bool `json:"force"`

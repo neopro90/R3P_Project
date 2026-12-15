@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { apiRequest } from '@/services/api'
 import { copyToClipboard as copyText } from '@/composables/useClipboard'
 import { useUiPreferences } from '@/composables/useUiPreferences'
+import { confirmAction } from '@/composables/useConfirm'
 
 const { t } = useUiPreferences()
 
@@ -240,19 +241,23 @@ interface NASUser {
   status: string
 }
 const nasUsers = ref<NASUser[]>([])
+const nasUsersLoading = ref(false)
 const showAddUserModal = ref(false)
 const newUserName = ref('')
 const newUserPassword = ref('')
 const savingUser = ref(false)
 
 async function fetchNASUsers() {
+  nasUsersLoading.value = true
   try {
     const res = await apiRequest<{ users: NASUser[] }>('/nas/users')
     if (res?.users) {
       nasUsers.value = res.users
     }
-  } catch {
-    // ignore
+  } catch (err: any) {
+    errorMsg.value = 'Không tải được danh sách người dùng NAS: ' + (err?.message || err)
+  } finally {
+    nasUsersLoading.value = false
   }
 }
 
@@ -286,7 +291,12 @@ async function deleteNASUser(username: string) {
     showError('Không thể xóa tài khoản quản trị root!')
     return
   }
-  if (!confirm(`Bạn có chắc muốn xóa tài khoản Samba '${username}'?`)) return
+  if (!(await confirmAction({
+    title: 'Xóa tài khoản Samba',
+    message: `Bạn có chắc muốn xóa tài khoản Samba "${username}"?`,
+    confirmLabel: 'Xóa tài khoản',
+    danger: true,
+  }))) return
   try {
     await apiRequest(`/nas/users?username=${encodeURIComponent(username)}`, {
       method: 'DELETE',
@@ -347,6 +357,12 @@ async function copyGenericText(text: string, label = 'Đường dẫn') {
 }
 
 async function toggleService(service: 'samba' | 'ftp', targetState: boolean) {
+  if (!targetState && !(await confirmAction({
+    title: service === 'samba' ? 'Tắt dịch vụ SMB' : 'Tắt dịch vụ FTP',
+    message: `Tắt dịch vụ ${service === 'samba' ? 'SMB (Samba)' : 'FTP (vsftpd)'}? Các thiết bị đang truy cập thư mục chia sẻ sẽ bị ngắt kết nối.`,
+    confirmLabel: 'Tắt dịch vụ',
+    danger: true,
+  }))) return
   if (service === 'samba') {
     savingSamba.value = true
     try {
@@ -512,6 +528,12 @@ async function runFormatUSB() {
 }
 
 async function toggleMountUSB(device: string, action: 'mount' | 'unmount') {
+  if (action === 'unmount' && !(await confirmAction({
+    title: 'Ngắt kết nối ổ USB',
+    message: `Ngắt (unmount) ${device}? Các tiến trình đang đọc/ghi trên ổ này có thể bị lỗi.`,
+    confirmLabel: 'Ngắt kết nối',
+    danger: true,
+  }))) return
   mountingUsb.value = true
   errorMsg.value = null
   try {
@@ -573,6 +595,12 @@ async function addShare() {
 }
 
 async function removeShare(name: string) {
+  if (!(await confirmAction({
+    title: 'Xóa thư mục chia sẻ',
+    message: `Xóa thư mục chia sẻ "${name}" khỏi cấu hình Samba? Dữ liệu trên ổ đĩa không bị xóa.`,
+    confirmLabel: 'Xóa chia sẻ',
+    danger: true,
+  }))) return
   try {
     await apiRequest(`/nas/shares?name=${encodeURIComponent(name)}`, { method: 'DELETE' })
     showNotice(`Đã xóa thư mục chia sẻ '${name}'!`)
@@ -653,8 +681,8 @@ async function fetchGDriveConfig() {
         startGDrivePolling()
       }
     }
-  } catch {
-    // ignore
+  } catch (err: any) {
+    errorMsg.value = 'Không tải được cấu hình Google Drive: ' + (err?.message || err)
   } finally {
     loadingGDrive.value = false
   }
@@ -841,6 +869,14 @@ function startGDrivePolling() {
 
 async function triggerGDriveSyncNow() {
   if (syncingGDrive.value || gdriveConfig.value.is_syncing) return
+  if (!(await confirmAction({
+    title: 'Đồng bộ Google Drive ngay',
+    message: `Bắt đầu đồng bộ theo hướng "${
+      gdriveConfig.value.direction === 'two_way' ? 'hai chiều' : gdriveConfig.value.direction === 'upload_only' ? 'tải lên' : 'tải xuống'
+    }"? Chế độ hai chiều có thể xóa hoặc ghi đè tệp ở một trong hai phía.`,
+    confirmLabel: 'Đồng bộ ngay',
+    danger: gdriveConfig.value.direction === 'two_way',
+  }))) return
   syncingGDrive.value = true
   try {
     const res = await apiRequest<{ status: string; message: string }>('/nas/gdrive-sync/run', {
@@ -869,13 +905,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto p-3 space-y-3.5 bg-[#080b11]">
+  <div class="view-shell h-full overflow-y-auto p-3 space-y-3.5 bg-[var(--bg-base)]">
     <!-- Floating Notices -->
-    <div v-if="notice" class="r3p-toast r3p-toast-info">
+    <div v-if="notice" class="r3p-toast r3p-toast-info" role="status" aria-live="polite">
       <span class="r3p-toast-text">{{ notice }}</span>
       <button type="button" class="text-xs opacity-80 hover:opacity-100 px-1 cursor-pointer" @click="notice = null">✕</button>
     </div>
-    <div v-if="errorMsg" class="r3p-toast r3p-toast-error">
+    <div v-if="errorMsg" class="r3p-toast r3p-toast-error" role="status" aria-live="polite">
       <span class="r3p-toast-text">⚠ {{ errorMsg }}</span>
       <button type="button" class="text-xs opacity-80 hover:opacity-100 px-1 cursor-pointer" @click="errorMsg = null">✕</button>
     </div>
@@ -883,25 +919,25 @@ onUnmounted(() => {
     <!-- Section 1: USB 3.0 Dual-Role Storage & Tethering Engine (Intact) -->
     <div class="pro-card border border-sky-500/30">
       <div class="pro-card-header flex-wrap">
-        <div class="flex items-center gap-2 min-w-0">
+        <div class="flex flex-wrap items-center gap-2 min-w-0">
           <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
-          <span class="pro-card-title truncate">{{ t('nas_usb_heading') }}</span>
-          <span class="badge badge-blue uppercase">MODE: {{ (usbStatus.active_mode || '').replace(/Â·/g, '·') }}</span>
-          <span v-if="usbStatus.hotplug_ready" class="badge badge-green">AUTO-HOTPLUG ACTIVE</span>
+          <span class="pro-card-title">{{ t('nas_usb_heading') }}</span>
+          <span class="badge badge-blue uppercase">CHẾ ĐỘ: {{ (usbStatus.active_mode || '').replace(/Â·/g, '·') }}</span>
+          <span v-if="usbStatus.hotplug_ready" class="badge badge-green">TỰ ĐỘNG HOTPLUG: BẬT</span>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <button
             type="button"
             class="btn-danger text-[12px] py-1.5 px-3 min-w-[160px] font-bold"
             @click="showFormatPanel = !showFormatPanel"
-          >
-            {{ showFormatPanel ? '✕ Đóng Format' : '🛠 Format USB / Ổ Cứng' }}
+           :aria-expanded="showFormatPanel">
+            {{ showFormatPanel ? '✕ Đóng Định dạng' : '🛠 Định dạng USB / Ổ Cứng' }}
           </button>
-          <select v-model.number="benchSizeMb" class="pro-input mono text-[12px] py-1.5 px-2 font-medium">
-            <option :value="64">Test 64 MB</option>
-            <option :value="128">Test 128 MB</option>
-            <option :value="256">Test 256 MB</option>
+          <select v-model.number="benchSizeMb" class="pro-input mono text-[12px] py-1.5 px-2 font-medium" aria-label="Kích thước kiểm tra tốc độ">
+            <option :value="64">Kiểm tra 64 MB</option>
+            <option :value="128">Kiểm tra 128 MB</option>
+            <option :value="256">Kiểm tra 256 MB</option>
           </select>
           <button
             type="button"
@@ -918,13 +954,13 @@ onUnmounted(() => {
       <!-- Format USB / External HDD Interactive Panel -->
       <div
         v-if="showFormatPanel"
-        class="mb-3 p-3.5 rounded-lg bg-[#140d18] border border-red-500/40 space-y-3 text-xs"
+        class="mb-3 p-3.5 rounded-lg bg-[var(--bg-surface)] border border-red-500/40 space-y-3 text-xs"
       >
         <div class="flex items-center justify-between border-b border-white/10 pb-2">
           <div>
             <div class="font-bold text-red-300 uppercase text-xs flex items-center gap-2">
-              <span>🛠 Công Cụ Định Dạng (Format) & Phân Vùng Ổ Cứng / USB 3.0</span>
-              <span class="badge badge-orange">HIGH-SPEED TUNING</span>
+              <span>🛠 Công Cụ Định Dạng (Định dạng) & Phân Vùng Ổ Cứng / USB 3.0</span>
+              <span class="badge badge-orange">TINH CHỈNH TỐC ĐỘ CAO</span>
             </div>
             <p class="text-[11px] text-gray-400 mt-0.5">
               Hỗ trợ định dạng sang chuẩn <code class="mono text-sky-300">ext4</code> (tối ưu tốc độ cao nhất cho Linux NAS), <code class="mono text-sky-300">exFAT</code>, <code class="mono text-sky-300">FAT32</code> hoặc <code class="mono text-sky-300">NTFS</code>.
@@ -936,8 +972,8 @@ onUnmounted(() => {
         <form class="space-y-3" @submit.prevent="runFormatUSB">
           <div class="grid grid-cols-1 md:grid-cols-4 gap-2.5">
             <div>
-              <label class="block text-[10px] text-gray-400 uppercase mb-1">Thiết Bị Cần Format</label>
-              <select v-model="formatForm.device" class="w-full pro-input mono">
+              <label class="block text-[10px] text-gray-400 uppercase mb-1">Thiết Bị Cần Định dạng</label>
+              <select v-model="formatForm.device" class="w-full pro-input mono" aria-label="Thiết Bị Cần Định dạng">
                 <option
                   v-for="d in usbStatus.storage_devices"
                   :key="d.device"
@@ -953,7 +989,7 @@ onUnmounted(() => {
 
             <div>
               <label class="block text-[10px] text-gray-400 uppercase mb-1">Chuẩn Định Dạng (FS)</label>
-              <select v-model="formatForm.filesystem" class="w-full pro-input mono">
+              <select v-model="formatForm.filesystem" class="w-full pro-input mono" aria-label="Chuẩn Định Dạng (FS)">
                 <option value="ext4">ext4 (Khuyên dùng — Nhanh nhất)</option>
                 <option value="exfat">exFAT (Đọc/Ghi Windows, Mac, Linux)</option>
                 <option value="vfat">FAT32 / vfat (Tương thích rộng)</option>
@@ -969,8 +1005,7 @@ onUnmounted(() => {
                 maxlength="16"
                 required
                 class="w-full pro-input mono"
-                placeholder="R3P_Storage"
-              />
+                placeholder="R3P_Storage" aria-label="Nhãn Ổ Đĩa (Label)" />
             </div>
 
             <div class="flex flex-col justify-end">
@@ -984,7 +1019,7 @@ onUnmounted(() => {
           <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
             <label class="flex items-center gap-2 text-xs text-red-300 font-semibold cursor-pointer">
               <input v-model="formatConfirm" type="checkbox" class="rounded" />
-              <span>⚠ Xác nhận xóa sạch dữ liệu trên {{ formatForm.device }} để Format mới</span>
+              <span>⚠ Xác nhận xóa sạch dữ liệu trên {{ formatForm.device }} để Định dạng mới</span>
             </label>
 
             <div class="flex items-center gap-2">
@@ -994,7 +1029,7 @@ onUnmounted(() => {
                 class="btn-danger text-xs px-4 py-1.5 font-bold"
                 :disabled="!formatConfirm || formattingUsb"
               >
-                {{ formattingUsb ? '⏳ Đang Format…' : `🔥 Format ${formatForm.device}` }}
+                {{ formattingUsb ? '⏳ Đang Định dạng…' : `🔥 Định dạng ${formatForm.device}` }}
               </button>
             </div>
           </div>
@@ -1010,9 +1045,9 @@ onUnmounted(() => {
         <!-- Role 1: USB 3.0 External HDD Storage -->
         <div class="p-2.5 rounded-lg bg-black/30 border border-white/10 space-y-1.5">
           <div class="flex items-center justify-between">
-            <span class="font-bold text-sky-300 uppercase text-[10.5px]">1. Ổ Lưu Trữ (USB Storage / HDD)</span>
+            <span class="font-bold text-sky-300 uppercase text-[10.5px]">1. Ổ Lưu Trữ (USB Lưu trữ / HDD)</span>
             <span class="badge" :class="usbStatus.storage_devices?.length ? 'badge-green' : 'badge-gray'">
-              {{ usbStatus.storage_devices?.length ? `${usbStatus.storage_devices.length} DISK ONLINE` : 'NO USB DISK' }}
+              {{ usbStatus.storage_devices?.length ? `${usbStatus.storage_devices.length} Ổ ĐĨA TRỰC TUYẾN` : 'KHÔNG CÓ Ổ USB' }}
             </span>
           </div>
           <div v-if="usbStatus.storage_devices?.length" class="space-y-1">
@@ -1022,7 +1057,7 @@ onUnmounted(() => {
                 <span class="mono text-gray-100 font-semibold">{{ d.vendor }} {{ d.model }} ({{ d.device }})</span>
               </div>
               <div class="flex justify-between">
-                <span class="text-gray-400">Mount Point:</span>
+                <span class="text-gray-400">Kết nối Point:</span>
                 <span class="mono text-emerald-400">{{ d.mount_point || '/mnt/sda1' }} ({{ d.fs_type || 'ext4' }})</span>
               </div>
               <div class="flex justify-between">
@@ -1036,25 +1071,19 @@ onUnmounted(() => {
                   class="btn-secondary text-[10px] py-0.5 px-2"
                   :disabled="mountingUsb"
                   @click="toggleMountUSB(d.device, 'unmount')"
-                >
-                  ⏏ Unmount
-                </button>
+                > ⏏ Ngắt kết nối </button>
                 <button
                   v-else
                   type="button"
                   class="btn-primary text-[10px] py-0.5 px-2"
                   :disabled="mountingUsb"
                   @click="toggleMountUSB(d.device, 'mount')"
-                >
-                  🔌 Mount
-                </button>
+                > 🔌 Kết nối </button>
                 <button
                   type="button"
                   class="btn-danger text-[10px] py-0.5 px-2 ml-auto"
                   @click="formatForm.device = d.device; showFormatPanel = true"
-                >
-                  🛠 Format
-                </button>
+                > 🛠 Định dạng </button>
               </div>
             </div>
           </div>
@@ -1068,13 +1097,13 @@ onUnmounted(() => {
           <div class="flex items-center justify-between">
             <span class="font-bold text-purple-300 uppercase text-[10.5px]">2. Cổng Internet (USB Tether / 4G)</span>
             <span class="badge" :class="usbStatus.tether_devices?.length ? 'badge-green' : 'badge-purple'">
-              {{ usbStatus.tether_devices?.length ? 'USB WAN ACTIVE' : 'STANDBY (READY)' }}
+              {{ usbStatus.tether_devices?.length ? 'USB WAN ĐANG HOẠT ĐỘNG' : 'CHỜ SẴN SÀNG' }}
             </span>
           </div>
           <div v-if="usbStatus.tether_devices?.length" class="space-y-1">
             <div v-for="t in usbStatus.tether_devices" :key="t.iface" class="space-y-1">
               <div class="flex justify-between">
-                <span class="text-gray-400">Interface:</span>
+                <span class="text-gray-400">Giao diện:</span>
                 <span class="mono text-gray-100 font-semibold">{{ t.iface }} ({{ t.driver }})</span>
               </div>
               <div class="flex justify-between">
@@ -1165,7 +1194,7 @@ onUnmounted(() => {
       <!-- TAB 1: SMB / SAMBA 4 -->
       <div v-if="activeShareTab === 'smb'" class="mt-3.5 space-y-3.5">
         <!-- SMB Master Service Switch Banner -->
-        <div class="p-3.5 rounded-xl bg-[#0e1626] border border-sky-500/30 flex flex-wrap items-center justify-between gap-3">
+        <div class="p-3.5 rounded-xl bg-[var(--bg-surface)] border border-sky-500/30 flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-3">
             <div
               class="w-10 h-10 rounded-lg flex items-center justify-center font-bold text-lg shadow shrink-0"
@@ -1220,11 +1249,11 @@ onUnmounted(() => {
         <div class="p-3 rounded-lg bg-black/30 border border-white/10 grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
           <div>
             <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Workgroup Mạng</label>
-            <input v-model="sambaService.workgroup" class="pro-input mono w-full" placeholder="WORKGROUP" />
+            <input v-model="sambaService.workgroup" class="pro-input mono w-full" placeholder="WORKGROUP" aria-label="Workgroup Mạng" />
           </div>
           <div>
             <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Tên Máy Chủ Hiển Thị</label>
-            <input v-model="sambaService.description" class="pro-input w-full" placeholder="R3P Home Server NAS" />
+            <input v-model="sambaService.description" class="pro-input w-full" placeholder="R3P Home Server NAS" aria-label="Tên Máy Chủ Hiển Thị" />
           </div>
           <div class="flex items-end gap-2">
             <label class="flex items-center gap-2 p-2 rounded bg-black/40 border border-white/10 flex-1 cursor-pointer">
@@ -1246,20 +1275,20 @@ onUnmounted(() => {
         <div class="p-3.5 rounded-lg bg-black/30 border border-sky-500/20 space-y-3">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">
-              <span class="text-sky-400 font-bold text-xs uppercase">👥 Tài Khoản Người Dùng & Phân Quyền (Samba Users)</span>
-              <span class="badge badge-blue font-mono font-bold">{{ nasUsers.length }} Users</span>
+              <span class="text-sky-400 font-bold text-xs uppercase">👥 Tài Khoản Người Dùng & Phân Quyền (Người dùng Samba)</span>
+              <span class="badge badge-blue font-mono font-bold">{{ nasUsersLoading ? 'Đang tải…' : nasUsers.length + ' Người dùng' }}</span>
             </div>
             <button
               type="button"
               class="btn-secondary text-xs py-1 px-2.5 font-bold flex items-center gap-1 cursor-pointer"
               @click="showAddUserModal = !showAddUserModal"
-            >
+             :aria-expanded="showAddUserModal">
               <span>{{ showAddUserModal ? '✕ Đóng' : '+ Thêm Tài Khoản Mới' }}</span>
             </button>
           </div>
 
           <!-- Add User Form -->
-          <div v-if="showAddUserModal" class="p-3 rounded-lg bg-[#0e1724] border border-sky-500/30 space-y-2.5 text-xs">
+          <div v-if="showAddUserModal" class="p-3 rounded-lg bg-[var(--bg-surface)] border border-sky-500/30 space-y-2.5 text-xs">
             <div class="font-bold text-sky-300">Tạo hoặc Cập Nhật Mật Khẩu Tài Khoản Samba</div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               <div>
@@ -1268,8 +1297,7 @@ onUnmounted(() => {
                   v-model="newUserName"
                   type="text"
                   class="pro-input mono w-full"
-                  placeholder="Ví dụ: family, backup, nhanvien"
-                />
+                  placeholder="Ví dụ: family, backup, nhanvien" aria-label="Tên Người Dùng (Username)" />
               </div>
               <div>
                 <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Mật Khẩu (Password)</label>
@@ -1277,8 +1305,7 @@ onUnmounted(() => {
                   v-model="newUserPassword"
                   type="password"
                   class="pro-input mono w-full"
-                  placeholder="Nhập mật khẩu..."
-                />
+                  placeholder="Nhập mật khẩu..." aria-label="Mật Khẩu (Password)" />
               </div>
             </div>
             <div class="flex justify-end gap-2 pt-1">
@@ -1331,7 +1358,7 @@ onUnmounted(() => {
               type="button"
               class="btn-primary text-xs py-1.5 px-3 font-bold flex items-center gap-1 shadow"
               @click="showAddShare = !showAddShare"
-            >
+             :aria-expanded="showAddShare">
               <span>{{ showAddShare ? '✕ Đóng' : '+ Thêm Thư Mục Chia Sẻ' }}</span>
             </button>
           </div>
@@ -1339,7 +1366,7 @@ onUnmounted(() => {
           <!-- Add / Edit Share Form -->
           <form
             v-if="showAddShare"
-            class="p-3.5 rounded-lg bg-[#0e1724] border border-sky-500/40 space-y-3 text-xs"
+            class="p-3.5 rounded-lg bg-[var(--bg-surface)] border border-sky-500/40 space-y-3 text-xs"
             @submit.prevent="addShare"
           >
             <div class="font-bold text-sky-300 border-b border-white/10 pb-1.5 flex items-center justify-between">
@@ -1355,8 +1382,7 @@ onUnmounted(() => {
                   type="text"
                   required
                   class="pro-input mono w-full"
-                  placeholder="Ví dụ: Media, New Image, Phim"
-                />
+                  placeholder="Ví dụ: Media, New Image, Phim" aria-label="Tên Share (Tên hiển thị trên mạng)" />
               </div>
 
               <div>
@@ -1367,8 +1393,7 @@ onUnmounted(() => {
                   required
                   class="pro-input mono w-full"
                   placeholder="/mnt/sda1/media"
-                  @input="onSharePathInput"
-                />
+                  @input="onSharePathInput" aria-label="Đường Dẫn Trên Ổ Đĩa (Path)" />
               </div>
 
               <div>
@@ -1377,8 +1402,7 @@ onUnmounted(() => {
                   v-model="newShare.comment"
                   type="text"
                   class="pro-input w-full"
-                  placeholder="Kho phim, video và dữ liệu cá nhân"
-                />
+                  placeholder="Kho phim, video và dữ liệu cá nhân" aria-label="Mô Tả Thư Mục" />
               </div>
             </div>
 
@@ -1421,8 +1445,7 @@ onUnmounted(() => {
                   <select
                     v-model="newShare.users"
                     class="pro-input mono flex-1"
-                    required
-                  >
+                    required aria-label="Chọn Tài Khoản Cấp Quyền">
                     <option value="" disabled>-- Chọn tài khoản --</option>
                     <option v-for="u in nasUsers" :key="u.username" :value="u.username">
                       {{ u.username }} ({{ u.is_root ? 'Quản trị root' : 'Samba User' }})
@@ -1437,8 +1460,7 @@ onUnmounted(() => {
                   type="password"
                   required
                   class="pro-input mono w-full"
-                  placeholder="Nhập mật khẩu của user"
-                />
+                  placeholder="Nhập mật khẩu của user" aria-label="Mật Khẩu Của User Này" />
               </div>
             </div>
 
@@ -1475,7 +1497,7 @@ onUnmounted(() => {
                         :class="copiedShare === s.name ? 'border-emerald-500/60 text-emerald-300 bg-emerald-950/40 shadow-sm' : ''"
                         title="Sao chép đường dẫn UNC vào clipboard"
                         @click="copySharePath(s.name)"
-                      >
+                       aria-label="Sao chép đường dẫn UNC vào clipboard">
                         <span>{{ copiedShare === s.name ? '✅' : '📋' }}</span>
                         <span>{{ copiedShare === s.name ? 'Đã Copy!' : 'Copy' }}</span>
                       </button>
@@ -1502,15 +1524,14 @@ onUnmounted(() => {
                         :class="s.guest_ok ? 'text-sky-300 border-sky-500/40 bg-sky-950/20' : 'text-amber-300 border-amber-500/50 bg-amber-950/30 font-bold'"
                         :disabled="updatingShare === s.name"
                         title="Chọn tài khoản để phân quyền truy cập cho thư mục này"
-                        @change="quickChangeShareUser(s, ($event.target as HTMLSelectElement).value)"
-                      >
-                        <option value="guest" class="bg-[#0f1724] text-sky-300">🌐 Guest (Công khai)</option>
-                        <option value="root" class="bg-[#0f1724] text-amber-300">👤 root (Quản trị viên)</option>
+                        @change="quickChangeShareUser(s, ($event.target as HTMLSelectElement).value)" aria-label="Chọn tài khoản để phân quyền truy cập cho thư mục này">
+                        <option value="guest" class="bg-[var(--bg-surface)] text-sky-300">🌐 Guest (Công khai)</option>
+                        <option value="root" class="bg-[var(--bg-surface)] text-amber-300">👤 root (Quản trị viên)</option>
                         <option
                           v-for="u in nasUsers.filter(u => u.username !== 'root')"
                           :key="u.username"
                           :value="u.username"
-                          class="bg-[#0f1724] text-amber-300"
+                          class="bg-[var(--bg-surface)] text-amber-300"
                         >
                           👤 {{ u.username }} (Samba User)
                         </option>
@@ -1534,7 +1555,7 @@ onUnmounted(() => {
       <!-- TAB 2: FTP / VSFTPD -->
       <div v-if="activeShareTab === 'ftp'" class="mt-3.5 space-y-3.5">
         <!-- FTP Master Service Switch Banner -->
-        <div class="p-3.5 rounded-xl bg-[#0e1626] border border-emerald-500/30 flex flex-wrap items-center justify-between gap-3">
+        <div class="p-3.5 rounded-xl bg-[var(--bg-surface)] border border-emerald-500/30 flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-3">
             <div
               class="w-10 h-10 rounded-lg flex items-center justify-center font-bold text-lg shadow shrink-0"
@@ -1589,12 +1610,12 @@ onUnmounted(() => {
         <div class="p-3.5 rounded-lg bg-black/30 border border-white/10 space-y-3 text-xs">
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
-              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Cổng Lắng Nghe (Listen Port)</label>
-              <input v-model.number="ftpService.port" type="number" min="1" max="65535" class="pro-input mono w-full" placeholder="21" />
+              <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Cổng Lắng Nghe (Listen Cổng)</label>
+              <input v-model.number="ftpService.port" type="number" min="1" max="65535" class="pro-input mono w-full" placeholder="21" aria-label="Cổng Lắng Nghe (Listen Cổng)" />
             </div>
             <div>
               <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Thư Mục Gốc FTP (Root Directory)</label>
-              <input v-model="ftpService.root_dir" class="pro-input mono w-full" placeholder="/mnt/sda1" />
+              <input v-model="ftpService.root_dir" class="pro-input mono w-full" placeholder="/mnt/sda1" aria-label="Thư Mục Gốc FTP (Root Directory)" />
             </div>
           </div>
 
@@ -1602,7 +1623,7 @@ onUnmounted(() => {
           <div class="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-white/10">
             <label class="flex items-center gap-2 p-2 rounded bg-black/40 border border-white/5 cursor-pointer">
               <input v-model="ftpService.write_enable" type="checkbox" class="rounded accent-emerald-500" />
-              <span class="text-gray-200">Cho phép Ghi và Tải Lên Tệp (Write Enable)</span>
+              <span class="text-gray-200">Cho phép Ghi và Tải Lên Tệp (Write Bật)</span>
             </label>
             <label class="flex items-center gap-2 p-2 rounded bg-black/40 border border-white/5 cursor-pointer">
               <input v-model="ftpService.local_enable" type="checkbox" class="rounded accent-emerald-500" />
@@ -1637,7 +1658,7 @@ onUnmounted(() => {
       <!-- TAB 3: CLOUD SYNC / GOOGLE DRIVE 2-WAY SYNC -->
       <div v-if="activeShareTab === 'gdrive'" class="mt-3.5 space-y-3.5">
         <!-- Master Status Banner -->
-        <div class="p-3.5 rounded-xl bg-[#13111c] border border-amber-500/40 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+          <div class="p-3.5 rounded-xl bg-[var(--bg-surface)] border border-amber-500/40 flex flex-wrap items-center justify-between gap-3 shadow-lg">
           <div class="flex items-center gap-3">
             <div
               class="w-11 h-11 rounded-lg flex items-center justify-center font-bold text-xl shadow shrink-0"
@@ -1683,7 +1704,7 @@ onUnmounted(() => {
         </div>
 
         <!-- Configuration Settings Panel -->
-        <div class="p-4 rounded-xl bg-[#0b0e17] border border-white/10 space-y-4">
+        <div class="p-4 rounded-xl bg-[var(--bg-surface)] border border-white/10 space-y-4">
           <div class="flex items-center justify-between border-b border-white/10 pb-2">
             <div class="flex items-center gap-2">
               <span class="font-bold text-white text-xs uppercase tracking-wider">Cấu Hình Đồng Bộ Hai Chiều</span>
@@ -1771,12 +1792,10 @@ onUnmounted(() => {
                         type="text"
                         required
                         class="pro-input mono text-xs w-full"
-                        placeholder="/mnt/sda1/..."
-                      />
+                        placeholder="/mnt/sda1/..." aria-label="Thư Mục Cục Bộ Trên Router / Ổ Cứng USB:" />
                       <select
                         class="pro-input mono text-xs w-44 shrink-0 bg-gray-900"
-                        @change="(e: any) => { if (e.target.value) { folder.local_dir = e.target.value; e.target.value = ''; } }"
-                      >
+                        @change="(e: any) => { if (e.target.value) { folder.local_dir = e.target.value; e.target.value = ''; } }" aria-label="Thư Mục Cục Bộ Trên Router / Ổ Cứng USB:">
                         <option value="">-- Chọn Nhanh --</option>
                         <option value="/mnt/sda1/GDrive">/mnt/sda1/GDrive</option>
                         <option value="/mnt/sda1/downloads">/mnt/sda1/downloads</option>
@@ -1793,8 +1812,7 @@ onUnmounted(() => {
                       <label class="text-[11px] text-gray-300 font-medium">
                         URL Thư Mục Google Drive (Hoặc Folder ID):
                       </label>
-                      <span v-if="folder.drive_folder_id" class="text-amber-300 mono text-[10px] font-semibold">
-                        Folder ID: {{ folder.drive_folder_id }}
+                      <span v-if="folder.drive_folder_id" class="text-amber-300 mono text-[10px] font-semibold"> ID thư mục: {{ folder.drive_folder_id }}
                       </span>
                     </div>
                     <input
@@ -1803,8 +1821,7 @@ onUnmounted(() => {
                       required
                       class="pro-input mono text-xs w-full"
                       placeholder="https://drive.google.com/drive/folders/1ABCxyz... hoặc Folder ID"
-                      @input="extractFolderIDFor(folder)"
-                    />
+                      @input="extractFolderIDFor(folder)" aria-label="https://drive.google.com/drive/folders/1ABCxyz... hoặc Folder ID" />
                   </div>
                 </div>
               </div>
@@ -1818,7 +1835,7 @@ onUnmounted(() => {
               <div>
                 <label class="block text-[11px] text-emerald-300 font-bold mb-1 flex items-center justify-between gap-2 flex-wrap">
                   <div class="flex items-center gap-2">
-                    <span>2. Refresh Token (Mã Gia Hạn Tự Động)</span>
+                    <span>2. Refresh token (Mã Gia Hạn Tự Động)</span>
                     <span v-if="gdriveConfig.refresh_token" class="mono text-[10.5px] text-emerald-400 font-bold bg-emerald-950/70 border border-emerald-500/40 px-2 py-0.5 rounded shadow-sm">
                       Đuôi: ...{{ gdriveConfig.refresh_token.slice(-4) }}
                     </span>
@@ -1835,7 +1852,7 @@ onUnmounted(() => {
                   class="mb-2 p-2.5 rounded bg-rose-950/60 border border-rose-500/50 text-[11px] text-rose-200 leading-relaxed flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-sm"
                 >
                   <div class="flex-1">
-                    ⚠️ <strong>Cảnh báo Refresh Token:</strong> {{ gdriveConfig.last_refresh_error }}
+                    ⚠️ <strong>Cảnh báo Refresh token:</strong> {{ gdriveConfig.last_refresh_error }}
                   </div>
                   <button
                     v-if="gdriveConfig.client_id || gdriveConfig.client_secret"
@@ -1856,8 +1873,7 @@ onUnmounted(() => {
                       v-model="gdriveConfig.refresh_token"
                       :type="showRefreshToken ? 'text' : 'password'"
                       class="pro-input mono text-xs w-full border-emerald-500/40 focus:border-emerald-400 pr-20"
-                      placeholder="1//0... (Dán Refresh Token từ Google Playground tại đây)"
-                    />
+                      placeholder="1//0... (Dán Refresh token từ Google Playground tại đây)" aria-label="1//0... (Dán Refresh token từ Google Playground tại đây)" />
                     <div class="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
                       <span v-if="gdriveConfig.refresh_token && !showRefreshToken" class="text-[10px] mono text-emerald-400 font-bold bg-black/70 px-1.5 py-0.5 rounded border border-emerald-500/30">
                         ...{{ gdriveConfig.refresh_token.slice(-4) }}
@@ -1867,7 +1883,7 @@ onUnmounted(() => {
                         class="text-xs text-gray-400 hover:text-white px-1 py-0.5 cursor-pointer"
                         :title="showRefreshToken ? 'Ẩn token' : 'Hiện đầy đủ token'"
                         @click="showRefreshToken = !showRefreshToken"
-                      >
+                       :aria-expanded="showRefreshToken">
                         {{ showRefreshToken ? '👁️' : '🔒' }}
                       </button>
                     </div>
@@ -1878,11 +1894,11 @@ onUnmounted(() => {
                     :disabled="refreshingToken || !gdriveConfig.refresh_token"
                     @click="refreshAccessTokenNow"
                   >
-                    {{ refreshingToken ? '⏳ Đang cấp mới…' : '⚡ Cấp Mới Access Token' }}
+                    {{ refreshingToken ? '⏳ Đang cấp mới…' : '⚡ Cấp Mới Access token' }}
                   </button>
                 </div>
                 <p class="text-[10px] text-gray-400 mt-1">
-                  Router sẽ dùng mã này để <b>tự động tạo Access Token mới vĩnh viễn</b> mỗi khi hết hạn mà bạn không cần phải làm gì.
+                  Router sẽ dùng mã này để <b>tự động tạo Access token mới vĩnh viễn</b> mỗi khi hết hạn mà bạn không cần phải làm gì.
                 </p>
               </div>
 
@@ -1890,7 +1906,7 @@ onUnmounted(() => {
               <div>
                 <label class="block text-[11px] text-gray-300 font-semibold mb-1 flex items-center justify-between">
                   <div class="flex items-center gap-2">
-                    <span>3. Access Token Hiện Tại (Bearer Token ngắn hạn 1 tiếng)</span>
+                    <span>3. Access token Hiện Tại (Bearer Token ngắn hạn 1 tiếng)</span>
                     <span v-if="gdriveConfig.access_token" class="mono text-[10.5px] text-sky-400 font-bold bg-sky-950/70 border border-sky-500/40 px-2 py-0.5 rounded shadow-sm">
                       Đuôi: ...{{ gdriveConfig.access_token.slice(-4) }}
                     </span>
@@ -1902,8 +1918,7 @@ onUnmounted(() => {
                     v-model="gdriveConfig.access_token"
                     :type="showAccessToken ? 'text' : 'password'"
                     class="pro-input mono text-xs w-full pr-20"
-                    placeholder="ya29.a0AcM612x..."
-                  />
+                    placeholder="ya29.a0AcM612x..." aria-label="3. Access token Hiện Tại (Bearer Token ngắn hạn 1 tiếng) Đuôi: ...Đang sẵn sàng" />
                   <div class="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
                     <span v-if="gdriveConfig.access_token && !showAccessToken" class="text-[10px] mono text-sky-400 font-bold bg-black/70 px-1.5 py-0.5 rounded border border-sky-500/30">
                       ...{{ gdriveConfig.access_token.slice(-4) }}
@@ -1913,14 +1928,12 @@ onUnmounted(() => {
                       class="text-xs text-gray-400 hover:text-white px-1 py-0.5 cursor-pointer"
                       :title="showAccessToken ? 'Ẩn token' : 'Hiện đầy đủ token'"
                       @click="showAccessToken = !showAccessToken"
-                    >
+                     :aria-expanded="showAccessToken">
                       {{ showAccessToken ? '👁️' : '🔒' }}
                     </button>
                   </div>
                 </div>
-                <p class="text-[10px] text-gray-500 mt-1">
-                  Mã này được cấp tự động từ Refresh Token ở trên, hoặc bạn có thể dán thủ công trực tiếp nếu chỉ muốn dùng tạm 1 tiếng.
-                </p>
+                <p class="text-[10px] text-gray-500 mt-1"> Mã này được cấp tự động từ Refresh token ở trên, hoặc bạn có thể dán thủ công trực tiếp nếu chỉ muốn dùng tạm 1 tiếng. </p>
               </div>
 
               <!-- Collapsible Custom GCP OAuth Credentials -->
@@ -1929,7 +1942,7 @@ onUnmounted(() => {
                   type="button"
                   class="text-[11px] text-sky-400 hover:text-sky-300 underline font-semibold cursor-pointer flex items-center gap-1"
                   @click="showAdvancedOAuth = !showAdvancedOAuth"
-                >
+                 :aria-expanded="showAdvancedOAuth">
                   <span>{{ showAdvancedOAuth ? '▼ Ẩn cài đặt' : '▶ ⚙️ Cài đặt OAuth Client riêng (Client ID & Client Secret)' }}</span>
                   <span class="text-[10px] text-amber-300/80 font-normal">(Bắt buộc nếu muốn token không bị Google Playground thu hồi sau 24 giờ)</span>
                 </button>
@@ -1949,8 +1962,7 @@ onUnmounted(() => {
                       v-model="gdriveConfig.client_id"
                       type="text"
                       class="pro-input mono text-xs w-full"
-                      placeholder="Để trống để dùng cấu hình mặc định (hoặc nhập xxxx.apps.googleusercontent.com)"
-                    />
+                      placeholder="Để trống để dùng cấu hình mặc định (hoặc nhập xxxx.apps.googleusercontent.com)" aria-label="Google OAuth Client ID" />
                   </div>
                   <div>
                     <label class="block text-[10px] text-gray-400 uppercase mb-0.5">Google OAuth Client Secret</label>
@@ -1958,8 +1970,7 @@ onUnmounted(() => {
                       v-model="gdriveConfig.client_secret"
                       type="password"
                       class="pro-input mono text-xs w-full"
-                      placeholder="Để trống để dùng cấu hình mặc định (hoặc nhập Client Secret)"
-                    />
+                      placeholder="Để trống để dùng cấu hình mặc định (hoặc nhập Client Secret)" aria-label="Google OAuth Client Secret" />
                   </div>
                   <div v-if="gdriveConfig.client_id || gdriveConfig.client_secret" class="flex justify-end pt-1">
                     <button
@@ -1980,7 +1991,7 @@ onUnmounted(() => {
                 <label class="block text-[11px] text-gray-300 font-semibold mb-1">
                   4. Lên Lịch Tự Động
                 </label>
-                <select v-model.number="gdriveConfig.interval_minutes" class="pro-input mono text-xs w-full">
+                <select v-model.number="gdriveConfig.interval_minutes" class="pro-input mono text-xs w-full" aria-label="4. Lên Lịch Tự Động">
                   <option :value="15">Mỗi 15 phút</option>
                   <option :value="30">Mỗi 30 phút (Khuyên dùng)</option>
                   <option :value="60">Mỗi 1 giờ</option>
@@ -1995,7 +2006,7 @@ onUnmounted(() => {
                 <label class="block text-[11px] text-gray-300 font-semibold mb-1">
                   5. Hướng Đồng Bộ
                 </label>
-                <select v-model="gdriveConfig.direction" class="pro-input mono text-xs w-full">
+                <select v-model="gdriveConfig.direction" class="pro-input mono text-xs w-full" aria-label="5. Hướng Đồng Bộ">
                   <option value="two_way">🔁 Hai Chiều (2-Way Sync)</option>
                   <option value="upload_only">⬆️ Cục Bộ ➜ Google Drive</option>
                   <option value="download_only">⬇️ Google Drive ➜ Cục Bộ</option>
@@ -2010,7 +2021,7 @@ onUnmounted(() => {
               type="button"
               class="text-[11px] text-sky-400 hover:text-sky-300 underline font-semibold cursor-pointer flex items-center gap-1.5"
               @click="showGDriveTokenGuide = !showGDriveTokenGuide"
-            >
+             :aria-expanded="showGDriveTokenGuide">
               <span>{{ showGDriveTokenGuide ? '▼ Ẩn hướng dẫn cấu hình Token' : '▶ 💡 Hướng dẫn lấy Token Google Drive' }}</span>
               <span class="text-[10px] text-amber-300/90 font-normal">(Cách 1: Lấy key tạm | Cách 2: Lấy key vĩnh viễn)</span>
             </button>
@@ -2061,7 +2072,7 @@ onUnmounted(() => {
                     <ul class="list-disc list-inside pl-4 text-gray-400 space-y-0.5 mt-0.5">
                       <li>Dán <code class="text-emerald-300">Refresh token</code> vào ô <b>số 2</b> ở trên.</li>
                       <li><strong>Mục "Cài đặt OAuth Client riêng":</strong> BẮT BUỘC ĐỂ TRỐNG (nếu đang có chữ, bấm nút <i>🧹 Xóa Client ID &amp; Secret</i>). Không điền <code>oauth2.googleapis.com</code> hay Client ID của Playground vào ô này.</li>
-                      <li>Bấm <b class="text-emerald-400">⚡ Cấp Mới Access Token</b> rồi bấm <b class="text-sky-400">💾 Lưu Cài Đặt Đồng Bộ</b>.</li>
+                      <li>Bấm <b class="text-emerald-400">⚡ Cấp Mới Access token</b> rồi bấm <b class="text-sky-400">💾 Lưu Cài Đặt Đồng Bộ</b>.</li>
                     </ul>
                   </li>
                 </ol>
@@ -2077,7 +2088,7 @@ onUnmounted(() => {
                     <strong>Tạo OAuth Credentials trên Google Cloud:</strong> Vào <a href="https://console.cloud.google.com/" target="_blank" class="text-sky-400 underline font-semibold">Google Cloud Console</a> ➜ Tạo Project mới (hoặc chọn project có sẵn) ➜ Vào <b>APIs &amp; Services &gt; Library</b> ➜ Tìm và bật <b>Google Drive API</b>.
                   </li>
                   <li>
-                    <strong>Cấu hình màn hình đồng ý:</strong> Vào <b>OAuth consent screen</b> ➜ Chọn User Type là <i>External</i> ➜ Điền Tên App &amp; Email ➜ Tại mục Publishing status bấm <b>Publish App</b> (chuyển sang trạng thái <i>In production</i> để token không bị giới hạn 7 ngày).
+                    <strong>Cấu hình màn hình đồng ý:</strong> Vào <b>OAuth consent screen</b> ➜ Chọn User Loại là <i>External</i> ➜ Điền Tên App &amp; Email ➜ Tại mục Publishing status bấm <b>Publish App</b> (chuyển sang trạng thái <i>In production</i> để token không bị giới hạn 7 ngày).
                   </li>
                   <li>
                     <strong>Tạo Client ID:</strong> Vào <b>Credentials &gt; + Create Credentials &gt; OAuth client ID</b>:
@@ -2101,7 +2112,7 @@ onUnmounted(() => {
                     <ul class="list-disc list-inside pl-4 text-gray-400 space-y-0.5 mt-0.5">
                       <li>Dán <code class="text-emerald-300">Refresh token</code> vào ô <b>số 2</b> ở trên.</li>
                       <li>Mở mục <b>"▶ ⚙️ Cài đặt OAuth Client riêng"</b> ở trên ➜ Dán đúng cặp <b>Client ID</b> và <b>Client Secret</b> của bạn vào (<i>Lưu ý: Không nhập oauth2.googleapis.com vào ô Client ID</i>).</li>
-                      <li>Bấm <b class="text-emerald-400">⚡ Cấp Mới Access Token</b> rồi bấm <b class="text-sky-400">💾 Lưu Cài Đặt Đồng Bộ</b>.</li>
+                      <li>Bấm <b class="text-emerald-400">⚡ Cấp Mới Access token</b> rồi bấm <b class="text-sky-400">💾 Lưu Cài Đặt Đồng Bộ</b>.</li>
                     </ul>
                   </li>
                 </ol>
@@ -2151,7 +2162,7 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <div class="pro-terminal max-h-64 overflow-y-auto font-mono text-[11px] p-3 rounded-lg bg-[#07090e] border border-white/5 space-y-1">
+          <div class="pro-terminal max-h-64 overflow-y-auto font-mono text-[11px] p-3 rounded-lg bg-[var(--bg-surface)] border border-white/5 space-y-1">
             <div v-if="!gdriveConfig.last_log || gdriveConfig.last_log.length === 0" class="text-gray-500 italic">
               Chưa có nhật ký đồng bộ. Bấm 'Đồng Bộ Ngay' để bắt đầu.
             </div>

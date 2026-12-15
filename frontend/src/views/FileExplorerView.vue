@@ -2,6 +2,7 @@
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { apiRequest } from '@/services/api'
 import { useUiPreferences } from '@/composables/useUiPreferences'
+import { confirmAction } from '@/composables/useConfirm'
 
 const { t } = useUiPreferences()
 
@@ -162,6 +163,15 @@ async function openEntry(entry: ExplorerEntry) {
 }
 
 async function openEditor(path: string) {
+  if (editingFile.value && editingFile.value.content !== editingFile.value.originalContent) {
+    const confirmed = await confirmAction({
+      title: 'Bỏ thay đổi chưa lưu?',
+      message: `Tệp "${editingFile.value.path}" đang có thay đổi chưa lưu. Mở tệp khác sẽ bỏ các thay đổi này.`,
+      confirmLabel: 'Bỏ thay đổi',
+      danger: true,
+    })
+    if (!confirmed) return
+  }
   loading.value = true
   errorMsg.value = null
   try {
@@ -217,14 +227,18 @@ async function saveCurrentFile() {
   }
 }
 
-function closeEditor() {
+async function closeEditor() {
   if (
     editingFile.value &&
     editingFile.value.content !== editingFile.value.originalContent
   ) {
-    if (!confirm('Tệp có thay đổi chưa lưu. Bạn có chắc muốn đóng?')) {
-      return
-    }
+    const confirmed = await confirmAction({
+      title: 'Đóng tệp chưa lưu',
+      message: 'Tệp có thay đổi chưa lưu. Bạn có chắc muốn đóng?',
+      confirmLabel: 'Đóng và bỏ thay đổi',
+      danger: true,
+    })
+    if (!confirmed) return
   }
   editingFile.value = null
 }
@@ -257,9 +271,13 @@ async function createNewItem() {
 
 async function deleteItem(entry: ExplorerEntry) {
   const label = entry.is_dir ? 'thư mục' : 'tệp'
-  if (!confirm(`Bạn có chắc chắn muốn XÓA vĩnh viễn ${label} "${entry.name}"?`)) {
-    return
-  }
+  const confirmed = await confirmAction({
+    title: 'Xóa vĩnh viễn',
+    message: `Bạn có chắc chắn muốn XÓA vĩnh viễn ${label} "${entry.name}"? Thao tác này không thể hoàn tác.`,
+    confirmLabel: 'Xóa vĩnh viễn',
+    danger: true,
+  })
+  if (!confirmed) return
   loading.value = true
   errorMsg.value = null
   try {
@@ -300,15 +318,15 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="h-full w-full overflow-y-auto p-3 space-y-3 bg-[#080b11]">
+  <div class="view-shell h-full w-full overflow-y-auto p-3 space-y-3 bg-[var(--bg-base)]">
     <!-- Floating Toast Notifications (Never shift layout) -->
-    <div v-if="errorMsg" class="r3p-toast r3p-toast-error">
+    <div v-if="errorMsg" class="r3p-toast r3p-toast-error" role="status" aria-live="polite">
       <div class="flex items-start justify-between gap-3">
         <span class="r3p-toast-text">⚠️ {{ errorMsg }}</span>
         <button type="button" class="text-rose-300 hover:text-white shrink-0 font-bold" @click="errorMsg = null">✕</button>
       </div>
     </div>
-    <div v-else-if="successMsg" class="r3p-toast r3p-toast-success">
+    <div v-else-if="successMsg" class="r3p-toast r3p-toast-success" role="status" aria-live="polite">
       <div class="flex items-start justify-between gap-3">
         <span class="r3p-toast-text">✅ {{ successMsg }}</span>
         <button type="button" class="text-emerald-300 hover:text-white shrink-0 font-bold" @click="successMsg = null">✕</button>
@@ -377,8 +395,7 @@ onUnmounted(() => {
           v-model="searchQuery"
           type="text"
           placeholder="Lọc tệp..."
-          class="pro-input py-0.5 text-xs w-32 md:w-40"
-        />
+          class="pro-input py-0.5 text-xs w-32 md:w-40" aria-label="Lọc tệp..." />
         <button
           type="button"
           class="btn-secondary py-0.5 px-2 text-xs flex items-center gap-1 cursor-pointer"
@@ -452,14 +469,13 @@ onUnmounted(() => {
       </div>
 
       <!-- Editor Textarea -->
-      <div class="p-2 bg-[#090d16]">
+      <div class="p-2 bg-[var(--bg-surface)]">
         <textarea
           v-model="editingFile.content"
           rows="18"
-          class="w-full bg-[#070b12] text-emerald-300 mono text-xs p-3 rounded-lg border border-white/10 focus:border-sky-500 focus:outline-none resize-y leading-relaxed"
+          class="w-full bg-[var(--bg-surface)] text-emerald-300 mono text-xs p-3 rounded-lg border border-white/10 focus:border-sky-500 focus:outline-none resize-y leading-relaxed"
           placeholder="Nội dung tệp..."
-          spellcheck="false"
-        ></textarea>
+          spellcheck="false" aria-label="Nội dung tệp..."></textarea>
       </div>
     </div>
 
@@ -577,14 +593,19 @@ onUnmounted(() => {
     <!-- Create File / Folder Modal -->
     <div
       v-if="showCreateModal"
-      class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="create-dialog-title"
+      v-modal="{ onClose: () => (showCreateModal = false) }"
+      @click.self="showCreateModal = false"
     >
-      <div class="pro-card max-w-md w-full border-sky-500/30 p-5 space-y-4">
+      <div class="modal-panel max-w-md p-5 space-y-4">
         <div class="flex items-center justify-between border-b border-white/10 pb-2">
-          <h3 class="text-sm font-bold text-gray-200">
+          <h3 id="create-dialog-title" class="text-sm font-bold text-gray-200">
             {{ createType === 'file' ? 'Tạo Tệp Văn Bản / Script Mới' : 'Tạo Thư Mục Mới' }}
           </h3>
-          <button class="text-gray-400 hover:text-white" @click="showCreateModal = false">✕</button>
+          <button type="button" class="text-gray-400 hover:text-white px-1" aria-label="Đóng hộp thoại" @click="showCreateModal = false">✕</button>
         </div>
 
         <div>
@@ -599,8 +620,7 @@ onUnmounted(() => {
             type="text"
             class="pro-input w-full text-xs"
             placeholder="Nhập tên..."
-            @keyup.enter="createNewItem"
-          />
+            @keyup.enter="createNewItem" aria-label="Tên :" />
         </div>
 
         <div v-if="createType === 'file'">
@@ -608,9 +628,8 @@ onUnmounted(() => {
           <textarea
             v-model="createContent"
             rows="5"
-            class="w-full bg-[#070b12] text-gray-300 mono text-xs p-2 rounded-lg border border-white/10 focus:border-sky-500 focus:outline-none"
-            placeholder="#!/bin/sh..."
-          ></textarea>
+            class="w-full bg-[var(--bg-surface)] text-gray-300 mono text-xs p-2 rounded-lg border border-white/10 focus:border-sky-500 focus:outline-none"
+            placeholder="#!/bin/sh..." aria-label="Nội dung ban đầu (tùy chọn):"></textarea>
         </div>
 
         <div class="flex items-center justify-end gap-2 pt-2">
@@ -629,10 +648,14 @@ onUnmounted(() => {
     <!-- Media Viewer Modal (Images, Streaming Videos, Audio) -->
     <div
       v-if="previewMedia"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-2 sm:p-6"
+      class="modal-backdrop p-2 sm:p-6"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="media-dialog-title"
+      v-modal="{ onClose: closeMediaPreview }"
       @click.self="closeMediaPreview"
     >
-      <div class="bg-[#0b0f19] border border-white/15 rounded-2xl max-w-5xl w-full max-h-[94vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="modal-panel max-w-5xl w-full max-h-[94vh] overflow-hidden">
         <!-- Header -->
         <div class="px-4 py-3 bg-black/40 border-b border-white/10 flex items-center justify-between gap-3 flex-shrink-0">
           <div class="flex items-center gap-2 min-w-0">
@@ -640,7 +663,7 @@ onUnmounted(() => {
               {{ previewMedia.type === 'image' ? '🖼️' : previewMedia.type === 'video' ? '🎬' : '🎵' }}
             </span>
             <div class="min-w-0">
-              <div class="font-bold text-sm text-gray-100 truncate mono">{{ previewMedia.name }}</div>
+              <div id="media-dialog-title" class="font-bold text-sm text-gray-100 truncate mono">{{ previewMedia.name }}</div>
               <div class="text-[11px] text-gray-400 flex items-center gap-2">
                 <span>{{ formatBytes(previewMedia.size) }}</span>
                 <span>•</span>

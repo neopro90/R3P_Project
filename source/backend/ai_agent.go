@@ -455,9 +455,9 @@ func loadAIConfig() AIConfig {
 		APIKey:            "",
 		BaseURL:           "https://generativelanguage.googleapis.com/v1beta/openai",
 		Model:             "gemini-3.1-flash-lite",
-		AutoExecute:       true,
-		AllowExec:         true,
-		TelegramAIEnabled: true,
+		AutoExecute:       false,
+		AllowExec:         false,
+		TelegramAIEnabled: false,
 		AutoRemember:      true,
 		ActiveSessionID:   "default",
 	}
@@ -476,7 +476,6 @@ func loadAIConfig() AIConfig {
 	if def.ActiveSessionID == "" {
 		def.ActiveSessionID = "default"
 	}
-	def.AllowExec = def.AutoExecute
 	def.HasAPIKey = def.APIKey != ""
 	def.APIKeyConfigured = def.APIKey != ""
 	if len(def.APIKey) > 8 {
@@ -1047,12 +1046,52 @@ func executeAIToolBlocks(respText string, allowExec bool) ([]AIToolAction, []AIC
 	return executeAIToolBlocksForChat(respText, allowExec, "")
 }
 
+// aiAutoExecutionAllowed gates LLM-emitted tool blocks with the server-side
+// AutoExecute switch; the per-request execute flag can only add a restriction.
+func aiAutoExecutionAllowed(cfg AIConfig, requestExecute *bool) bool {
+	if !cfg.AutoExecute {
+		return false
+	}
+	return requestExecute == nil || *requestExecute
+}
+
+// aiDirectExecutionAllowed gates direct !cmd / /exec / /sh messages with the
+// server-side AllowExec switch. The request's execute flag follows the
+// AutoExecute checkbox (it gates LLM-emitted tool blocks) and must not disable
+// direct admin commands when AllowExec is enabled.
+func aiDirectExecutionAllowed(cfg AIConfig, _ *bool) bool {
+	return cfg.AllowExec
+}
+
+// applyAIExecutionSettings applies the independent API switches. A nil field
+// leaves the corresponding server setting unchanged.
+func applyAIExecutionSettings(cfg *AIConfig, autoExecute, allowExec *bool) {
+	if autoExecute != nil {
+		cfg.AutoExecute = *autoExecute
+	}
+	if allowExec != nil {
+		cfg.AllowExec = *allowExec
+	}
+}
+
 func executeAIToolBlocksForChat(respText string, allowExec bool, telegramChatID string) ([]AIToolAction, []AICmdLog, []string, string) {
 	var allToolEvents []AIToolAction
 	var allCmdLogs []AICmdLog
 	var cmdOutputs []string
 
-	// 1. Always process <memory_save> blocks
+	// Every tool action (including <memory_save> and <download_url>) is gated
+	// by the effective execution policy. When disabled, only strip the tool
+	// markup from the visible reply.
+	if !allowExec {
+		cleaned := execCmdRegex.ReplaceAllString(respText, "")
+		cleaned = writeFileRegex.ReplaceAllString(cleaned, "")
+		cleaned = uciSetRegex.ReplaceAllString(cleaned, "")
+		cleaned = memorySaveRegex.ReplaceAllString(cleaned, "")
+		cleaned = downloadUrlRegex.ReplaceAllString(cleaned, "")
+		return nil, nil, nil, strings.TrimSpace(cleaned)
+	}
+
+	// 1. Process <memory_save> blocks
 	memMatches := memorySaveRegex.FindAllStringSubmatch(respText, -1)
 	for _, m := range memMatches {
 		fact := strings.TrimSpace(m[1])
@@ -1666,7 +1705,9 @@ func processTelegramAIChat(text, chatID string) string {
 	var allCmdLogs []AICmdLog
 	var finalReply string
 
-	effectiveExec := cfg.AutoExecute && cfg.AllowExec
+	// LLM-emitted tool blocks are controlled by AutoExecute. Direct Telegram
+	// !/exec/sh commands were already handled above under AllowExec.
+	effectiveExec := cfg.AutoExecute
 	for turn := 0; turn < 3; turn++ {
 		respText, err := callLLMAPI(cfg, llmMsgs)
 		if err != nil {
@@ -1785,13 +1826,9 @@ func handleAIConfig(w http.ResponseWriter, r *http.Request) {
 		} else {
 			cfg.Model = defaultModelForProvider(cfg.Provider)
 		}
-		if body.AllowExec != nil {
-			cfg.AutoExecute = *body.AllowExec
-			cfg.AllowExec = *body.AllowExec
-		} else if body.AutoExecute != nil {
-			cfg.AutoExecute = *body.AutoExecute
-			cfg.AllowExec = *body.AutoExecute
-		}
+		// AllowExec (direct !/sh commands) and AutoExecute (LLM-emitted tool
+		// blocks) are independent server-side gates.
+		applyAIExecutionSettings(&cfg, body.AutoExecute, body.AllowExec)
 		if body.TelegramAIEnabled != nil {
 			cfg.TelegramAIEnabled = *body.TelegramAIEnabled
 		}
@@ -2166,16 +2203,16 @@ func handleAIChat(w http.ResponseWriter, r *http.Request) {
 		activeSessID = strings.TrimSpace(body.SessionID)
 	}
 
-	// Server policy is upper bound: request can only restrict execution, never enable it above cfg.AllowExec.
-	effectiveExec := cfg.AutoExecute && cfg.AllowExec
-	if body.Execute != nil && !*body.Execute {
-		effectiveExec = false
-	}
+	// Server policy is the upper bound: the request's legacy execute flag can
+	// only restrict, never enable. Direct !/sh commands follow AllowExec;
+	// LLM-emitted tool blocks follow AutoExecute.
+	autoExec := aiAutoExecutionAllowed(cfg, body.Execute)
+	directExec := aiDirectExecutionAllowed(cfg, body.Execute)
 
 	// Browser-Bridged AI Continuation
 	if strings.TrimSpace(body.BrowserReply) != "" {
 		respText := strings.TrimSpace(body.BrowserReply)
-		allToolEvents, newCmdLogs, cmdOutputs, cleanReply := executeAIToolBlocks(respText, effectiveExec)
+		allToolEvents, newCmdLogs, cmdOutputs, cleanReply := executeAIToolBlocks(respText, autoExec)
 		var allCmdLogs []AICmdLog
 		allCmdLogs = append(allCmdLogs, body.PrevCommands...)
 		allCmdLogs = append(allCmdLogs, newCmdLogs...)
@@ -2251,7 +2288,7 @@ func handleAIChat(w http.ResponseWriter, r *http.Request) {
 
 	// Direct root shell command mode (!cmd, /exec cmd, /sh cmd)
 	if strings.HasPrefix(userMsg, "!") || strings.HasPrefix(userMsg, "/exec ") || strings.HasPrefix(userMsg, "/sh ") {
-		if !effectiveExec {
+		if !directExec {
 			replyMsg := AIChatMessage{
 				Role:      "assistant",
 				Content:   "⛔ Chế độ tự động thực thi lệnh đang tắt. Bật AllowExec trong cấu hình Trợ Lý AI để chạy lệnh trực tiếp.",
@@ -2369,7 +2406,7 @@ func handleAIChat(w http.ResponseWriter, r *http.Request) {
 			finalReply = "❌ Lỗi kết nối AI API: `" + errStr + "`\nHãy kiểm tra lại kết nối Internet của Router và API Key ở khung cài đặt phía trên."
 			break
 		}
-		evts, logs, outputs, cleaned := executeAIToolBlocks(respText, effectiveExec)
+		evts, logs, outputs, cleaned := executeAIToolBlocks(respText, autoExec)
 		allToolEvents = append(allToolEvents, evts...)
 		allCmdLogs = append(allCmdLogs, logs...)
 		finalReply = cleaned

@@ -1,4 +1,4 @@
-# R3P Home Server OS (`v1.1.26` / Rev 26)
+# R3P Home Server OS (`v1.1.37` / Rev 37)
 
 Production embedded OS stack built on **OpenWrt 25.12.5 (ramips/mt7621)** for the **Xiaomi Mi Router 3 Pro (R3P)** (MediaTek MT7621AT 880 MHz Dual-Core MIPS32 LE, 512 MB DDR3 RAM, 256 MB SLC NAND, Dual-Band MT7615N 4x4 Wi-Fi, 1x USB 3.0).
 
@@ -6,7 +6,17 @@ Production embedded OS stack built on **OpenWrt 25.12.5 (ramips/mt7621)** for th
 
 - **Single Static Go Daemon (`r3p-api`, `linux/mipsle` `softfloat`):** Serves the Vue 3 SPA from `/www` and all `/api/v1/*` endpoints over **HTTPS (`:8443`, TLS 1.2+)** with zero Node.js/LuCI runtime overhead on the router, backed by embedded `/etc/r3p/r3p.db` (`bbolt`).
 - **Real-Time Telemetry:** Server-Sent Events (`GET /api/v1/monitor/stream`) stream `/proc` and `/sys` CPU, `/proc/iomem`-aware RAM, load average, temperature, and interface RX/TX counters directly to the browser without polling storms.
-- **Core Modules:** LAN/WAN/PPPoE/WWAN/USBWAN manager, native multi-stream Speedtest (`POST /api/v1/network/speedtest`), MT7615 dual-band Wi-Fi + repeater client, nftables/`fw4` firewall & port forwarder, `dnsmasq` AdBlock shield + real-time DNS stream inspector, native `yt-dlp` / `aria2` downloader with Telegram URL/AI router, NAS Samba4/FTP/USB 3.0 manager, sandboxed File Explorer (`os.OpenRoot`), Google Drive sync, APK/IPK App Store, MQTT/ICMP IoT monitor, preset-allowlisted Plugins & Automation, UCI editor with `.bak` rollback, and SHA-256 + ELF32 MIPSLE verified OTA updates.
+- **Core Modules:** LAN/WAN/PPPoE/WWAN/USBWAN manager, native multi-stream Speedtest (`POST /api/v1/network/speedtest`), MT7615 dual-band Wi-Fi + repeater client, nftables/`fw4` firewall & port forwarder, `dnsmasq` AdBlock shield + real-time DNS stream inspector, native `yt-dlp` / `aria2` downloader with Telegram URL/AI router, NAS Samba4/FTP/USB 3.0 manager, sandboxed File Explorer (`os.OpenRoot`), Google Drive sync, APK/IPK App Store, MQTT/ICMP IoT monitor, preset-allowlisted Plugins & Automation, UCI editor with `.bak` rollback, and Ed25519-signed, SHA-256 + ELF32 MIPSLE verified OTA updates.
+
+## First Boot, Credentials & Release Integrity
+
+- **Management UI:** `https://192.168.2.1:8443` (HTTP port 80 redirects to HTTPS). The first-boot admin login is `root` / `root`. The API accepts that known default only from a local/private address until the admin password is changed from the LAN; change it immediately in **Access → Admin Password** (new passwords require 12–64 characters). Changing the root password revokes existing sessions and does **not** overwrite the independent API token at `/etc/r3p/api-token`.
+- **Wi-Fi:** SSID `r3pminisever`; the WPA2 PSK is randomly generated per device on first boot, so connect by Ethernet for initial provisioning. Retrieve the PSK (and the admin credential reminder) from `/root/r3p-first-boot-credentials.txt` over LAN SSH; the file is mode `0600` and should be deleted after the credentials are saved.
+- **SMB/NAS:** no SMB shares or users are exposed by default (no guest shares, no `force_root`). Create shares and accounts explicitly from the authenticated NAS page.
+- **Backups:** `GET /api/v1/system/backup` returns a genuinely sanitized config archive. `POST /api/v1/system/backup` with `{"passphrase":"..."}` returns an encrypted full backup (`.r3pbak`, AES-256-GCM with PBKDF2-SHA256); restore accepts the same passphrase. Auto-backups can be encrypted and mask the passphrase on read.
+- **AI execution gates (default off):** `allow_exec` and `auto_execute` are independent; LLM-generated tool blocks require `auto_execute`, while direct `!command` execution requires `allow_exec`. Telegram AI is disabled by default.
+- **Remote access:** if the administrator enables a WAN HTTPS rule (the supplied deployment uses port 8443) and a DDNS provider such as DuckDNS, the admin UI is reachable at `https://<ddns-name>:8443`. The generated self-signed certificate includes the configured DDNS name in its SAN. This is an intentional remote-management exposure: use a strong root password, the independent API token, and a trusted ACME certificate or VPN/allowlist where possible. Keep SSH off the WAN and review firewall rules after changes.
+- **OTA:** Remote GitHub bundle, binary and sysupgrade updates require detached Ed25519 signatures (`.sig`) from the release key; sysupgrade also requires its `.sha256` sidecar. The public key is embedded in the daemon. Key generation, signing, storage, backup and rotation are documented in [`docs/RELEASE_SIGNING.md`](docs/RELEASE_SIGNING.md). Manual uploads through the admin API remain admin-trusted (they are validated for format/safety, not signed).
 
 ## Development, Testing & Build
 
@@ -23,11 +33,14 @@ go test -count=1 ./...
 
 # 3. Cross-compile static MIPSLE binary & package OTA update bundle + SHA256
 $env:GOOS='linux'; $env:GOARCH='mipsle'; $env:GOMIPS='softfloat'; $env:CGO_ENABLED='0'
-go build -ldflags="-s -w -X main.Version=v1.1.26 -X main.RevisionStr=26 -X main.BuildDate=$(Get-Date -Format 'yyyy-MM-ddTHH:mm:ssZ')" -trimpath -o d:\R3P_Project\build\artifacts\r3p-api .
+go build -ldflags="-s -w -X main.Version=v1.1.37 -X main.RevisionStr=37 -X main.BuildDate=$(Get-Date -Format 'yyyy-MM-ddTHH:mm:ssZ')" -trimpath -o d:\R3P_Project\build\artifacts\r3p-api .
 python d:\R3P_Project\scripts\package-and-deploy.py
 ```
 
-- Detailed specifications live in [`docs/architecture/SYSTEM_ARCHITECTURE.md`](docs/architecture/SYSTEM_ARCHITECTURE.md), [`docs/architecture/SECURITY_MODEL.md`](docs/architecture/SECURITY_MODEL.md), [`docs/architecture/DATA_MODEL.md`](docs/architecture/DATA_MODEL.md), and [`docs/api/API_SPECIFICATION.md`](docs/api/API_SPECIFICATION.md).
+- CI (`.github/workflows/ci.yml`) runs `go vet`/`go test` and `npm test`/`npm run build` on pushes and pull requests using the repository's Go and Node versions.
+- To cut a release, update `CHANGELOG.md` and commit everything first, then run `.\scripts\upload-github-rev.ps1 -ReleaseCurrent` from a clean tree (omit `-ReleaseCurrent` to bump the revision). The script runs tests, builds, signs the artifacts and pushes; signing requires `build/keys/release.ed25519.key` (use `-SkipSign` only for local testing — routers will refuse GitHub updates from an unsigned release).
+- **Firmware overlay:** `build/files/etc/` (init scripts, UCI config, uci-defaults and version metadata) is required for a clean-clone ImageBuilder build and is intentionally trackable. `build/files/usr/bin/r3p-api` and `build/files/www/` are generated at build time and ignored; `build/files/etc/r3p/version.json` is tracked but regenerated by the release script. `build/web-static` is a tracked compatibility copy kept in sync by the release script. Never put generated binaries, the private signing key or device credentials under `build/files/etc/`.
+- Detailed specifications live in [`docs/architecture/SYSTEM_ARCHITECTURE.md`](docs/architecture/SYSTEM_ARCHITECTURE.md), [`docs/architecture/SECURITY_MODEL.md`](docs/architecture/SECURITY_MODEL.md), [`docs/architecture/DATA_MODEL.md`](docs/architecture/DATA_MODEL.md), [`docs/api/API_SPECIFICATION.md`](docs/api/API_SPECIFICATION.md), and [`docs/RELEASE_SIGNING.md`](docs/RELEASE_SIGNING.md).
 
 ---
 
@@ -42,7 +55,7 @@ OEM Device Homepage URL
 OWrt Forum Topic URL
 Xiaomi
 Mi Router 3 Pro
-25.12.2
+25.12.5
 mi.com
 Discourse: support-for-xiaomi-wifi-r3p-pro
 Edit
@@ -78,7 +91,7 @@ Firmware OpenWrt Install URL
 Firmware OpenWrt Upgrade URL
 Firmware OEM Stock URL
 Mi Router 3 Pro
-25.12.2
+25.12.5
 Factory image
 Sysupgrade image
 
@@ -119,13 +132,13 @@ Logon and find the page where you can upgrade the firmware (look for a big yello
 Install Android “Mi Wi-Fi” app from https://play.google.com/store/apps/details?id=com.xiaomi.router to your phone/tablet (there is also an iOS app)
 Open “Mi Wi-Fi” app (and sign-up) then sign-in to your account. Router will be detected and added to your account (assuming you are connected to the WiFi on the router and the routers WAN port is connected to Internet).
 On a PC, visit https://d.miwifi.com/rom/ssh and sign-in to you account. You will get to a page that should display your router, the root password and a download button. Hit the button to get miwifi_ssh.bin and save the password. (If the redirect download page doesn't work, try with “http:” instead of “https:” and vice versa)
-Grab the “factory” installation image for OpenWrt (“openwrt-ramips-mt7621-xiaomi_mir3p_squashfs-factory.bin”) from openwrt snapshots (see above)
-Make sure your USB drive is formatted with FAT32 and copy miwifi_ssh.bin, and openwrt-ramips-mt7621-xiaomi_mir3p-squashfs-factory.bin to root (not a subfolder) of the USB drive
+Grab the “factory” installation image for OpenWrt (`openwrt-25.12.5-ramips-mt7621-xiaomi_mi-router-3-pro-squashfs-factory.bin`) from the OpenWrt downloads page for the `xiaomi_mi-router-3-pro` profile (see above)
+Make sure your USB drive is formatted with FAT32 and copy miwifi_ssh.bin, and openwrt-25.12.5-ramips-mt7621-xiaomi_mi-router-3-pro-squashfs-factory.bin to root (not a subfolder) of the USB drive
 Cut the power to the router, put the USB drive in the router, press and hold “reset” button (with a paper-clip), power on the router (while holding reset). When the router starts flashing yellow release the reset button. Wait until router has rebooted and you should (finally...) have SSH access.
 Login to the router using SSH (192.168.31.1). Username is “root” and the password is what you got when downloading miwifi_ssh.bin
 In SSH console (note: you should be able to copy-paste all these lines. For safety's sake, copy-paste each line individually.)
 cd /extdisks/sda1 #(can be different if you remove and reinsert the usb stick)
-mv openwrt-ramips-mt7621-xiaomi_mir3p-squashfs-factory.bin factory.bin # give it a shorter name
+mv openwrt-25.12.5-ramips-mt7621-xiaomi_mi-router-3-pro-squashfs-factory.bin factory.bin # give it a shorter name
 nvram set flag_try_sys1_failed=1 
 nvram set flag_try_sys2_failed=0 
 nvram set flag_boot_success=0 
@@ -145,6 +158,8 @@ opkg install luci
 Once luci is installed, you should be able to access the router's web interface.
 
 Reverting from OpenWrt to Stock Xiaomi firmware
+> **Repository note:** the images under `releases/firmware-bin/` are OpenWrt-based project images. `releases/firmware-bin/miwifi.bin` is byte-identical to the OpenWrt squashfs factory image; it is **not** Xiaomi stock firmware and must not be used for stock recovery. Download the genuine Xiaomi stock/developer firmware separately before following the steps below.
+
 If you decide you'd rather go back to using stock Xiaomi firmware (instead of OpenWrt), the process is easy:
 
 Download stock (or preferably developer) firmware from Xiaomi (see link above) and rename it to miwifi.bin
