@@ -112,6 +112,10 @@ func TestSessionRejectsInvalidAndMalformedCredentials(t *testing.T) {
 
 func TestSessionUnavailableWithoutConfiguredToken(t *testing.T) {
 	auth := newAuthenticator("")
+	// On Linux the constructor discovers the host's /etc/shadow and would
+	// enable password login; isolate this test to the "no token and no
+	// password source" state it is meant to exercise.
+	auth.shadowPath = ""
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/session", strings.NewReader(`{"token":"anything"}`))
 	response := httptest.NewRecorder()
 	auth.handleSession(response, request)
