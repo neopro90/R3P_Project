@@ -1,5 +1,5 @@
-d65edbd148b00f9f6e7c74b97f5cdb427c06153a4515ec3f38c6e14ad1a487da  miwifi.bin
-d65edbd148b00f9f6e7c74b97f5cdb427c06153a4515ec3f38c6e14ad1a487da  openwrt-25.12.5-ramips-mt7621-xiaomi_mi-router-3-pro-squashfs-factory.bin
-62dc9fa12169773ada89c8bcc994a58f0ec3427d13b46659813b0cabef45b369  openwrt-25.12.5-ramips-mt7621-xiaomi_mi-router-3-pro-squashfs-sysupgrade.bin
+982e59d7ac9594acaff0876d0c23bcabae078ff96b11aac3104d6fd9f3d3b0ba  miwifi.bin
+982e59d7ac9594acaff0876d0c23bcabae078ff96b11aac3104d6fd9f3d3b0ba  openwrt-25.12.5-ramips-mt7621-xiaomi_mi-router-3-pro-squashfs-factory.bin
+e397a803077266288823fdb661d9fdd24aef93525a5fcf4049e037718710259d  openwrt-25.12.5-ramips-mt7621-xiaomi_mi-router-3-pro-squashfs-sysupgrade.bin
 ad9df94f8e63f34c159481b76067c99c191883565fa89386b71eec404bf08733  R3P-Firmware-PB-Boot.bin
 eba8d764107c51609e92376c741ab42ae42bfe8f9b8cfd75079ef87eef68e77a  R3P-Recovery-Initramfs.bin
