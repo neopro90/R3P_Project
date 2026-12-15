@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 - **Encrypted full backups:** `POST /api/v1/system/backup` with `{"passphrase":"..."}` returns an encrypted `.r3pbak` full backup (AES-256-GCM, PBKDF2-SHA256). Restore accepts a passphrase form field. Auto-backup configuration supports `encrypt` and a masked `passphrase`; auto-backups are encrypted when enabled.
 - **Release signing:** release artifacts are signed with Ed25519 detached `.sig` files. GitHub OTA bundle/binary/sysupgrade downloads require a signature; sysupgrade additionally requires its `.sha256` sidecar. Signing tooling, key generation, key backup/rotation and verification are documented in `docs/RELEASE_SIGNING.md`.
+- **v1.1.37 firmware images:** custom factory and sysupgrade images were rebuilt from the release source with OpenWrt 25.12.5 ImageBuilder (including the APK ABI-tag extraction workaround in `scripts/patch-imagebuilder-apk.sh`). `sysupgrade -T` accepted the sysupgrade image on the target; it was not flashed during this release. The factory image, sysupgrade image and `miwifi.bin` copy in `releases/firmware-bin/` are current; PB-Boot/Recovery remain historical v1.0.0-rc1 images.
 - **CI:** `.github/workflows/ci.yml` runs `go vet`/`go test` and frontend tests/build on pushes and pull requests.
 
 ### Changed

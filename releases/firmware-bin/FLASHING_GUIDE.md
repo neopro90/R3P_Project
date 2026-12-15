@@ -4,9 +4,9 @@
 > Vi xử lý: **MediaTek MT7621AT @ 880MHz (Dual-core 4 threads, mipsle_24kc)**
 > Bộ nhớ: **512MB DDR3 RAM + 256MB SLC NAND Flash**
 > Phiên bản nền: **OpenWrt 25.12.5 (Linux Kernel 6.12.94)**
-> Phiên bản dự án trong repo: **v1.1.37** (tài liệu); các file ảnh trong thư mục này là bản build **v1.0.0-rc1 (2026-11-06)**, chưa phải ảnh v1.1.37.
+> Phiên bản dự án trong repo: **v1.1.37**. Ảnh factory/sysupgrade/miwifi trong thư mục này được build lại cho **v1.1.37 (2026-12-15)**; hai ảnh PB-Boot và Recovery vẫn là bản lịch sử **v1.0.0-rc1 (2026-11-06)**, chưa được rebuild.
 >
-> **CẢNH BÁO:** Flash firmware là thao tác rủi ro. Hãy xác nhận đúng model, đúng bootloader, kiểm tra SHA-256 trước khi flash và chuẩn bị đường cứu hộ (USB stock recovery / UART-TFTP). Các file v1.1.37 phải được build lại và ký theo [`docs/RELEASE_SIGNING.md`](../../docs/RELEASE_SIGNING.md) trước khi phát hành.
+> **CẢNH BÁO:** Flash firmware là thao tác rủi ro. Hãy xác nhận đúng model, đúng bootloader, kiểm tra SHA-256 trước khi flash và chuẩn bị đường cứu hộ (USB stock recovery / UART-TFTP). Các file v1.1.37 đã được build và ký OTA theo [`docs/RELEASE_SIGNING.md`](../../docs/RELEASE_SIGNING.md). Ảnh sysupgrade đã qua `sysupgrade -T` trên thiết bị thử nghiệm, nhưng **chưa được flash** lên thiết bị vận hành trong đợt cập nhật này.
 
 ---
 
@@ -14,13 +14,15 @@
 
 | Tên File .bin | Dung lượng | Mục Đích Sử Dụng | Cách Flash |
 |---|---|---|---|
-| **`openwrt-25.12.5-ramips-mt7621-xiaomi_mi-router-3-pro-squashfs-factory.bin`** | ~14.88 MB | Cài mới từ U-Boot gốc / PB-Boot (nếu đã xác nhận) / qua initramfs | **Không** flash file này từ giao diện **Breed Web UI** (xem Cách 3). Với U-Boot/PB-Boot, chỉ dùng khi quy trình tương ứng đã được xác nhận cho thiết bị. |
-| **`openwrt-25.12.5-ramips-mt7621-xiaomi_mi-router-3-pro-squashfs-sysupgrade.bin`** | ~12.75 MB | Cập nhật hệ thống đang chạy OpenWrt / R3P OS | Chạy lệnh `sysupgrade` hoặc dùng Web UI (xem Cách 1). |
-| **`R3P-Firmware-PB-Boot.bin`** | ~11.75 MB | Ảnh dành riêng cho bootloader **PB-Boot** (third-party) | Chỉ dùng khi thiết bị chắc chắn đang chạy PB-Boot. Không flash lên thiết bị còn U-Boot gốc/Breed. Xem cảnh báo ở Cách 2. |
-| **`R3P-Recovery-Initramfs.bin`** | ~7.69 MB | Cứu hộ khẩn cấp, chạy hoàn toàn trên RAM, không ghi NAND | Boot qua TFTP/Breed/PB-Boot rồi chạy `sysupgrade` từ OpenWrt RAM. |
-| **`miwifi.bin`** | ~14.88 MB | **KHÔNG PHẢI firmware gốc Xiaomi.** File này trùng byte với ảnh factory OpenWrt ở trên. | **Không dùng cho stock recovery.** Muốn về firmware gốc Xiaomi, tải firmware stock/developer chính hãng từ Xiaomi và tự đặt tên `miwifi.bin` trên USB (xem Cách 4). |
+| **`openwrt-25.12.5-ramips-mt7621-xiaomi_mi-router-3-pro-squashfs-factory.bin`** | ~15.63 MB | Cài mới từ U-Boot gốc / PB-Boot (nếu đã xác nhận) / qua initramfs | **Không** flash file này từ giao diện **Breed Web UI** (xem Cách 3). Với U-Boot/PB-Boot, chỉ dùng khi quy trình tương ứng đã được xác nhận cho thiết bị. |
+| **`openwrt-25.12.5-ramips-mt7621-xiaomi_mi-router-3-pro-squashfs-sysupgrade.bin`** | ~13.48 MB | Cập nhật hệ thống đang chạy OpenWrt / R3P OS | Chạy lệnh `sysupgrade` hoặc dùng Web UI (xem Cách 1). |
+| **`R3P-Firmware-PB-Boot.bin`** | ~11.75 MB | Ảnh dành riêng cho bootloader **PB-Boot** (third-party); bản lịch sử v1.0.0-rc1 | Chỉ dùng khi thiết bị chắc chắn đang chạy PB-Boot. Không flash lên thiết bị còn U-Boot gốc/Breed. Xem cảnh báo ở Cách 2. |
+| **`R3P-Recovery-Initramfs.bin`** | ~7.69 MB | Cứu hộ khẩn cấp, chạy hoàn toàn trên RAM, không ghi NAND; bản lịch sử v1.0.0-rc1 | Boot qua TFTP/Breed/PB-Boot rồi chạy `sysupgrade` từ OpenWrt RAM. |
+| **`miwifi.bin`** | ~15.63 MB | **KHÔNG PHẢI firmware gốc Xiaomi.** File này trùng byte với ảnh factory OpenWrt v1.1.37 ở trên. | **Không dùng cho stock recovery.** Muốn về firmware gốc Xiaomi, tải firmware stock/developer chính hãng từ Xiaomi và tự đặt tên `miwifi.bin` trên USB (xem Cách 4). |
 
 Nếu chỉ muốn nâng cấp hệ thống đang chạy, hãy dùng ảnh `sysupgrade` (Cách 1). Không dùng nhiều phương pháp trộn lẫn nếu chưa xác định được bootloader.
+
+> Ảnh `R3P-Firmware-Sysupgrade.bin` ở thư mục gốc repo (artifact OTA qua GitHub) có cùng nội dung với ảnh sysupgrade v1.1.37 ở trên và đi kèm `.sha256` + `.sig`. Ảnh PB-Boot/Recovery cũ không có chữ ký v1.1.37.
 
 ---
 
@@ -30,7 +32,7 @@ Sau khi flash thành công, hệ thống thiết lập:
 - **IP mặc định:** `192.168.2.1/24` (Web/API: `https://192.168.2.1:8443`; HTTP port 80 chuyển hướng sang HTTPS)
 - **SSH:** `ssh root@192.168.2.1`
 - **Tài khoản admin ban đầu:** `root` / `root`. **Chỉ dùng từ LAN/private.** API từ chối mật khẩu mặc định/yếu từ địa chỉ mạng công khai cho đến khi bạn đổi mật khẩu từ LAN. Hãy đổi ngay sau khi đăng nhập lần đầu (mật khẩu mới tối thiểu 12 ký tự). SSH root/root vẫn bật mặc định; hãy đổi mật khẩu root ngay và không mở SSH ra Internet.
-- **Wi-Fi 2.4GHz:** SSID `r3pminisever`; **mật khẩu được tạo ngẫu nhiên riêng cho từng thiết bị**. Vì không có PSK cố định, hãy kết nối router bằng cáp LAN cho lần cấu hình đầu, rồi lấy PSK và thông tin đăng nhập trong file `/root/r3p-first-boot-credentials.txt` (mode `0600`) qua SSH LAN. Lưu thông tin rồi xóa file đó.
+- **Wi-Fi AP:** SSID 2.4GHz `r3pminisever`; **mật khẩu được tạo ngẫu nhiên riêng cho từng thiết bị** và áp dụng cho các AP interface (kể cả AP phụ nếu có). Vì không có PSK cố định, hãy kết nối router bằng cáp LAN cho lần cấu hình đầu, rồi lấy PSK và thông tin đăng nhập trong file `/root/r3p-first-boot-credentials.txt` (mode `0600`) qua SSH LAN. Lưu thông tin rồi xóa file đó.
 - **SMB/NAS:** mặc định không có share, user hay guest SMB nào. Tạo share/user trong giao diện NAS sau khi đăng nhập.
 - **API token:** được sinh tự động lần đầu tại `/etc/r3p/api-token` (và bản sao `/root/r3p-api-token`); không hiển thị trong log/API. Đổi mật khẩu root không làm mất token này. Không chụp/publish token.
 - **Lưu ý:** Router mặc định chặn input WAN, nhưng nếu bạn tự mở port-forward (SSH/Web), hãy đổi mật khẩu trước hoặc dùng VPN. Tài liệu bảo mật chi tiết: [`docs/architecture/SECURITY_MODEL.md`](../../docs/architecture/SECURITY_MODEL.md).

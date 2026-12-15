@@ -9,6 +9,7 @@ This register records the execution of every task in the project in strict accor
 > - `releases/v1.0.0-rc1/` contains BOM, manifest, profiles and checksums only; the v1.0.0-rc1 firmware images are under `releases/firmware-bin/`.
 > - The "13 tabs" figure describes the UI at that time; current releases have additional views.
 > - Several PASS entries record manual spot checks without repeatable logs. Treat them as historical claims and re-run the checks before a release.
+> - v1.1.37 release evidence (source/artifact commits, tests, UI capture, live hardening and residual risks) is recorded in `PROJECT_STATUS.md`, `BUG_REGISTER.md` and `MASTER_CHECKLIST.md`; this register remains a historical log.
 
 ---
 

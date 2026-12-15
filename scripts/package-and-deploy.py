@@ -193,6 +193,12 @@ netstat -tlpn 2>/dev/null | grep r3p-api || true
 
 
 if __name__ == "__main__":
-    build_bundle()
+    # --deploy-only streams the already-built, already-signed release bundle
+    # without rewriting it (and therefore without invalidating its .sig).
+    if "--deploy-only" in sys.argv:
+        if not BUNDLE_PATH.exists():
+            raise FileNotFoundError(f"Missing prebuilt bundle: {BUNDLE_PATH}")
+    else:
+        build_bundle()
     if "--deploy" in sys.argv:
         deploy_to_router()

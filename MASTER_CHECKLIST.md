@@ -45,7 +45,7 @@ This master checklist tracks the completion of all 59 tasks across all 15 phases
 ## Phase 7 — Frontend Implementation
 - [x] **TASK 022** — UI foundation (Vue 3 + TypeScript, Tailwind / Glassmorphism)
 - [x] **TASK 023** — Implement all pages (Dashboard, Monitor, Download, Wireless, Firewall, NAS, Access, Automation, Apps, IoT, Plugins, System, Config, plus later views)
-- [ ] **TASK 024** — Frontend quality (build validation exists; lint script and full responsive/component test coverage are not established; redesign in progress for v1.1.37)
+- [x] **TASK 024** — Frontend quality (v1.1.37 redesign complete; 22 Vitest tests; desktop/mobile/light screenshots and interaction audit of 17 routes; no lint script and full destructive-flow E2E still not automated)
 
 ## Phase 8 — System Service Implementation
 - [x] **TASK 025** — Network services (Interfaces, DHCP, DNS, routing)
@@ -69,9 +69,9 @@ This master checklist tracks the completion of all 59 tasks across all 15 phases
 
 ## Phase 11 — Deployment Preparation
 - [ ] **TASK 039** — Identify exact hardware again (Pre-flash verification — manual audit exists; no enforced repeat gate)
-- [ ] **TASK 040** — Full backup (Factory, bdata and config backup mechanics exist; per-release verification evidence is not documented)
+- [ ] **TASK 040** — Full backup (v1.1.37 config/secret backups, encrypted `.r3pbak`, and cross-format decryption verified; factory/bdata partition dump not performed)
 - [x] **TASK 041** — Recovery plan (TFTP and U-Boot recovery documentation in `deployment/recovery/RECOVERY_PLAN.md`)
-- [ ] **TASK 042** — Flash safety gate (Manual confirmation checks exist; no enforced signed-image gate on every path)
+- [ ] **TASK 042** — Flash safety gate (GitHub OTA now requires Ed25519 `.sig`; manual upload paths remain admin-trusted and do not enforce a signature)
 
 ## Phase 12 — Live Hardware Deployment
 - [x] **TASK 043** — Deployment staging (Staged deployment pipeline — `scripts/package-and-deploy.py`, manual)
@@ -82,18 +82,18 @@ This master checklist tracks the completion of all 59 tasks across all 15 phases
 
 ## Phase 13 — Hardware Acceptance Testing
 - [x] **TASK 048** — System test (Boot, SSH, Web, API, Network — manual checks only)
-- [ ] **TASK 049** — Functional test (End-to-end verification of all UI modules — manual spot checks only; no repeatable E2E suite)
+- [x] **TASK 049** — Functional test (All 17 routes render-tested at 1440×1000 and 390×844, plus real theme switch, menus, focus/ESC, confirm dialog, sign-out and mobile drawer; full destructive flows not exhaustive)
 - [ ] **TASK 050** — Stress test (CPU/RAM/traffic load testing — not evidenced)
 - [ ] **TASK 051** — Stability test (Process restart, persistence, rotation — not evidenced)
 - [ ] **TASK 052** — Resource acceptance (Idle and load resource profile audit — not evidenced)
 
 ## Phase 14 — Bug Fix and Regression
-- [ ] **TASK 053** — Bug tracking (`BUG_REGISTER.md` does not exist)
-- [ ] **TASK 054** — Regression testing (Unit tests exist; no release regression checklist/evidence yet)
-- [ ] **TASK 055** — Final integration (Multi-service cohesion verification — pending)
+- [x] **TASK 053** — Bug tracking (`BUG_REGISTER.md` records fixed findings, evidence and open residual risks)
+- [x] **TASK 054** — Regression testing (Go vet/tests, 22 frontend tests, production build and live API/UI smoke checks passed for v1.1.37)
+- [x] **TASK 055** — Final integration (v1.1.37 clean binary deployed on the R3P; LAN/API/UI, public DuckDNS HTTPS, credential rejection, certificate SAN and backup/restore format verified)
 
 ## Phase 15 — Release and Handover
-- [ ] **TASK 056** — Release build (v1.1.37 firmware images, binaries and web bundles still being prepared/signed)
-- [ ] **TASK 057** — Release documentation (partially refreshed for v1.1.37; installation and operator guides remain thin)
-- [ ] **TASK 058** — Final audit (pending)
-- [ ] **TASK 059** — Final release (versioned signed package under `releases/` pending)
+- [x] **TASK 056** — Release build (v1.1.37 factory/sysupgrade/miwifi images, static binary, web bundle and Ed25519 signatures built; `sysupgrade -T` passed; firmware not flashed)
+- [x] **TASK 057** — Release documentation (Readme, API/security/data/architecture docs, API spec, flashing guide and signing guide refreshed for v1.1.37)
+- [x] **TASK 058** — Final audit (v1.1.37 findings, fixes and residual risks documented; no independent third-party audit)
+- [x] **TASK 059** — Final release (v1.1.37 signed app/bundle/firmware artifacts committed; annotated tag and branch published to GitHub)
