@@ -16,10 +16,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Hass themes are now structurally distinct:** Classic is flat/compact with 6–8px surfaces, Mushroom is frosted glass with 16px cards/pill controls and violet glow, and Neon is a square-cornered green HUD with a grid background, glow borders and monospace headings. Both dark and light modes are covered.
 - **Theme selection:** choosing a style applies its signature accent (Classic blue, Mushroom violet, Neon green) and the appearance menu now shows a visual preview and short description for each style. Accent swatches remain available for manual overrides.
 - **Dashboard shortcuts:** added a compact "Truy cập nhanh" card with links to System, Access, Firewall, AI/Telegram, Downloads and Apps.
+- **v1.1.38 firmware images:** factory and sysupgrade images were rebuilt from source commit `b8c2437` with OpenWrt 25.12.5 ImageBuilder; `sysupgrade -T` accepted the sysupgrade image on the target. PB-Boot/Recovery remain historical v1.0.0-rc1 images. The firmware was not flashed during this app-level rollout.
 
 ### Tests
 - Frontend: `npm test` 22/22 and `npm run build` passed. Theme preference tests now assert the style-signature accent behaviour.
 - Live UI regression: 17 routes captured in the default theme, plus light-mode dashboard/System checks; no H1 truncation.
+- Live app rollout: the signed v1.1.38 bundle was deployed; the device binary and web index hashes match the release artifacts, and the dashboard was checked at 1842×1285 and 1440×1000 with all three themes in dark and light modes.
 
 ## [v1.1.37] - 2026-12-15 (Revision 37)
 

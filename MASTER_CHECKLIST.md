@@ -93,7 +93,7 @@ This master checklist tracks the completion of all 59 tasks across all 15 phases
 - [x] **TASK 055** — Final integration (v1.1.37 clean binary deployed on the R3P; LAN/API/UI, public DuckDNS HTTPS, credential rejection, certificate SAN and backup/restore format verified)
 
 ## Phase 15 — Release and Handover
-- [x] **TASK 056** — Release build (v1.1.37 factory/sysupgrade/miwifi images, static binary, web bundle and Ed25519 signatures built; `sysupgrade -T` passed; firmware not flashed)
-- [x] **TASK 057** — Release documentation (Readme, API/security/data/architecture docs, API spec, flashing guide and signing guide refreshed for v1.1.37)
-- [x] **TASK 058** — Final audit (v1.1.37 findings, fixes and residual risks documented; no independent third-party audit)
-- [x] **TASK 059** — Final release (v1.1.37 signed app/bundle/firmware artifacts committed; annotated tag and branch published to GitHub)
+- [x] **TASK 056** — Release build (v1.1.38 factory/sysupgrade/miwifi images, static binary, web bundle and Ed25519 signatures built; `sysupgrade -T` passed; firmware not flashed)
+- [x] **TASK 057** — Release documentation (Readme, dashboard/themes changelog, flashing guide, project status and bug register refreshed for v1.1.38)
+- [x] **TASK 058** — Final audit (v1.1.38 dashboard/theme findings, fixes and residual risks documented; no independent third-party audit)
+- [x] **TASK 059** — Final release (v1.1.38 signed app/bundle/firmware artifacts committed; annotated tag and branch published to GitHub)

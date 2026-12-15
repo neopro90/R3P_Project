@@ -4,9 +4,9 @@
 > Vi xử lý: **MediaTek MT7621AT @ 880MHz (Dual-core 4 threads, mipsle_24kc)**
 > Bộ nhớ: **512MB DDR3 RAM + 256MB SLC NAND Flash**
 > Phiên bản nền: **OpenWrt 25.12.5 (Linux Kernel 6.12.94)**
-> Phiên bản dự án trong repo: **v1.1.37**. Ảnh factory/sysupgrade/miwifi trong thư mục này được build lại cho **v1.1.37 (2026-12-15)**; hai ảnh PB-Boot và Recovery vẫn là bản lịch sử **v1.0.0-rc1 (2026-11-06)**, chưa được rebuild.
+> Phiên bản dự án trong repo: **v1.1.38**. Ảnh factory/sysupgrade/miwifi trong thư mục này được build lại cho **v1.1.38 (2026-12-15)**; hai ảnh PB-Boot và Recovery vẫn là bản lịch sử **v1.0.0-rc1 (2026-11-06)**, chưa được rebuild.
 >
-> **CẢNH BÁO:** Flash firmware là thao tác rủi ro. Hãy xác nhận đúng model, đúng bootloader, kiểm tra SHA-256 trước khi flash và chuẩn bị đường cứu hộ (USB stock recovery / UART-TFTP). Các file v1.1.37 đã được build và ký OTA theo [`docs/RELEASE_SIGNING.md`](../../docs/RELEASE_SIGNING.md). Ảnh sysupgrade đã qua `sysupgrade -T` trên thiết bị thử nghiệm, nhưng **chưa được flash** lên thiết bị vận hành trong đợt cập nhật này.
+> **CẢNH BÁO:** Flash firmware là thao tác rủi ro. Hãy xác nhận đúng model, đúng bootloader, kiểm tra SHA-256 trước khi flash và chuẩn bị đường cứu hộ (USB stock recovery / UART-TFTP). Các file v1.1.38 đã được build và ký OTA theo [`docs/RELEASE_SIGNING.md`](../../docs/RELEASE_SIGNING.md). Ảnh sysupgrade đã qua `sysupgrade -T` trên thiết bị thử nghiệm, nhưng **chưa được flash** lên thiết bị vận hành trong đợt cập nhật này.
 
 ---
 
@@ -18,11 +18,11 @@
 | **`openwrt-25.12.5-ramips-mt7621-xiaomi_mi-router-3-pro-squashfs-sysupgrade.bin`** | ~13.48 MB | Cập nhật hệ thống đang chạy OpenWrt / R3P OS | Chạy lệnh `sysupgrade` hoặc dùng Web UI (xem Cách 1). |
 | **`R3P-Firmware-PB-Boot.bin`** | ~11.75 MB | Ảnh dành riêng cho bootloader **PB-Boot** (third-party); bản lịch sử v1.0.0-rc1 | Chỉ dùng khi thiết bị chắc chắn đang chạy PB-Boot. Không flash lên thiết bị còn U-Boot gốc/Breed. Xem cảnh báo ở Cách 2. |
 | **`R3P-Recovery-Initramfs.bin`** | ~7.69 MB | Cứu hộ khẩn cấp, chạy hoàn toàn trên RAM, không ghi NAND; bản lịch sử v1.0.0-rc1 | Boot qua TFTP/Breed/PB-Boot rồi chạy `sysupgrade` từ OpenWrt RAM. |
-| **`miwifi.bin`** | ~15.63 MB | **KHÔNG PHẢI firmware gốc Xiaomi.** File này trùng byte với ảnh factory OpenWrt v1.1.37 ở trên. | **Không dùng cho stock recovery.** Muốn về firmware gốc Xiaomi, tải firmware stock/developer chính hãng từ Xiaomi và tự đặt tên `miwifi.bin` trên USB (xem Cách 4). |
+| **`miwifi.bin`** | ~15.63 MB | **KHÔNG PHẢI firmware gốc Xiaomi.** File này trùng byte với ảnh factory OpenWrt v1.1.38 ở trên. | **Không dùng cho stock recovery.** Muốn về firmware gốc Xiaomi, tải firmware stock/developer chính hãng từ Xiaomi và tự đặt tên `miwifi.bin` trên USB (xem Cách 4). |
 
 Nếu chỉ muốn nâng cấp hệ thống đang chạy, hãy dùng ảnh `sysupgrade` (Cách 1). Không dùng nhiều phương pháp trộn lẫn nếu chưa xác định được bootloader.
 
-> Ảnh `R3P-Firmware-Sysupgrade.bin` ở thư mục gốc repo (artifact OTA qua GitHub) có cùng nội dung với ảnh sysupgrade v1.1.37 ở trên và đi kèm `.sha256` + `.sig`. Ảnh PB-Boot/Recovery cũ không có chữ ký v1.1.37.
+> Ảnh `R3P-Firmware-Sysupgrade.bin` ở thư mục gốc repo (artifact OTA qua GitHub) có cùng nội dung với ảnh sysupgrade v1.1.38 ở trên và đi kèm `.sha256` + `.sig`. Ảnh PB-Boot/Recovery cũ không có chữ ký v1.1.38.
 
 ---
 
@@ -129,4 +129,4 @@ Từ **v1.1.37**, các cập nhật GitHub OTA (bundle/binary/sysupgrade) yêu c
 - Không tắt nguồn trong khi đang ghi NAND.
 - Luôn giữ bản sao `factory.bin` / `bdata.bin` của đúng thiết bị ở nơi an toàn; không công khai chúng.
 - Sau khi flash, kiểm tra: IP/SSH/HTTPS, `sysupgrade -T` (nếu còn OpenWrt), phiên bản trong `/etc/r3p/version.json`, đăng nhập mặc định đã bị thay hay chưa, Wi-Fi PSK lấy từ file first-boot, và các cổng WAN không mở ngoài ý muốn.
-- Với firmware v1.1.37, kiểm tra thêm chữ ký artifacts và xác nhận đúng khóa công khai trước khi phát hành/OTA.
+- Với firmware v1.1.38, kiểm tra thêm chữ ký artifacts và xác nhận đúng khóa công khai trước khi phát hành/OTA.

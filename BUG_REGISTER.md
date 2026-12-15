@@ -1,7 +1,13 @@
-# R3P v1.1.37 Bug & Risk Register
+# R3P Bug & Risk Register
 
-Release: **v1.1.37 / Rev 37** (source commit `fd49cee`, artifacts commit `588658b`)
-Audit baseline: pre-fix HEAD `75d87a1` (v1.1.36). This is the working register for the v1.1.37 remediation pass; evidence for the initial findings is kept in the local, gitignored audit workspace.
+Current release: **v1.1.38 / Rev 38** (source commit `b8c2437`, artifacts commit `4b89c06`). The v1.1.37 entries below remain part of the security/release baseline.
+Audit baseline: pre-fix HEAD `75d87a1` (v1.1.36). Evidence for the initial findings is kept in the local, gitignored audit workspace.
+
+## Fixed in v1.1.38
+
+| ID | Severity | Area | Finding | Remediation / evidence |
+|---|---|---|---|---|
+| R3P-019 | Medium | UI/UX | The dashboard left a large empty area below the cards on tall desktop screens (e.g. 1842×1285), and the three Hass theme presets were mainly CSS-token variants; the default accent override made them look nearly identical. | Dashboard is now a full-height flex layout with the live log as the growing final row; added quick links and made the clients table show all current leases. Classic/Mushroom/Neon now have structurally different surfaces, radii, backgrounds and typography in both dark/light modes; selecting a style applies its signature accent and the appearance menu shows visual previews. Verified at 1842×1285 and 1440×1000 with six style/mode screenshots and a 17-route capture. |
 
 ## Fixed in v1.1.37
 
