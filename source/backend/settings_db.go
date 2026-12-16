@@ -19,10 +19,11 @@ import (
 const (
 	settingsDBPrimaryPath = "/etc/r3p/r3p.db"
 
-	bucketSettings    = "settings"
-	bucketCollections = "collections"
-	bucketSystemMeta  = "system_meta"
-	bucketAuditLogs   = "audit_logs"
+	bucketSettings      = "settings"
+	bucketCollections   = "collections"
+	bucketSystemMeta    = "system_meta"
+	bucketAuditLogs     = "audit_logs"
+	bucketKnowledgeBase = "knowledge_base"
 )
 
 var (
@@ -131,7 +132,7 @@ func initSettingsDBAt(dbPath string) error {
 	}
 
 	err = db.Update(func(tx *bbolt.Tx) error {
-		for _, b := range []string{bucketSettings, bucketCollections, bucketSystemMeta, bucketAuditLogs} {
+		for _, b := range []string{bucketSettings, bucketCollections, bucketSystemMeta, bucketAuditLogs, bucketKnowledgeBase} {
 			if _, cErr := tx.CreateBucketIfNotExists([]byte(b)); cErr != nil {
 				return cErr
 			}
@@ -430,7 +431,7 @@ func getSettingsDBSummary() SettingsDBSummary {
 				}
 			}
 		}
-		for _, bName := range []string{bucketSettings, bucketCollections, bucketSystemMeta, bucketAuditLogs} {
+		for _, bName := range []string{bucketSettings, bucketCollections, bucketSystemMeta, bucketAuditLogs, bucketKnowledgeBase} {
 			bkt := tx.Bucket([]byte(bName))
 			if bkt == nil {
 				summary.Buckets[bName] = 0

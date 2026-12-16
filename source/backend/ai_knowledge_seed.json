@@ -1,0 +1,767 @@
+{
+  "schema_version": 1,
+  "project_version": "v1.1.38",
+  "content_hash": "4e3e60cb52ffe300",
+  "entry_count": 45,
+  "entries": [
+    {
+      "id": "project-overview",
+      "category": "architecture",
+      "title": "Tổng quan dự án R3P Home Server OS",
+      "path": "PROJECT_STATUS.md",
+      "tags": [
+        "r3p",
+        "overview",
+        "architecture",
+        "openwrt",
+        "version",
+        "go",
+        "vue",
+        "mipsle"
+      ],
+      "summary": "R3P Home Server OS (v1.1.38 / Rev 38) chạy trên Xiaomi Mi Router 3 Pro (mir3p, MT7621AT, 512MB RAM, 256MB NAND, USB 3.0 /mnt/sda1), gồm backend Go tĩnh /usr/bin/r3p-api và frontend Vue 3 SPA tại /www/.",
+      "details": "- Phiên bản: v1.1.38 (Rev 38), OpenWrt 25.12.5, Linux Kernel 6.12.94, kiến trúc mipsle_24kc.\n- Backend daemon: /usr/bin/r3p-api (Go modular monolith, HTTP :80 redirect -> HTTPS :8443, service /etc/init.d/r3p-api).\n- Frontend SPA: Vue 3.5 + TypeScript + Pinia + Tailwind CSS v4 tại /www/, giao tiếp /api/v1/* + SSE /api/v1/monitor/stream.\n- Kho cấu hình ACID: /etc/r3p/r3p.db (bbolt, mode 0600). Không mở trực tiếp bằng cat/sed.\n- Lưu trữ ngoài USB 3.0: /mnt/sda1 (~458GB). Thư mục tải xuống thường dùng /mnt/sda1/Share/Downloads hoặc /mnt/sda1/downloads.\n- Công cụ hệ thống OpenWrt trên router: BusyBox ash (/bin/sh), apk (KHÔNG dùng opkg), fw4/nftables, dnsmasq, dropbear, curl, yt-dlp, tar, gzip, find, stat, du, python3.\n- Công cụ KHÔNG cài sẵn trên router: shuf, zip, unzip, split, ffmpeg, ffprobe, aria2c, sort -R, sort -h. Phải dùng thẻ công cụ Go native thay vì shell!"
+    },
+    {
+      "id": "hardware-flash-layout",
+      "category": "hardware",
+      "title": "Phần cứng Xiaomi Mi Router 3 Pro (R3P) & Bảng phân vùng NAND Flash",
+      "path": "Hardware.md, Flash Layout.md",
+      "tags": [
+        "hardware",
+        "mt7621",
+        "mt7615",
+        "ram",
+        "nand",
+        "flash",
+        "mtd",
+        "ubi",
+        "overlay",
+        "usb",
+        "wifi"
+      ],
+      "summary": "CPU MT7621AT 2 nhân 880MHz (4 luồng), 512MB DDR3 RAM, 256MB SLC NAND (UBI /overlay ~206MB, /rom SquashFS), Wi-Fi MT7615N 4x4 2.4GHz/5GHz, 1x USB 3.0 (/mnt/sda1).",
+      "details": "Hardware.md:\nArchitecture\tMIPS\nVendor\tMediatek\nBootloader\tU-Boot\nSystem-On-Chip\tRalink MT7621A - MIPS 1004Kc\nCPU/Speed\t2x 880MHz\nFlash-Chip\tESMT F59L2G81A or Micron MT29F2G08ABAEA (see Notes)\nFlash size\t256 MiB SLC NAND\nRAM\t512 MiB DDR3\nWireless 1\tMediatek 7615N 4×4:4, b/g/n 2.4GHz\nWireless 2\tMediatek 7615N 4×4:4, a/n/ac 5GHz\nEthernet\t3x LAN + WAN 10/100/1000 Mbit/s w/ vlan support\nUSB\t1x 3.0\nSerial\tYes\nJTAG\tEXAMPLE Not populated\n\nFlash Layout.md:\nXiaomi Mi Router 3 Pro flash layout\nLayer0\traw NAND flash memory chip 256 MiB\nLayer1\tmtd0 All 256MiB\nLayer2\tmtd1 Bootloader 256 KiB\tmtd2 Config 256 KiB\tmtd3 Bdata 256 KiB\tmtd4 Factory 256 KiB\tmtd5 crash 256 KiB\tmtd6 crash_syslog 512 KiB\tmtd7 reserved0 256 KiB\tmtd8 kernel0 4 MiB\tmtd9 kernel1 4 MiB\tmtd10 rootfs0 40 MiB\tmtd11 rootfs1 40 MiB\tmtd12 overlay\nmountpoint\t\t\t\t\t\t\t\t\t\t/\nfilesystem\t\t\t\t\t\t\t\t\t\tOverlayFS\nSize in KiB\t256 KiB\t256 KiB\t256 KiB\t256 KiB\t256 KiB\t512 KiB\t256 KiB\t4 MiB\t4 MiB\t40 MiB\t40 MiB\t166 MiB\nName\tBootloader\tConfig\tBdata\tFactory\tcrash\tcrash_syslog\treserved0\tkernel0\tkernel1\trootfs0\trootfs1\tOverlay\nmountpoint\tnone\tnone\tnone\tnone\tnone\tnone\tnone\tnone\tnone\t/rom\t/rom\t/overlay\nfilesystem\tnone\tnone\tnone\tnone\tnone\tnone\tnone\tnone\tnone\tSquashFS\tSquashFS\tUBIFS\n\nLưu ý vận hành: /tmp nằm trên RAM tmpfs (~216MB) nên dùng cho file tạm/nén; tránh ghi log hoặc file tạm lớn vào /overlay NAND."
+    },
+    {
+      "id": "database-r3p-bbolt",
+      "category": "storage_db",
+      "title": "Cơ sở dữ liệu nhúng /etc/r3p/r3p.db (bbolt) & Cấu trúc Buckets",
+      "path": "source/backend/settings_db.go",
+      "tags": [
+        "database",
+        "bbolt",
+        "r3p.db",
+        "buckets",
+        "settings",
+        "collections",
+        "system_meta",
+        "audit_logs",
+        "knowledge_base",
+        "migration"
+      ],
+      "summary": "Toàn bộ cấu hình, bộ nhớ AI, phiên chat, hàng đợi tải, chia sẻ SMB và tri thức mã nguồn lưu trong bbolt DB /etc/r3p/r3p.db.",
+      "details": "Buckets: settings, collections, system_meta, audit_logs, knowledge_base\n\nCác key di trú & quản lý:\n- bucketSettings/adblock (legacy /etc/r3p/adblock.json)\n- bucketSettings/ai_config (legacy /etc/r3p/ai_config.json)\n- bucketCollections/ai_memory (legacy /etc/r3p/ai_memory.json)\n- bucketCollections/ai_sessions (legacy /etc/r3p/ai_sessions.json)\n- bucketCollections/ai_quick_commands (legacy /etc/r3p/quick_commands.json)\n- bucketCollections/app_repos (legacy /etc/r3p/app_repos.json)\n- bucketSettings/autobackup (legacy /etc/r3p/autobackup.json)\n- bucketSettings/ddns (legacy /etc/r3p/ddns.json)\n- bucketCollections/downloads_state (legacy /etc/r3p/downloads_state.json)\n- bucketSettings/downloader (legacy /etc/r3p/downloader.json)\n- bucketCollections/downloader_queue (legacy /etc/r3p/downloader-queue.json)\n- bucketCollections/downloader_schedules (legacy /etc/r3p/downloader-schedules.json)\n- bucketSettings/ftp_config (legacy /etc/r3p/ftp_config.json)\n- bucketSettings/gdrive_sync (legacy /etc/r3p/gdrive_sync.json)\n- bucketCollections/iot_devices (legacy /etc/r3p/iot_devices.json)\n- bucketSettings/iot_broker (legacy /etc/r3p/iot_broker.json)\n- bucketCollections/plugins (legacy /etc/r3p/plugins.json)\n- bucketCollections/saved_wifi (legacy /etc/r3p/saved-wifi.json)\n- bucketCollections/shares (legacy /etc/r3p/shares.json)\n- bucketSettings/telegram (legacy /etc/r3p/telegram.json)\n- bucketSettings/version (legacy /etc/r3p/version.json)\n- bucketSystemMeta/ai_blueprint (legacy /etc/r3p/SYSTEM_BLUEPRINT.md)\n\nNgoài ra bucket knowledge_base lưu các mục tri thức mã nguồn R3P (đồng bộ theo content_hash để tránh ghi mòn NAND) và bucket system_meta lưu ai_blueprint, ai_blueprint_rev, kb_hash, schema_version."
+    },
+    {
+      "id": "ai-tools-and-telegram",
+      "category": "architecture",
+      "title": "Bộ công cụ AI Agent, Chỉ mục /mnt/sda1 & Gửi file/media qua Telegram",
+      "path": "source/backend/ai_agent.go, source/backend/ai_storage_index.go, source/backend/telegram_media.go",
+      "tags": [
+        "ai",
+        "agent",
+        "telegram",
+        "sendPhoto",
+        "sendVideo",
+        "sendDocument",
+        "sendMediaGroup",
+        "zip",
+        "tar.gz",
+        "split",
+        "sda1",
+        "kb_search",
+        "storage"
+      ],
+      "summary": "Agent dùng thẻ XML Go native để tra cứu kho tri thức (<kb_search>), duyệt/tìm kiếm /mnt/sda1 (<storage_list>, <storage_search>), gửi ảnh/video/album/file nén qua Telegram (<telegram_send>, <telegram_send_album>, <telegram_send_archive>, <telegram_split_send>).",
+      "details": "- <kb_search query=\"...\" category=\"...\" />: Tra cứu kho tri thức mã nguồn R3P trong bbolt.\n- <storage_list path=\"/mnt/sda1/...\" type=\"all|image|video|audio|archive|document\" sort=\"newest|oldest|largest|smallest|name|random\" limit=\"20\" recursive=\"false\" />: Liệt kê thư mục/file từ chỉ mục động /mnt/sda1.\n- <storage_search query=\"...\" path=\"/mnt/sda1\" type=\"...\" sort=\"...\" limit=\"20\" />: Tìm kiếm file/thư mục không phân biệt hoa thường/dấu tiếng Việt.\n- <telegram_send path=\"...\" mode=\"auto|photo|video|audio|document\" type=\"image|video|all\" random=\"N\" latest=\"N\" caption=\"...\" />: Gửi 1 file hoặc chọn ngẫu nhiên/mới nhất N file từ thư mục qua Telegram (streaming multipart, tự chọn sendPhoto/sendVideo/sendAudio/sendDocument/sendMediaGroup).\n- <telegram_send_album path=\"...\" type=\"image|video\" random=\"N\" latest=\"N\" caption=\"...\" />: Gửi album nhiều ảnh/video qua sendMediaGroup (tối đa 10 mục/album).\n- <telegram_send_archive path=\"...\" format=\"zip|tar.gz\" name=\"...\" caption=\"...\" />: Nén thư mục hoặc nhiều file bằng Go stdlib (không cần lệnh zip) và gửi qua Telegram nếu < 50MB.\n- <telegram_split_send path=\"...\" part_mb=\"45\" />: Chỉ dùng khi người dùng YÊU CẦU RÕ chia nhỏ file > 50MB thành từng phần ~45MB (streaming io.SectionReader, không tốn bộ nhớ tạm).\n- Giới hạn Telegram Bot API: ảnh sendPhoto tối đa 10MB (tự chuyển sendDocument nếu 10-50MB), file đơn tối đa 50MB. File > 50MB sẽ báo dung lượng + link tải R3P (/api/v1/explorer/raw?path=...).\n- Phạm vi bảo mật: chỉ cho gửi file từ /mnt/sda1, /overlay/downloads, /tmp; chặn symlink thoát ra ngoài và chặn tuyệt đối file hệ thống/nhạy cảm."
+    },
+    {
+      "id": "api-routes-system_auth_ota",
+      "category": "api_routes",
+      "title": "REST API: Hệ thống, Xác thực, OTA Firmware, Backup & SSE",
+      "path": "source/backend/main.go",
+      "tags": [
+        "api",
+        "rest",
+        "endpoint",
+        "http",
+        "system_auth_ota",
+        "system",
+        "auth",
+        "ota"
+      ],
+      "summary": "Danh sách 25 endpoint REST API nhóm system_auth_ota đăng ký trong source/backend/main.go.",
+      "details": "GET /api/v1/health -> handleHealth\nGET,POST,DELETE /api/v1/auth/session -> auth.handleSession\nGET /api/v1/system -> handleSystem\nGET /api/v1/system/ping -> handleSystemPing\nGET /api/v1/system/nslookup -> handleSystemNslookup\nGET,POST /api/v1/system/backup -> handleSystemBackup\nGET,POST /api/v1/system/autobackup -> handleSystemAutoBackup\nPOST /api/v1/system/autobackup/run -> handleSystemAutoBackupRun\nGET,DELETE /api/v1/system/autobackup/file -> handleSystemAutoBackupFile\nPOST /api/v1/system/restore -> handleSystemRestore\nPOST /api/v1/system/reboot -> handleSystemReboot\nPUT /api/v1/system/settings -> handleSystemSettings\nPOST /api/v1/system/drop-caches -> handleSystemDropCaches\nGET /api/v1/system/firmware/status -> handleFirmwareStatus\nPUT /api/v1/system/firmware/config -> handleFirmwareConfigPut\nGET,POST /api/v1/system/db -> handleSystemDB\nGET,PUT,POST /api/v1/ui/preferences -> handleUIPreferences\nGET /api/v1/system/firmware/github-check -> handleFirmwareGitHubCheck\nPOST /api/v1/system/firmware/github-update -> handleFirmwareGitHubUpdate\nPOST /api/v1/system/firmware/upload -> handleFirmwareManualUpload\nPOST /api/v1/system/firmware/apply -> handleFirmwareApply\nGET /api/v1/memory -> handleMemory\nGET,POST,DELETE /api/v1/ai/memory -> handleAIMemory\nPOST,DELETE /api/v1/system/logs/clear -> handleSystemLogsClear\nGET /api/v1/monitor/stream -> handleMonitorStream"
+    },
+    {
+      "id": "api-routes-network_wifi_firewall_adblock",
+      "category": "api_routes",
+      "title": "REST API: Mạng, Wi-Fi, Tường lửa, AdBlock & Access/DDNS",
+      "path": "source/backend/main.go",
+      "tags": [
+        "api",
+        "rest",
+        "endpoint",
+        "http",
+        "network_wifi_firewall_adblock",
+        "network",
+        "wifi",
+        "firewall",
+        "adblock"
+      ],
+      "summary": "Danh sách 30 endpoint REST API nhóm network_wifi_firewall_adblock đăng ký trong source/backend/main.go.",
+      "details": "GET /api/v1/network -> handleNetwork\nGET /api/v1/network/details -> handleNetworkDetails\nGET /api/v1/network/internet -> handleInternetStatus\nGET,PUT /api/v1/network/interfaces-config -> handleNetworkInterfacesConfig\nPOST /api/v1/network/interfaces-config/action -> handleNetworkInterfaceAction\nGET /api/v1/adblock -> handleAdblockGet\nPUT /api/v1/adblock/config -> handleAdblockConfigPut\nPOST /api/v1/adblock/update -> handleAdblockUpdateNow\nPOST,PATCH,DELETE /api/v1/adblock/lists -> handleAdblockLists\nPOST,DELETE /api/v1/adblock/domains -> handleAdblockDomains\nPOST /api/v1/adblock/test -> handleAdblockTestDomain\nGET,PUT /api/v1/wireless -> handleWirelessFull\nPOST /api/v1/wireless/restart -> handleWirelessRestart\nGET /api/v1/wireless/scan -> handleWirelessScan\nGET,POST,DELETE /api/v1/wireless/client -> handleWirelessClient\nGET /api/v1/wireless/saved -> handleWirelessSaved\nPOST /api/v1/wireless/saved/forget -> handleWirelessSavedForget\nPOST /api/v1/wireless/saved/connect -> handleWirelessSavedConnect\nGET,POST,DELETE /api/v1/adblock/streams -> handleAdblockStreams\nGET /api/v1/firewall -> handleFirewallGet\nPOST,PATCH,DELETE /api/v1/firewall/redirect -> handleFirewallRedirect\nPOST,PATCH,DELETE /api/v1/firewall/rule -> handleFirewallRule\nPOST /api/v1/network/speedtest -> handleInterfaceSpeedtest\nGET /api/v1/access -> handleAccessGet\nPUT /api/v1/access/ssh -> handleAccessSSH\nPUT /api/v1/access/dhcp -> handleAccessDHCP\nPOST,DELETE /api/v1/access/static-lease -> handleAccessStaticLease\nPOST /api/v1/access/password -> handleAccessPassword\nGET,PUT /api/v1/access/ddns -> handleAccessDDNS\nPOST /api/v1/access/ddns/update -> handleAccessDDNSUpdate"
+    },
+    {
+      "id": "api-routes-ai_explorer_nas_usb",
+      "category": "api_routes",
+      "title": "REST API: AI Agent, File Explorer, USB 3.0 & NAS/SMB",
+      "path": "source/backend/main.go",
+      "tags": [
+        "api",
+        "rest",
+        "endpoint",
+        "http",
+        "ai_explorer_nas_usb",
+        "ai",
+        "explorer",
+        "nas",
+        "usb"
+      ],
+      "summary": "Danh sách 37 endpoint REST API nhóm ai_explorer_nas_usb đăng ký trong source/backend/main.go.",
+      "details": "GET /api/v1/usb/status -> handleUSBStatus\nGET /api/v1/usb/disks -> handleUSBStatus\nPOST /api/v1/usb/mount -> handleUSBMount\nPOST /api/v1/usb/format -> handleUSBFormat\nPOST /api/v1/usb/benchmark -> handleUSBBenchmark\nGET,PUT /api/v1/ai/config -> handleAIConfig\nPOST,DELETE /api/v1/ai/chat -> handleAIChat\nGET,POST,PUT,DELETE /api/v1/ai/sessions -> handleAISessions\nGET,PUT /api/v1/ai/blueprint -> handleAIBlueprint\nGET,PUT,POST,DELETE /api/v1/ai/quick-commands -> handleAIQuickCommands\nGET /api/v1/ai/knowledge -> handleAIKnowledge\nGET /api/v1/ai/storage-index -> handleAIStorageIndex\nGET /api/v1/explorer/list -> handleExplorerList\nGET /api/v1/explorer/read -> handleExplorerRead\nGET /api/v1/explorer/raw -> handleExplorerRaw\nPOST /api/v1/explorer/write -> handleExplorerWrite\nPOST /api/v1/explorer/create -> handleExplorerCreate\nDELETE /api/v1/explorer/delete -> handleExplorerDelete\nGET /api/v1/nas -> handleNASOverview\nPOST /api/v1/nas/mkdir -> handleNASMkdir\nPOST /api/v1/nas/upload -> handleNASUpload\nDELETE /api/v1/nas/file -> handleNASDeleteFile\nGET /api/v1/nas/download -> handleNASDownloadFile\nPOST,PUT,DELETE /api/v1/nas/shares -> handleNASShares\nGET,PUT /api/v1/nas/services -> handleNASServices\nPUT /api/v1/nas/services/samba -> handleNASServices\nPUT /api/v1/nas/services/ftp -> handleNASServices\nGET,POST,DELETE /api/v1/nas/users -> handleNASUsers\nGET,POST,PUT /api/v1/nas/gdrive-sync -> handleGDriveSync\nPOST /api/v1/nas/gdrive-sync/run -> handleGDriveSyncRun\nPOST /api/v1/nas/gdrive-sync/refresh -> handleGDriveSyncRefresh\nPOST /api/v1/nas/gdrive-sync/clear-log -> handleGDriveSyncClearLog\nGET,POST /api/v1/usb/standby -> handleUSBStandby\nGET /api/v1/download/files -> handleDownloadFiles\nGET /api/v1/files -> handleFiles\nGET /api/v1/files/download -> handleFiles\nGET /api/v1/files/preview -> handleFiles"
+    },
+    {
+      "id": "api-routes-downloader_telegram_gdrive",
+      "category": "api_routes",
+      "title": "REST API: Downloader, Telegram Bot & Google Drive Sync",
+      "path": "source/backend/main.go",
+      "tags": [
+        "api",
+        "rest",
+        "endpoint",
+        "http",
+        "downloader_telegram_gdrive",
+        "downloader",
+        "telegram",
+        "gdrive"
+      ],
+      "summary": "Danh sách 18 endpoint REST API nhóm downloader_telegram_gdrive đăng ký trong source/backend/main.go.",
+      "details": "GET /api/v1/download/file -> handleDownloadFileServe\nGET,POST,PUT /api/v1/download/settings -> handleDownloadSettings\nGET,POST,DELETE /api/v1/download/jobs -> handleDownloadJobs\nPOST,DELETE /api/v1/download/jobs/ -> handleDownloadJobItem\nGET,POST /api/v1/download/debug -> handleDownloadDebug\nGET,PUT /api/v1/download/config -> handleDownloadConfig\nGET,PUT,DELETE /api/v1/download/cookies -> handleDownloadCookies\nGET,DELETE /api/v1/download/telegram/log -> handleDownloadTelegramLog\nPOST /api/v1/download/telegram/test -> handleDownloadTelegramTest\nPOST /api/v1/download/telegram/check -> handleDownloadTelegramCheck\nPOST /api/v1/download/telegram/analyze -> handleDownloadTelegramAnalyze\nGET,POST /api/v1/download/schedules -> handleDownloadSchedules\nPOST,DELETE /api/v1/download/schedules/ -> handleDownloadScheduleItem\nGET,POST,PUT /api/v1/downloads -> handleDownloadsUnified\nPOST /api/v1/downloads/action -> handleDownloadsAction\nGET /api/v1/downloads/file -> handleDownloadsFile\nGET,PUT,DELETE /api/v1/telegram -> handleTelegram\nPOST /api/v1/telegram/test -> handleTelegramTest"
+    },
+    {
+      "id": "api-routes-services_apps_iot_sites_config",
+      "category": "api_routes",
+      "title": "REST API: Dịch vụ, Gói APK, IoT, Plugins, Web Sites, Cron & UCI",
+      "path": "source/backend/main.go",
+      "tags": [
+        "api",
+        "rest",
+        "endpoint",
+        "http",
+        "services_apps_iot_sites_config",
+        "services",
+        "apps",
+        "iot",
+        "sites",
+        "config"
+      ],
+      "summary": "Danh sách 23 endpoint REST API nhóm services_apps_iot_sites_config đăng ký trong source/backend/main.go.",
+      "details": "GET /api/v1/clients -> handleClients\nGET /api/v1/storage -> handleStorage\nGET,POST,PATCH,DELETE /api/v1/automation/cron -> handleAutomationCron\nPOST /api/v1/automation/run -> handleAutomationRun\nGET /api/v1/modules -> handleModules\nGET /api/v1/services -> handleServices\nGET /api/v1/services/all -> handleServicesAll\nPOST /api/v1/services/control -> handleServicesControl\nGET /api/v1/packages -> handlePackagesGet\nGET,POST,DELETE /api/v1/packages/repos -> handlePackageRepos\nGET /api/v1/packages/search -> handlePackagesSearch\nPOST /api/v1/packages/update-feeds -> handlePackagesUpdateFeeds\nPOST /api/v1/packages/install -> handlePackagesInstall\nPOST /api/v1/packages/remove -> handlePackagesRemove\nGET,POST,PUT,DELETE /api/v1/iot -> handleIoT\nPOST /api/v1/iot/ping -> handleIoTPing\nGET,POST /api/v1/plugins -> handlePlugins\nGET,POST /api/v1/sites -> handleWebSites\nPUT,PATCH,DELETE /api/v1/sites/ -> handleWebSiteItem\nGET,PUT /api/v1/config -> handleUCIConfig\nGET /api/v1/config/backups -> handleUCIConfigBackups\nPOST /api/v1/config/restore -> handleUCIConfigRestore\nGET,POST,DELETE /api/v1/logs -> handleLogs"
+    },
+    {
+      "id": "backend-adblock",
+      "category": "backend_module",
+      "title": "Backend Module: adblock.go",
+      "path": "source/backend/adblock.go",
+      "tags": [
+        "backend",
+        "go",
+        "adblock",
+        "adblock.go",
+        "adblock"
+      ],
+      "summary": "Chặn quảng cáo DNS qua /tmp/dnsmasq.d/r3p-adblock.conf, tích hợp DNS-over-HTTPS (DoH) forwarder 127.0.0.1:5053, quản lý blocklist/whitelist/SafeSearch và phân tích truy vấn DNS trực tiếp.",
+      "details": "File: source/backend/adblock.go (1494 dòng)\nStructs: AdblockSource, AdblockConfig, AdStreamEvent\nHTTP Handlers: handleAdblockGet, handleAdblockConfigPut, handleAdblockUpdateNow, handleAdblockLists, handleAdblockDomains, handleAdblockTestDomain, handleAdblockStreams\nKey Functions: isDomainWhitelisted, defaultAdblockConfig, loadAdblockConfig, saveAdblockConfig, normalizeDomain, applyAdblockRuntime, fetchAdblockSourceDomains, parseAdblockScheduleHM, initAdblockOnStartup, countActiveAdblockConfDomains, isDomainInAdblockConf, syncAdblockStreamsFromLogs, inspectDomainStream, inspectDomainStreamWithBlock, writeAdblockDnsmasqConfig, validateDoHUpstreamURL, tryAcquireDoHSlot, releaseDoHSlot, ensureDoHForwarderRunning, stopDoHForwarder, forwardDoHPacket\nPaths/Consts: adblockConfigFile=/etc/r3p/adblock.json; adblockHostsFile=/tmp/r3p-adblock.hosts; adblockPersistDir=/overlay/r3p-adblock; adblockDnsmasqCfg=/tmp/dnsmasq.d/r3p-adblock.conf"
+    },
+    {
+      "id": "backend-ai_agent",
+      "category": "backend_module",
+      "title": "Backend Module: ai_agent.go",
+      "path": "source/backend/ai_agent.go",
+      "tags": [
+        "backend",
+        "go",
+        "ai_agent",
+        "ai_agent.go",
+        "ai",
+        "agent"
+      ],
+      "summary": "Root System AI Agent (Web UI + Telegram): quản lý config/sessions/memory/blueprint trong r3p.db, dựng prompt theo ngữ cảnh, gọi LLM API (Gemini/OpenAI/Anthropic/Ollama), thực thi bộ thẻ XML công cụ root và lọc cảnh báo rác.",
+      "details": "File: source/backend/ai_agent.go (3141 dòng)\nStructs: AIConfig, AICmdLog, AIChatMessage, AIToolAction, AIMemoryEntry, AIChatSession, aiTelemetrySnapshot, uciSetDirective, xmlToolCall\nHTTP Handlers: handleAIConfig, handleAIMemory, handleAISessions, handleAIBlueprint, handleAIQuickCommands, handleAIChat\nKey Functions: isLocalAIBaseURL, newAIHTTPClient, validateAIBaseURL, cloneAISessions, invalidateAITelemetryCache, resetAIMemoryCaches, writeSystemBlueprintToStorage, isOutdatedStockBlueprint, ensureSystemBlueprintFile, isBareURLMessage, filterOutBareURLMessages, loadAIConfig, saveAIConfig, loadAIMemories, loadAIMemoriesLocked, saveAIMemoriesLocked, addAIMemoryEntry, defaultWelcomeMessages, loadAISessionsLocked, saveAISessionsLocked, getActiveSessionMessages, truncateSessionText\nPaths/Consts: aiConfigFile=/etc/r3p/ai_config.json; aiSessionsFile=/etc/r3p/ai_sessions.json; aiMemoryFile=/etc/r3p/ai_memory.json; aiQuickCommandsFile=/etc/r3p/quick_commands.json; aiBlueprintFile=/etc/r3p/SYSTEM_BLUEPRINT.md"
+    },
+    {
+      "id": "backend-ai_knowledge",
+      "category": "backend_module",
+      "title": "Backend Module: ai_knowledge.go",
+      "path": "source/backend/ai_knowledge.go",
+      "tags": [
+        "backend",
+        "go",
+        "ai_knowledge",
+        "ai_knowledge.go",
+        "ai",
+        "knowledge"
+      ],
+      "summary": "Kho tri thức mã nguồn R3P (embedded + đồng bộ bbolt bucket knowledge_base trong r3p.db) và công cụ tra cứu <kb_search> + REST API /api/v1/ai/knowledge.",
+      "details": "File: source/backend/ai_knowledge.go (390 dòng)\nStructs: KnowledgeEntry, KnowledgeBundle, KnowledgeSearchHit\nHTTP Handlers: handleAIKnowledge\nKey Functions: foldVietnameseText, tokenizeSearchQuery, ensureAIKnowledgeLoaded, initAIKnowledgeBase, syncKnowledgeBundleToBbolt, loadAllKnowledgeEntries, searchKnowledgeBase, formatKnowledgeSearchForTool, knowledgeBaseCategoriesSummary"
+    },
+    {
+      "id": "backend-ai_storage_index",
+      "category": "backend_module",
+      "title": "Backend Module: ai_storage_index.go",
+      "path": "source/backend/ai_storage_index.go",
+      "tags": [
+        "backend",
+        "go",
+        "ai_storage_index",
+        "ai_storage_index.go",
+        "ai",
+        "storage",
+        "index"
+      ],
+      "summary": "Bộ lập chỉ mục động thư mục /mnt/sda1 lưu cache RAM & USB (không mòn NAND), tự phân loại ảnh/video/audio/nén/tài liệu, giải quyết tên thư mục thông minh và cung cấp tool <storage_list>/<storage_search>.",
+      "details": "File: source/backend/ai_storage_index.go (998 dòng)\nStructs: StorageDirSummary, StorageFileEntry, StorageIndexSnapshot\nHTTP Handlers: handleAIStorageIndex\nKey Functions: invalidateStorageIndexCache, isIgnoredStorageDirName, isIgnoredStorageFileName, classifyStorageFile, normalizeStorageTypeFilter, matchesStorageType, scanStorageIndex, persistStorageIndexSnapshotAsync, getStorageIndexSnapshot, queryMentionsStorage, formatStorageSummaryForPrompt, resolveStorageTarget, minInt, cryptoRandIntn, shuffleStorageFiles, sortStorageFiles, selectStorageFiles, formatStorageListForTool, formatStorageSearchForTool, defaultIfEmpty\nPaths/Consts: storageIndexDefaultRoot=/mnt/sda1"
+    },
+    {
+      "id": "backend-apps_pkg",
+      "category": "backend_module",
+      "title": "Backend Module: apps_pkg.go",
+      "path": "source/backend/apps_pkg.go",
+      "tags": [
+        "backend",
+        "go",
+        "apps_pkg",
+        "apps_pkg.go",
+        "apps",
+        "pkg"
+      ],
+      "summary": "Quản lý gói phần mềm OpenWrt apk (không dùng opkg), kho ứng dụng tùy chỉnh, cài đặt/gỡ bỏ gói và ứng dụng.",
+      "details": "File: source/backend/apps_pkg.go (931 dòng)\nStructs: AppRepoItem, OpenWrtPkgApp\nHTTP Handlers: handlePackageRepos, handlePackagesSearch, handlePackagesUpdateFeeds, handlePackagesInstall, handlePackagesRemove\nKey Functions: isSafePkgName, defaultAppRepos, isValidRepoFeedURL, loadAppRepos, loadAppReposUnlocked, saveAppRepos, saveAppReposUnlocked, parseGitHubOwnerRepo, inspectGitHubRepoPackages, getInstalledPkgSet"
+    },
+    {
+      "id": "backend-aria2",
+      "category": "backend_module",
+      "title": "Backend Module: aria2.go",
+      "path": "source/backend/aria2.go",
+      "tags": [
+        "backend",
+        "go",
+        "aria2",
+        "aria2.go",
+        "aria2"
+      ],
+      "summary": "Tích hợp JSON-RPC tới aria2c để tải file tốc độ cao và quản lý tác vụ tải nền.",
+      "details": "File: source/backend/aria2.go (323 dòng)\nStructs: downloadItem\nKey Functions: parseDownloadURLs, validateTelegramConfig, validateDownloadURL, isPublicDownloadIP, validatePublicDownloadHost, validateResolvedDownloadAddresses, validateDownloadDestination, loadAria2Token, callAria2, queueAria2URL, fetchAria2Downloads\nPaths/Consts: tokenPath=/etc/r3p/aria2-rpc-token"
+    },
+    {
+      "id": "backend-auth",
+      "category": "backend_module",
+      "title": "Backend Module: auth.go",
+      "path": "source/backend/auth.go",
+      "tags": [
+        "backend",
+        "go",
+        "auth",
+        "auth.go",
+        "auth"
+      ],
+      "summary": "Xác thực session cookie r3p_session, kiểm tra /etc/shadow + API token độc lập, giới hạn tốc độ đăng nhập theo IP, chặn mật khẩu yếu mặc định từ mạng ngoài LAN.",
+      "details": "File: source/backend/auth.go (454 dòng)\nStructs: loginAttemptState, authenticator\nHTTP Handlers: handleSession\nKey Functions: defaultShadowPath, newAuthenticator, updateToken, loadAPIToken, middleware, clientRemoteIP, rateLimitRetryAfter, recordLoginFailure, clearLoginFailures, createSession, deleteSession, validSession, removeExpiredSessionsLocked, invalidateAllSessions, isLocalOrPrivateRemoteIP, isWeakRootPassword, sameHostOrigin, sameOriginForRequest\nPaths/Consts: tokenPath=/etc/r3p/api-token"
+    },
+    {
+      "id": "backend-autobackup",
+      "category": "backend_module",
+      "title": "Backend Module: autobackup.go",
+      "path": "source/backend/autobackup.go",
+      "tags": [
+        "backend",
+        "go",
+        "autobackup",
+        "autobackup.go",
+        "autobackup"
+      ],
+      "summary": "Sao lưu tự động định kỳ qua cron vào thư mục lưu trữ (/mnt/sda1/Share/Backups), hỗ trợ mã hóa AES-256-GCM .r3pbak và xoay vòng theo ngày giữ lại.",
+      "details": "File: source/backend/autobackup.go (629 dòng)\nStructs: AutoBackupConfig, BackupFileInfo\nHTTP Handlers: handleSystemAutoBackup, handleSystemAutoBackupRun, handleSystemAutoBackupFile\nKey Functions: getDefaultAutoBackupConfig, loadAutoBackupConfig, saveAutoBackupConfig, isMaskedAutoBackupPassphrase, publicAutoBackupConfig, mergeAutoBackupEncryption, validateAutoBackupTargetDir, syncAutoBackupToCron, executeAutoBackup, executeAutoBackupWithConfig, buildSettingsDBSnapshotTarGz, buildSettingsDBSnapshotTarGzAt, isListableBackupFileName, pruneOldBackups, listExistingBackups\nPaths/Consts: autoBackupFile=/etc/r3p/autobackup.json; defaultBackupDir=/mnt/sda1/backups"
+    },
+    {
+      "id": "backend-backup_crypto",
+      "category": "backend_module",
+      "title": "Backend Module: backup_crypto.go",
+      "path": "source/backend/backup_crypto.go",
+      "tags": [
+        "backend",
+        "go",
+        "backup_crypto",
+        "backup_crypto.go",
+        "backup",
+        "crypto"
+      ],
+      "summary": "Định dạng container sao lưu mã hóa R3PBAK (PBKDF2-HMAC-SHA256 200k vòng + AES-256-GCM), hỗ trợ tạo và giải mã full backup an toàn.",
+      "details": "File: source/backend/backup_crypto.go (194 dòng)\nKey Functions: validateBackupPassphrase, pbkdf2SHA256, encryptBackupBytes, decryptBackupBytes, encryptBackupFile, decryptBackupFileToFile, isEncryptedBackupFile"
+    },
+    {
+      "id": "backend-cert",
+      "category": "backend_module",
+      "title": "Backend Module: cert.go",
+      "path": "source/backend/cert.go",
+      "tags": [
+        "backend",
+        "go",
+        "cert",
+        "cert.go",
+        "cert"
+      ],
+      "summary": "Tự sinh chứng chỉ TLS self-signed (ECDSA/RSA) có SAN cho hostname, LAN IP và DuckDNS domain.",
+      "details": "File: source/backend/cert.go (241 dòng)\nKey Functions: generateSelfSignedCertificate, certificateDNSNames, certificateDNSNamesFromDDNSFile, certificateDDNSHostname, isValidDNSHostname, writeNewFile"
+    },
+    {
+      "id": "backend-crypt_shadow",
+      "category": "backend_module",
+      "title": "Backend Module: crypt_shadow.go",
+      "path": "source/backend/crypt_shadow.go",
+      "tags": [
+        "backend",
+        "go",
+        "crypt_shadow",
+        "crypt_shadow.go",
+        "crypt",
+        "shadow"
+      ],
+      "summary": "Xác minh mật khẩu hệ thống Linux/OpenWrt từ /etc/shadow (MD5/SHA256/SHA512 crypt).",
+      "details": "File: source/backend/crypt_shadow.go (282 dòng)\nKey Functions: verifyShadowPassword, verifyCryptHash, b64From24Bit, cryptSHA, cryptMD5, repeatBytes"
+    },
+    {
+      "id": "backend-ddns",
+      "category": "backend_module",
+      "title": "Backend Module: ddns.go",
+      "path": "source/backend/ddns.go",
+      "tags": [
+        "backend",
+        "go",
+        "ddns",
+        "ddns.go",
+        "ddns"
+      ],
+      "summary": "Quản lý Dynamic DNS (DuckDNS, Cloudflare, No-IP, DynDNS, FreeDNS, Custom) và theo dõi IP công khai.",
+      "details": "File: source/backend/ddns.go (464 dòng)\nStructs: DDNSConfig\nHTTP Handlers: handleAccessDDNS, handleAccessDDNSUpdate\nKey Functions: getCachedPublicIPv4, maskDDNSToken, sanitizePublicDDNS, defaultDDNSConfig, loadDDNSConfig, saveDDNSConfig, fetchPublicIPv4, performDDNSUpdate, performDDNSUpdateLocked, initDDNSBackgroundRunner"
+    },
+    {
+      "id": "backend-downloader",
+      "category": "backend_module",
+      "title": "Backend Module: downloader.go",
+      "path": "source/backend/downloader.go",
+      "tags": [
+        "backend",
+        "go",
+        "downloader",
+        "downloader.go",
+        "downloader"
+      ],
+      "summary": "Tiện ích xác thực đích lưu trữ và cấu hình tải xuống chung.",
+      "details": "File: source/backend/downloader.go (689 dòng)\nStructs: NativeDownloadTask, DownloadSettings, NativeDownloadManager\nHTTP Handlers: handleDownloadsUnified, handleDownloadsAction, handleDownloadsFile\nKey Functions: newNativeDownloadManager, init, saveLocked, generateGID, sanitizeDownloadDir, isUnderBaseDir, filenameFromURL, sanitizeFilename, addTask, dispatchWaiting, startWorker, failTask, controlTask, snapshot\nPaths/Consts: defDir=/tmp/downloads; defaultFallback=/tmp/downloads"
+    },
+    {
+      "id": "backend-file_explorer",
+      "category": "backend_module",
+      "title": "Backend Module: file_explorer.go",
+      "path": "source/backend/file_explorer.go",
+      "tags": [
+        "backend",
+        "go",
+        "file_explorer",
+        "file_explorer.go",
+        "file",
+        "explorer"
+      ],
+      "summary": "File Explorer API (/api/v1/explorer/*): duyệt thư mục, đọc/ghi/tạo/xóa file an toàn bằng os.OpenRoot, phục vụ file raw inline/download (/api/v1/explorer/raw), chặn symlink và danh sách file nhạy cảm (isSensitiveExplorerPath).",
+      "details": "File: source/backend/file_explorer.go (722 dòng)\nStructs: ExplorerEntry, ExplorerQuickFolder\nHTTP Handlers: handleExplorerList, handleExplorerRead, handleExplorerWrite, handleExplorerCreate, handleExplorerDelete, handleExplorerRaw\nKey Functions: isImageFile, isVideoFile, isAudioFile, isFileEditable, sanitizeExplorerPath, isSmallTextFile, isSensitiveExplorerPath, hasSymlinkAncestor, isProtectedExplorerPath, serveExplorerRawFile"
+    },
+    {
+      "id": "backend-firmware_update",
+      "category": "backend_module",
+      "title": "Backend Module: firmware_update.go",
+      "path": "source/backend/firmware_update.go",
+      "tags": [
+        "backend",
+        "go",
+        "firmware_update",
+        "firmware_update.go",
+        "firmware",
+        "update"
+      ],
+      "summary": "Kiểm tra bản phát hành GitHub, tải & xác minh chữ ký số Ed25519 cho bundle/binary/sysupgrade, nâng cấp ứng dụng hoặc flash firmware OTA an toàn.",
+      "details": "File: source/backend/firmware_update.go (1198 dòng)\nStructs: SystemVersionInfo, StagedFirmwareInfo, hashherWriter\nHTTP Handlers: handleFirmwareStatus, handleFirmwareConfigPut, handleFirmwareGitHubCheck, handleFirmwareGitHubUpdate, handleFirmwareManualUpload, handleFirmwareApply\nKey Functions: isSafeGitBranch, isELFBinary, isMIPSLEELF32Binary, parseSemverTuple, isNewerSystemVersion, downloadURLToFileLimit, shortSHA, inspectTarGzSafety, verifyOptionalRemoteSHA256, appendFwLog, getFwLogs, getCurrentSystemVersion, saveCurrentSystemVersion, loadStagedFirmwareInfo, createFirmwareTemp, discardStagedFirmware, saveStagedFirmwareInfo, fileSHA256, Write\nPaths/Consts: versionConfigFile=/etc/r3p/version.json; stagedMetaPath=/etc/r3p/staged-firmware.json"
+    },
+    {
+      "id": "backend-gdrive_sync",
+      "category": "backend_module",
+      "title": "Backend Module: gdrive_sync.go",
+      "path": "source/backend/gdrive_sync.go",
+      "tags": [
+        "backend",
+        "go",
+        "gdrive_sync",
+        "gdrive_sync.go",
+        "gdrive",
+        "sync"
+      ],
+      "summary": "Đồng bộ thư mục cục bộ với Google Drive qua OAuth2 (tự làm mới token có khóa mutex) và quản lý cấu hình đồng bộ.",
+      "details": "File: source/backend/gdrive_sync.go (1776 dòng)\nStructs: GDriveFolderMapping, GDriveSyncConfig, gdriveRawItem, gdriveFileListResponse, gdriveSyncFile, localSyncFile, gdriveTokenRefreshResult\nHTTP Handlers: handleGDriveSync, handleGDriveSyncRun, handleGDriveSyncRefresh, handleGDriveSyncClearLog\nKey Functions: getSystemTimeLocation, getSystemTimeNow, getGDriveConfigPath, initGDriveSync, appendGDriveLog, loadGDriveConfigFromFile, saveGDriveConfigToFileLocked, saveGDriveConfigToFile, extractGDriveFolderID, isValidGDriveClientID, doPlaygroundTokenRequest, formatGDriveOAuthError, parseGDriveOAuthResponse, doGDriveTokenRequest, refreshGDriveToken, refreshGDriveTokenWithPrevious, refreshGDriveTokenWithOverride, isGDriveAuthError, retryOnGDriveAuth, startGDriveScheduler, runGDriveSyncNow, finishGDriveSync\nPaths/Consts: gdriveConfigPrimaryPath=/etc/r3p/gdrive_sync.json; gdriveConfigFallbackPath=/tmp/r3p_gdrive_sync.json"
+    },
+    {
+      "id": "backend-handlers_ext",
+      "category": "backend_module",
+      "title": "Backend Module: handlers_ext.go",
+      "path": "source/backend/handlers_ext.go",
+      "tags": [
+        "backend",
+        "go",
+        "handlers_ext",
+        "handlers_ext.go",
+        "handlers",
+        "ext"
+      ],
+      "summary": "Các handler mở rộng: quản lý Wi-Fi MT7615, tường lửa fw4/port-forward, NAS Samba4/ksmbd/FTP, IoT/MQTT, Plugins allowlist, Automation cron, Access/SSH/DHCP, kiểm thử Telegram.",
+      "details": "File: source/backend/handlers_ext.go (5280 dòng)\nStructs: uciSection, ShareItem, DownloadFileItem, CronEntry, IoTDevice, IoTBrokerConfig, PluginManifest, backupArchiveItem\nHTTP Handlers: handleNetworkDetails, handleSystemPing, handleSystemNslookup, handleWirelessFull, handleWirelessRestart, handleFirewallGet, handleFirewallRedirect, handleFirewallRule, handleNASServices, handleNASOverview, handleNASMkdir, handleNASUpload, handleNASDeleteFile, handleNASDownloadFile, handleNASShares, handleUSBStandby, handleNASUsers, handleDownloadFiles, handleDownloadFileServe, handleDownloadSettings, handleAccessGet, handleAccessSSH, handleAccessDHCP, handleAccessStaticLease\nKey Functions: isSafeTokenKey, isValidIPv4AddrOrWildcard, isAllowedInitAction, atomicWriteFile, unquoteUCIValue, parseUCIConfigMap, parseUCISections, isValidPortSpec, uciFirewallSectionType, snapshotFirewallConfig, rollbackFirewall, factoryNASShares, loadNASShares, saveNASShares, escapeUCIQuote, sanitizeSambaShareName, getServerLanIP, syncSambaConfigFile, isMountedOrValidNASDir, validateNASPath, ensureSafeNASParentDir, ensureUnixAndSambaUser\nPaths/Consts: mp=/overlay; browseDir=/mnt/sda1; browseDir=/overlay/share; validDir=/overlay/share"
+    },
+    {
+      "id": "backend-main",
+      "category": "backend_module",
+      "title": "Backend Module: main.go",
+      "path": "source/backend/main.go",
+      "tags": [
+        "backend",
+        "go",
+        "main",
+        "main.go",
+        "main"
+      ],
+      "summary": "Entrypoint daemon r3p-api: khởi tạo TLS/HTTPS :8443 + HTTP :80 redirect, auth middleware, rate limiter, CORS, toàn bộ HTTP router /api/v1/*, SSE monitor stream, system/memory/network/logs/config/services handlers.",
+      "details": "File: source/backend/main.go (2387 dòng)\nStructs: cpuStat, metricsCacheState, ifaceSnapshot, loadAvg, dhcpLease, wirelessIface, storageFileEntry, spaHandler, gzipResponseWriter\nHTTP Handlers: handleHealth, handleSystem, handleMemory, handleNetwork, handleClients, handleStorage, handleFiles, handleModules, handleServices, handleLogs, handleMonitorStream, handleServiceToggle\nKey Functions: currentRevision, ouiLookup, readFile, readFileLines, parseProcStatAll, computeCPUUsage, computeNetRates, startMetricsSampler, cpuPercentAll, cpuPercentSnapshot, memInfo, availableMemory, parseIOMemSystemRAMKB, readPhysicalRAMKB, parseMemInfoData, parseNetDev, parseNetDevData, counterDelta, interfaceType, interfaceMetadata, netRates, netRatesSnapshot"
+    },
+    {
+      "id": "backend-network_config",
+      "category": "backend_module",
+      "title": "Backend Module: network_config.go",
+      "path": "source/backend/network_config.go",
+      "tags": [
+        "backend",
+        "go",
+        "network_config",
+        "network_config.go",
+        "network",
+        "config"
+      ],
+      "summary": "Cấu hình giao diện mạng LAN/WAN/WWAN/USBWAN qua UCI, chống trùng subnet và khởi động lại giao diện.",
+      "details": "File: source/backend/network_config.go (718 dòng)\nStructs: NetworkInterfaceConfig\nHTTP Handlers: handleNetworkInterfacesConfig, handleNetworkInterfaceAction\nKey Functions: isValidIPv4Addr, ipv4SubnetsOverlap, isValidIPv4Netmask, resolveGatewayQuickTarget, readNetworkInterfacesConfig"
+    },
+    {
+      "id": "backend-network_speedtest",
+      "category": "backend_module",
+      "title": "Backend Module: network_speedtest.go",
+      "path": "source/backend/network_speedtest.go",
+      "tags": [
+        "backend",
+        "go",
+        "network_speedtest",
+        "network_speedtest.go",
+        "network",
+        "speedtest"
+      ],
+      "summary": "Đo tốc độ tải xuống/tải lên đa luồng và độ trễ/jitter gắn theo từng giao diện mạng (SO_BINDTODEVICE).",
+      "details": "File: source/backend/network_speedtest.go (518 dòng)\nStructs: speedtestTarget, speedtestUbusStatus, speedtestEnv, zeroRAMPatternReader\nHTTP Handlers: handleInterfaceSpeedtest, handleInterfaceSpeedtestWithEnv\nKey Functions: defaultSpeedtestEnv, queryOpenWrtInterfaceStatus, newZeroRAMPatternReader, Read, measureLatencyAndJitter, mathRound"
+    },
+    {
+      "id": "backend-photo",
+      "category": "backend_module",
+      "title": "Backend Module: photo.go",
+      "path": "source/backend/photo.go",
+      "tags": [
+        "backend",
+        "go",
+        "photo",
+        "photo.go",
+        "photo"
+      ],
+      "summary": "Helper mở rộng xử lý ảnh/thumbnail nhẹ cho backend.",
+      "details": "File: source/backend/photo.go (25 dòng)\nKey Functions: photoContentType"
+    },
+    {
+      "id": "backend-r3p_downloader",
+      "category": "backend_module",
+      "title": "Backend Module: r3p_downloader.go",
+      "path": "source/backend/r3p_downloader.go",
+      "tags": [
+        "backend",
+        "go",
+        "r3p_downloader",
+        "r3p_downloader.go",
+        "r3p",
+        "downloader"
+      ],
+      "summary": "Trình tải cục bộ R3P (yt-dlp, aria2, HTTP, ảnh MXH) + vòng lặp Telegram long-polling thống nhất (r3pTelegramPollerLoop), hàng đợi tải, lịch tải tự động, quản lý cookies.txt và gửi phản hồi Telegram.",
+      "details": "File: source/backend/r3p_downloader.go (2722 dòng)\nStructs: DownloadPolicySettings, DownloaderConfig, DownloadJob, ScheduledDownload, TelegramRouteLogEntry\nHTTP Handlers: handleDownloadJobs, handleDownloadJobItem, handleDownloadDebug, handleDownloadConfig, handleDownloadTelegramLog, handleDownloadTelegramTest, handleDownloadTelegramCheck, handleDownloadTelegramAnalyze, handleDownloadSchedules, handleDownloadScheduleItem, handleDownloadCookies\nKey Functions: isSda1Mounted, getDefaultDownloadOutputDir, randHex, defaultDownloaderConfig, loadOrMigrateDownloaderConfig, loadJSONWithMigration, initR3pDownloadRuntime, getRouterLanIP, resolveMountAndSubdir, syncR3pDownloaderSettings, shouldWriteTelegramFile, wakeUnifiedTelegramPoller, syncTelegramConfigToDownloader, appendTelegramRouteLog, updateTelegramRouteLogEntry, truncateLogText, saveDownloaderConfig, saveDownloaderQueue, saveDownloaderSchedules, isTerminalDownloadJob, getYtDlpVer, checkTelegramToken\nPaths/Consts: downloaderConfigFile=/etc/r3p/downloader.json; downloaderQueueFile=/etc/r3p/downloader-queue.json; downloaderSchedulesFile=/etc/r3p/downloader-schedules.json; downloaderCookiesFile=/etc/r3p/downloader-cookies.txt; legacyLocalConfigFile=/etc/r3p/local-downloader.json; legacySdaDataDir=/mnt/sda1/download-host/data; tgPath=/etc/r3p/telegram.json; bin=/usr/bin/yt-dlp; bin=/usr/bin/yt-dlp"
+    },
+    {
+      "id": "backend-release_signature",
+      "category": "backend_module",
+      "title": "Backend Module: release_signature.go",
+      "path": "source/backend/release_signature.go",
+      "tags": [
+        "backend",
+        "go",
+        "release_signature",
+        "release_signature.go",
+        "release",
+        "signature"
+      ],
+      "summary": "Xác minh chữ ký Ed25519 nhúng khóa công khai cho các gói cập nhật và sysupgrade của R3P.",
+      "details": "File: source/backend/release_signature.go (98 dòng)\nKey Functions: parsedReleaseSigningPublicKey, decodeDetachedSignature, verifyDetachedReleaseSignature, verifyRemoteReleaseSignature"
+    },
+    {
+      "id": "backend-settings_db",
+      "category": "backend_module",
+      "title": "Backend Module: settings_db.go",
+      "path": "source/backend/settings_db.go",
+      "tags": [
+        "backend",
+        "go",
+        "settings_db",
+        "settings_db.go",
+        "settings",
+        "db"
+      ],
+      "summary": "Lớp lưu trữ ACID nhúng bbolt tại /etc/r3p/r3p.db (mode 0600) với các bucket settings, collections, system_meta, audit_logs, knowledge_base; tự di trú legacy /etc/r3p/*.json và snapshot backup sạch.",
+      "details": "File: source/backend/settings_db.go (590 dòng)\nStructs: SettingsDBKeyInfo, SettingsDBSummary, UIPreferences, legacyDBMigrationItem\nHTTP Handlers: handleSystemDB, handleUIPreferences\nKey Functions: resolveSettingsDBPath, initSettingsDB, initSettingsDBAt, closeSettingsDB, syncSettingsDB, migrateLegacyJSONToDBLocked, importPublicSettingsDBSnapshot, settingsDBGetRaw, settingsDBPutRaw, settingsDBDelete, settingsDBLoadJSON, settingsDBSaveJSON, getSettingsDBSummary, buildPublicSettingsDBSnapshotJSON, snapshotSettingsDBBytes\nPaths/Consts: settingsDBPrimaryPath=/etc/r3p/r3p.db; bucketSettings=settings; bucketCollections=collections; bucketSystemMeta=system_meta; bucketAuditLogs=audit_logs; bucketKnowledgeBase=knowledge_base"
+    },
+    {
+      "id": "backend-ssrf_http",
+      "category": "backend_module",
+      "title": "Backend Module: ssrf_http.go",
+      "path": "source/backend/ssrf_http.go",
+      "tags": [
+        "backend",
+        "go",
+        "ssrf_http",
+        "ssrf_http.go",
+        "ssrf",
+        "http"
+      ],
+      "summary": "HTTP client chống SSRF và DNS rebinding, chặn truy cập dải IP nội bộ/link-local/metadata khi gọi URL bên ngoài.",
+      "details": "File: source/backend/ssrf_http.go (225 dòng)\nStructs: publicClientOptions\nKey Functions: validatePublicHTTPURL, newPublicHTTPClient, sanitizeTelegramError, redactSensitiveLines"
+    },
+    {
+      "id": "backend-telegram",
+      "category": "backend_module",
+      "title": "Backend Module: telegram.go",
+      "path": "source/backend/telegram.go",
+      "tags": [
+        "backend",
+        "go",
+        "telegram",
+        "telegram.go",
+        "telegram"
+      ],
+      "summary": "Quản lý cấu hình Telegram Bot (/api/v1/telegram), phân tích phân luồng tin nhắn Telegram (URL thuần -> Downloader, văn bản/lệnh -> AI Agent, /start /id -> Help), chia nhỏ tin nhắn text <4096 ký tự.",
+      "details": "File: source/backend/telegram.go (585 dòng)\nStructs: TelegramMessageAnalysis, telegramConfig, telegramServiceStatus, telegramService, telegramUpdate, telegramMessage\nHTTP Handlers: handleTelegram\nKey Functions: newTelegramService, load, statusSnapshot, currentToken, setConfig, clearConfig, startLocked, syncFromDownloader, updatePollStatus, analyzeTelegramMessage, trimExtractedURL, isAllowedTelegramChat, telegramMessageMatchesChat, splitTelegramMessage, writePrivateJSON\nPaths/Consts: configPath=/etc/r3p/telegram.json"
+    },
+    {
+      "id": "backend-telegram_media",
+      "category": "backend_module",
+      "title": "Backend Module: telegram_media.go",
+      "path": "source/backend/telegram_media.go",
+      "tags": [
+        "backend",
+        "go",
+        "telegram_media",
+        "telegram_media.go",
+        "telegram",
+        "media"
+      ],
+      "summary": "Bộ công cụ Telegram Media/File native: streaming upload multipart (sendPhoto/sendVideo/sendAudio/sendDocument/sendMediaGroup), nén .zip/.tar.gz bằng Go stdlib, kiểm soát giới hạn 50MB + link xem R3P, cắt phần ~45MB theo yêu cầu bằng io.SectionReader.",
+      "details": "File: source/backend/telegram_media.go (1084 dòng)\nStructs: telegramAPIResp, telegramAlbumItem, archiveInputFile\nKey Functions: resolveTelegramBotCredentials, telegramAllowedSendRoots, isPathInsideRoot, isBlockedTelegramFileName, validateTelegramSendPath, truncateTelegramCaption, detectRouterAccessHosts, buildR3PFileViewLinks, resolveTelegramUploadEndpoint, sendTelegramChatActionWithToken, streamTelegramMultipartReader, sendTelegramSingleFile, sendTelegramSplitFile, sendTelegramMediaGroupBatch, sendTelegramFileBatch, isAlreadyCompressedExt, collectFilesForArchive, sanitizeArchiveBaseName, buildZipArchive, buildTarGzArchive, sendTelegramArchive"
+    },
+    {
+      "id": "backend-usb_wireless_wan",
+      "category": "backend_module",
+      "title": "Backend Module: usb_wireless_wan.go",
+      "path": "source/backend/usb_wireless_wan.go",
+      "tags": [
+        "backend",
+        "go",
+        "usb_wireless_wan",
+        "usb_wireless_wan.go",
+        "usb",
+        "wireless",
+        "wan"
+      ],
+      "summary": "Quản lý ổ USB 3.0 (lsblk, mount, format, benchmark tốc độ đọc/ghi), WISP Wi-Fi client (wwan_sta) và USB Tethering/4G WAN.",
+      "details": "File: source/backend/usb_wireless_wan.go (1961 dòng)\nStructs: InternetStatus, UsbBenchmarkResult, USBStorageDeviceInfo, ScannedWifiNetwork, SavedWifiNetwork\nHTTP Handlers: handleInternetStatus, handleUSBStatus, handleUSBMount, handleUSBFormat, handleUSBBenchmark, handleWirelessScan, handleWirelessClient, handleWirelessSaved, handleWirelessSavedForget, handleWirelessSavedConnect\nKey Functions: startInternetMonitor, getInternetStatusSnapshot, refreshInternetStatus, netParseIP, ensureUSBHotplugAndTuning, tuneBlockQueue, ensureFirewallWanNetwork, ensureUsbNASShares, scanUSBStorageDevices, fileMissing, resolveMountDeviceAndFS, scanPhyWithIwinfo, sanitizeSavedWifiList, loadSavedWifiList, addOrUpdateSavedWifi\nPaths/Consts: MNT=/mnt/$DEVNAME; mntPoint=/mnt/; mntPoint=/mnt/sda1; rawDev=/dev/sda1; mntPoint=/mnt/sda1; targetDir=/mnt/sda1"
+    },
+    {
+      "id": "backend-web_sites",
+      "category": "backend_module",
+      "title": "Backend Module: web_sites.go",
+      "path": "source/backend/web_sites.go",
+      "tags": [
+        "backend",
+        "go",
+        "web_sites",
+        "web_sites.go",
+        "web",
+        "sites"
+      ],
+      "summary": "Host website/blog tĩnh từ /mnt/sda1/Data/sites (dùng os.OpenRoot + CSP sandbox) và reverse proxy theo domain.",
+      "details": "File: source/backend/web_sites.go (640 dòng)\nStructs: WebSiteEntry\nHTTP Handlers: handleWebSites, handleWebSiteItem\nKey Functions: normalizeSiteDomain, defaultWebSitesBaseDir, initWebSites, loadWebSites, saveWebSitesLocked, normalizeSiteSlug, validateSiteRoutePrefix, validateSiteRootDir, validateProxyTargetURL, ensureStarterIndexHTML, webSitesMiddleware\nPaths/Consts: webSitesConfigFile=/etc/r3p/web-sites.json; webSitesRootBase=/mnt/sda1/Data/sites; rel=/index.html; prefixRaw=/sites/"
+    },
+    {
+      "id": "frontend-spa-structure",
+      "category": "frontend",
+      "title": "Cấu trúc Frontend SPA (Vue 3.5 + Pinia + Tailwind v4)",
+      "path": "frontend/src/",
+      "tags": [
+        "frontend",
+        "vue",
+        "typescript",
+        "pinia",
+        "router",
+        "views",
+        "ui",
+        "themes",
+        "glassmorphism"
+      ],
+      "summary": "Frontend Vue 3 SPA gồm 18 màn hình (views), 3 Pinia stores (auth.ts, network.ts, system.ts), hỗ trợ đa giao diện/chủ đề (Basic Classic/Mushroom/Neon, Glassmorphism preview).",
+      "details": "Views (frontend/src/views/):\n- AccessView.vue, AdblockView.vue, AiAssistantView.vue, ApplicationsView.vue, AutomationView.vue, ConfigView.vue, DashboardView.vue, DownloadBotView.vue, FileExplorerView.vue, FirewallView.vue, IotView.vue, LoginView.vue, NasView.vue, NetworkMonitorView.vue, PluginsView.vue, SystemView.vue, WebSitesView.vue, WirelessView.vue\n\nRoutes (frontend/src/router/index.ts):\n- / (dashboard)\n- /network (network)\n- /wireless (wireless)\n- /adblock (adblock)\n- /firewall (firewall)\n- /downloads (downloads)\n- /sites (sites)\n- /nas (nas)\n- /files (files)\n- /ai (ai)\n- /access (access)\n- /automation (automation)\n- /apps (apps)\n- /iot (iot)\n- /plugins (plugins)\n- /system (system)\n- /config (config)\n\nStores: auth.ts, network.ts, system.ts\nAPI Client: frontend/src/services/api.ts (apiRequest/apiFetchRaw), SSE: composables/useSSE.ts."
+    },
+    {
+      "id": "openwrt-overlay-services",
+      "category": "scripts_deploy",
+      "title": "Dịch vụ init.d & Cấu hình Overlay OpenWrt",
+      "path": "build/files/etc/",
+      "tags": [
+        "openwrt",
+        "overlay",
+        "init.d",
+        "procd",
+        "uci-defaults",
+        "samba",
+        "ksmbd",
+        "uhttpd",
+        "r3p-api",
+        "service"
+      ],
+      "summary": "Các file cấu hình mặc định trong image OpenWrt: /etc/init.d/r3p-api, /etc/init.d/r3p-aria2, 99-r3p-setup, 98-r3p-aria2, cấu hình ksmbd/samba4/uhttpd.",
+      "details": "Overlay files:\n- build/files/etc/config/ksmbd (289 bytes)\n- build/files/etc/config/samba4 (315 bytes)\n- build/files/etc/config/uhttpd (37 bytes)\n- build/files/etc/init.d/r3p-api (1823 bytes)\n- build/files/etc/init.d/r3p-aria2 (497 bytes)\n- build/files/etc/r3p/shares.json (3 bytes)\n- build/files/etc/r3p/version.json (459 bytes)\n- build/files/etc/uci-defaults/98-r3p-aria2 (863 bytes)\n- build/files/etc/uci-defaults/99-r3p-setup (4565 bytes)\n\nQuản lý dịch vụ trên router: /etc/init.d/r3p-api restart|status, /etc/init.d/dnsmasq reload, /etc/init.d/firewall reload, wifi reload."
+    },
+    {
+      "id": "build-deploy-scripts",
+      "category": "scripts_deploy",
+      "title": "Scripts Build, Cross-Compile, Ký OTA & Triển khai (Deploy)",
+      "path": "scripts/, deployment/scripts/",
+      "tags": [
+        "scripts",
+        "build",
+        "deploy",
+        "flash",
+        "release",
+        "signing",
+        "ed25519",
+        "bundle",
+        "firmware"
+      ],
+      "summary": "Bộ script dựng firmware OpenWrt ImageBuilder, đóng gói r3p-update-bundle.tar.gz, triển khai SSH lên router, ký Ed25519 và upload GitHub release.",
+      "details": "Danh sách scripts:\n- scripts/build-baseline.sh (2280 bytes)\n- scripts/build-custom.sh (3499 bytes)\n- scripts/build_knowledge_db.py (27006 bytes)\n- scripts/fix_ddns_and_firewall.py (1021 bytes)\n- scripts/flash-router.sh (7083 bytes)\n- scripts/package-and-deploy.py (7400 bytes)\n- scripts/patch-imagebuilder-apk.sh (1813 bytes)\n- scripts/post-flash-check.sh (3040 bytes)\n- scripts/tools/release-sign/go.mod (33 bytes)\n- scripts/tools/release-sign/main.go (3731 bytes)\n- scripts/upload-github-rev.ps1 (14431 bytes)\n- scripts/verify-custom.sh (4805 bytes)\n- scripts/wsl-setup.sh (3274 bytes)\n- deployment/scripts/deploy_all_live.py (8605 bytes)\n- deployment/scripts/inspect_router.py (1915 bytes)\n\nLệnh cross-compile backend trên Windows/Linux: GOOS=linux GOARCH=mipsle GOMIPS=softfloat CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o ../../build/artifacts/r3p-api ."
+    },
+    {
+      "id": "docs-security-model",
+      "category": "security",
+      "title": "Mô hình bảo mật R3P (Auth, Path Guard, Backup Encryption, OTA)",
+      "path": "docs/architecture/SECURITY_MODEL.md",
+      "tags": [
+        "security",
+        "auth",
+        "cors",
+        "csp",
+        "backup",
+        "r3pbak",
+        "ota",
+        "ed25519",
+        "ssrf"
+      ],
+      "summary": "Tóm tắt tài liệu docs/architecture/SECURITY_MODEL.md.",
+      "details": "# SECURITY MODEL — R3P HOME SERVER OS (`v1.1.37`)\n## 1. Core Principles\n1. **LAN management over explicit TLS (`:8443`).** The init script generates a self-signed ECDSA certificate/key (`/etc/r3p/api.crt`, `/etc/r3p/api.key`, mode `0600`); the daemon serves the SPA and `/api/v1/*` with TLS 1.2+ and does not fall back to cleartext. A port-80 listener redirects to HTTPS when TLS is configured (`R3P_ALLOW_HTTP=1` is required to intentionally serve cleartext).\n2. **Same-origin API access.** Origin checks validate URL shape, scheme, hostname and effective port (a different port on the same host is a different origin). Only same-origin credentialed API requests are allowed; wildcard CORS is not enabled. Management responses set `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`, a restrictive `Content-Security-Policy`, and (over TLS) `Strict-Transport-Security`.\n3. **Structured validation and explicit failure.** Config endpoints validate IPv4/netmask/port ranges/MAC/cron/preset allowlists, run commands with argument arrays, create `.bak` snapshots before UCI changes, and roll back on UCI errors.\n4. **Execution is opt-in.** AI tool execution and direct command execution are independent, default-off capabilities behind an authenticated admin session.\n5. **Signed remote updates.** GitHub OTA artifacts require an Ed25519 signatur\n...(truncated)"
+    },
+    {
+      "id": "docs-data-model",
+      "category": "storage_db",
+      "title": "Đặc tả Data Model & Định dạng Backup R3PBAK",
+      "path": "docs/architecture/DATA_MODEL.md",
+      "tags": [
+        "data",
+        "model",
+        "r3pbak",
+        "backup",
+        "telemetry",
+        "ddns",
+        "plugins",
+        "websites"
+      ],
+      "summary": "Tóm tắt tài liệu docs/architecture/DATA_MODEL.md.",
+      "details": "# DATA MODEL SPECIFICATION — R3P HOME SERVER OS (`v1.1.37`)\n## 1. Storage & Persistence Model\nR3P Home Server OS stores live telemetry strictly in memory (parsed from Linux `/proc` and `/sys`, including `/proc/iomem` physical DDR3 bounds), OpenWrt system configuration in `/etc/config/*` via UCI with `/etc/r3p/backups/*.bak` snapshots, firmware module settings, collections and UI preferences in an ACID embedded `bbolt` database at `/etc/r3p/r3p.db` (`0600`, auto-migrating legacy `/etc/r3p/*.json` files on startup), and bulk user media on USB 3.0 storage (`/mnt/sda1/`).\nAdditional vault-like files are root-only and are not part of the public data model:\n- `/etc/r3p/api-token` (API credential; copy at `/root/r3p-api-token`)\n- `/etc/r3p/api.key` / `api.crt` (generated TLS key pair)\n- `/etc/r3p/aria2-rpc-token` and `/etc/r3p/aria2.conf` (RPC secret)\n- `/root/r3p-first-boot-credentials.txt` (random per-device Wi-Fi PSK plus first-boot admin reminder; mode `0600`, delete after use)\n- `/etc/shadow`, `/etc/dropbear/*`, Telegram/GDrive/DDNS/downloader credentials and downloader cookies\n## 2. Core Data Entities\n### 2.1. SSE Live Telemetry Payload (`/api/v1/monitor/stream`)\n{\n\"cpu\": 12.4,\n\"ram\": 28.5,\n\"ramTotal\": 512,\n\"ramUsed\": 145.9,\n\"temp\": 48.5,\n\"uptime\": 86400,\n\"loadAvg\": [0.18, 0.22, 0.19],\n\"hostname\": \"R3P-Router\",\n\"appVersion\": \"v1.1.37\"\n}\n### 2.2. Network Speedtest\n...(truncated)"
+    },
+    {
+      "id": "docs-release-signing",
+      "category": "security",
+      "title": "Quy trình ký số OTA Ed25519 & Xác minh bản phát hành",
+      "path": "docs/RELEASE_SIGNING.md",
+      "tags": [
+        "release",
+        "signing",
+        "ed25519",
+        "ota",
+        "verify",
+        "signature"
+      ],
+      "summary": "Tóm tắt tài liệu docs/RELEASE_SIGNING.md.",
+      "details": "# Release Signing and Verification\nR3P Home Server OS signs remotely delivered release artifacts with Ed25519. The daemon embeds the public key and refuses GitHub OTA artifacts without a valid detached `.sig`; the private key never enters the repository, the firmware image or CI.\n## 1. Trust anchor\nThe current release public key (hex, 32 bytes) is compiled into `source/backend/release_signature.go`:\n721dff2160d4213a4f264c74bea3f7a74e4e10d8f66df1ffc8109ef1a0d5e905\n`go test ./...` in `source/backend` includes a check that the embedded key is a valid Ed25519 public key. Changing the key requires rebuilding and releasing the daemon (and firmware), not just replacing a file on the router.\n## 2. Private-key handling\n- Private key location during release work: `build/keys/release.ed25519.key` (WSL/Linux) or `build\\keys\\release.ed25519.key` (Windows). `build/keys/` is ignored by Git. **Never commit, attach, paste into tickets/chat, or copy the private key to the router or CI.**\n- The private key file is a 32-byte Ed25519 seed encoded as 64 hex characters. The public key file is 32-byte hex. The signing tool creates the private key mode `0600` on POSIX systems; verify permissions on Windows and restrict access to the release manager account.\n- Keep at least one offline encrypted backup of the private key (for example an encrypted archive in a password manager or offline\n...(truncated)"
+    },
+    {
+      "id": "docs-bug-register",
+      "category": "docs",
+      "title": "Sổ theo dõi lỗi & lịch sử khắc phục (BUG_REGISTER)",
+      "path": "BUG_REGISTER.md",
+      "tags": [
+        "bug",
+        "fix",
+        "audit",
+        "hardening",
+        "v1.1.37",
+        "v1.1.38"
+      ],
+      "summary": "Tóm tắt tài liệu BUG_REGISTER.md.",
+      "details": "# R3P Bug & Risk Register\nCurrent release: **v1.1.38 / Rev 38** (source commit `b8c2437`, artifacts commit `4b89c06`). The v1.1.37 entries below remain part of the security/release baseline.\nAudit baseline: pre-fix HEAD `75d87a1` (v1.1.36). Evidence for the initial findings is kept in the local, gitignored audit workspace.\n## Fixed in v1.1.38\n| ID | Severity | Area | Finding | Remediation / evidence |\n|---|---|---|---|---|\n| R3P-019 | Medium | UI/UX | The dashboard left a large empty area below the cards on tall desktop screens (e.g. 1842×1285), and the three Hass theme presets were mainly CSS-token variants; the default accent override made them look nearly identical. | Dashboard is now a full-height flex layout with the live log as the growing final row; added quick links and made the clients table show all current leases. Classic/Mushroom/Neon now have structurally different surfaces, radii, backgrounds and typography in both dark/light modes; selecting a style applies its signature accent and the appearance menu shows visual previews. Verified at 1842×1285 and 1440×1000 with six style/mode screenshots and a 17-route capture. |\n## Fixed in v1.1.37\n| ID | Severity | Area | Finding | Remediation / evidence |\n|---|---|---|---|---|\n| R3P-001 | Critical | Auth/exposure | Live admin was reachable publicly while the first-boot `root`/`root` credential was active; a\n...(truncated)"
+    }
+  ]
+}

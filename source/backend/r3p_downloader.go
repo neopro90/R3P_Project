@@ -1247,6 +1247,9 @@ func finishDownloadJob(job *DownloadJob, success, cancelled bool, outPath string
 	}
 	saveDownloaderQueue()
 	dlMu.Unlock()
+	if success {
+		invalidateStorageIndexCache()
+	}
 
 	if job.TelegramChatID != "" && !cancelled {
 		var msg string

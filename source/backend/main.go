@@ -2116,6 +2116,8 @@ func main() {
 	}
 	initAdblockOnStartup()
 	_ = ensureSystemBlueprintFile()
+	_ = initAIKnowledgeBase()
+	go func() { _ = getStorageIndexSnapshot(true) }()
 	dlManager.init()
 	if err := telegramDownloader.load(); err != nil {
 		log.Printf("Telegram auto-download configuration was not loaded: %v", err)
@@ -2196,6 +2198,8 @@ func main() {
 	mux.HandleFunc("/api/v1/ai/memory", cors(handleAIMemory, "GET", "POST", "DELETE"))
 	mux.HandleFunc("/api/v1/ai/blueprint", cors(handleAIBlueprint, "GET", "PUT"))
 	mux.HandleFunc("/api/v1/ai/quick-commands", cors(handleAIQuickCommands, "GET", "PUT", "POST", "DELETE"))
+	mux.HandleFunc("/api/v1/ai/knowledge", cors(handleAIKnowledge, "GET"))
+	mux.HandleFunc("/api/v1/ai/storage-index", cors(handleAIStorageIndex, "GET"))
 	mux.HandleFunc("/api/v1/adblock/streams", cors(handleAdblockStreams, "GET", "POST", "DELETE"))
 	mux.HandleFunc("/api/v1/explorer/list", cors(handleExplorerList, "GET"))
 	mux.HandleFunc("/api/v1/explorer/read", cors(handleExplorerRead, "GET"))

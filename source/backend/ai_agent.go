@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -261,79 +262,71 @@ func resetAIMemoryCaches() {
 	aiModelCooldownMu.Unlock()
 }
 
-const currentSystemBlueprintRev = "v1.1.26-r3p-os-v2"
+const currentSystemBlueprintRev = "v1.1.39-r3p-os-v3"
 
 const defaultSystemBlueprintMD = `# TÀI LIỆU KIẾN TRÚC HỆ THỐNG R3P HOME SERVER OS (SYSTEM BLUEPRINT)
 > Phiên bản tài liệu: ` + currentSystemBlueprintRev + ` · Lưu đồng bộ trong /etc/r3p/r3p.db (system_meta/ai_blueprint) & /etc/r3p/SYSTEM_BLUEPRINT.md
 > Đối tượng sử dụng: Root System AI Agent (Web UI + Telegram) & Quản trị viên
 
-## 1. Phần Cứng & Hệ Điều Hành (Hardware & OS)
+## 1. Phần Cứng, Hệ Điều Hành & Công Cụ Thực Tế
 - **Thiết bị**: Xiaomi Mi Router 3 Pro (Mã board: mir3p / R3P)
 - **SoC / CPU**: MediaTek MT7621AT Dual-Core 880MHz (4 hardware threads, kiến trúc mipsle_24kc)
-- **Bộ nhớ RAM**: 512 MB DDR3 (đọc thực tế từ /proc/iomem; /tmp chạy RAM tmpfs tốc độ cao)
+- **Bộ nhớ RAM**: 512 MB DDR3 (/tmp chạy RAM tmpfs ~216 MB tốc độ cao)
 - **Bộ nhớ Flash NAND**: 256 MB SLC NAND Flash:
-  - /rom: SquashFS read-only chứa hệ điều hành gốc OpenWrt 25.12 (Linux Kernel 6.12)
+  - /rom: SquashFS read-only chứa hệ điều hành gốc OpenWrt 25.12.5 (Linux Kernel 6.12.94)
   - /overlay: Phân vùng UBIFS đọc-ghi bền vững (~206 MB). KHÔNG ghi log hay file tạm lớn/thường xuyên vào /overlay; đặt dữ liệu tạm trên /tmp hoặc USB /mnt/sda1.
 - **Shell & Công cụ hệ thống**:
   - Shell mặc định: BusyBox ash (/bin/sh). Trình quản lý gói là **apk** (KHÔNG dùng opkg).
   - Tường lửa là **fw4 (nftables)** cấu hình qua /etc/config/firewall (KHÔNG tạo rule iptables/fw3 mới).
   - DNS & DHCP là **dnsmasq** (/etc/config/dhcp, lease động tại /tmp/dhcp.leases).
   - SSH là **dropbear** (/etc/config/dropbear, section @dropbear[0], port 22).
+  - **CẢNH BÁO BUSYBOX**: Trên R3P **KHÔNG CÓ** ` + "`shuf`" + `, ` + "`sort -R`" + `, ` + "`sort -h`" + `, ` + "`zip`" + `, ` + "`unzip`" + `, ` + "`split`" + `, ` + "`ffmpeg`" + `! Luôn dùng thẻ công cụ Go native (` + "`<storage_list>`" + `, ` + "`<storage_search>`" + `, ` + "`<telegram_send>`" + `, ` + "`<telegram_send_album>`" + `, ` + "`<telegram_send_archive>`" + `, ` + "`<telegram_split_send>`" + `, ` + "`<kb_search>`" + `) thay vì gọi shell ` + "`curl`" + `/` + "`shuf`" + `/` + "`zip`" + `!
 - **Cổng USB 3.0 & Lưu Trữ Ngoài**:
-  - Ổ cứng / USB (/dev/sd*) mount vào /mnt/sda1 (symlink /mnt/usb nếu có)
-  - Queue tuning: /sys/block/sda/queue/read_ahead_kb & max_sectors_kb
+  - Ổ cứng / USB (/dev/sd*) mount vào ` + "`/mnt/sda1`" + ` (~458 GB), được lập chỉ mục động trong RAM/USB (không ghi mòn NAND).
 
 ## 2. Cấu Trúc Wi-Fi (MediaTek MT7615N 4x4 Dual-Band) & Mạng
 - **Radio & VAP mặc định trong /etc/config/wireless**:
   - **2.4GHz (` + "`radio0`" + ` / phy0)**: Device ` + "`wireless.radio0`" + ` (` + "`band='2g'`" + `, kênh 1–13, HT20/HT40); AP mặc định là section ` + "`wireless.default_radio0`" + ` (VAP ` + "`phy0-ap0`" + `).
   - **5GHz (` + "`radio1`" + ` / phy1)**: Device ` + "`wireless.radio1`" + ` (` + "`band='5g'`" + `, kênh 36–165, VHT80); AP mặc định là section ` + "`wireless.default_radio1`" + ` (VAP ` + "`phy1-ap0`" + `).
   - **Quy tắc BẮT BUỘC khi bật/tắt hoặc sửa Wi-Fi AP**:
-    1. Điểm phát Wi-Fi CHỈ phát sóng khi **CẢ chip radio** (` + "`wireless.radio0.disabled=0`" + `) **VÀ giao diện AP** (` + "`wireless.default_radio0.disabled=0`" + `) đều ở trạng thái ` + "`0`" + `! Nếu ` + "`radio0.disabled='1'`" + ` mà chỉ bật ` + "`default_radio0.disabled=0`" + ` thì radio vẫn tắt (RADIO DISABLED).
+    1. Điểm phát Wi-Fi CHỈ phát sóng khi **CẢ chip radio** (` + "`wireless.radio0.disabled=0`" + `) **VÀ giao diện AP** (` + "`wireless.default_radio0.disabled=0`" + `) đều ở trạng thái ` + "`0`" + `!
     2. Sau khi ` + "`uci commit wireless`" + `, luôn cần reload bằng ` + "`wifi reload`" + `.
 - **Mạng LAN & WAN (/etc/config/network)**:
-  - Bridge nội bộ: ` + "`network.lan`" + ` trên thiết bị ` + "`br-lan`" + ` (kiểm tra IP thực tế bằng ` + "`uci get network.lan.ipaddr`" + `, tránh đoán cứng IP).
-  - Thu sóng Wi-Fi Client (WISP / Repeater STA): interface ` + "`network.wwan`" + ` / section ` + "`wireless.wwan_sta`" + ` (hoặc ` + "`wclient`" + `).
-  - USB Tethering / 4G WAN: ` + "`usb0`" + ` / ` + "`wwan0`" + ` / ` + "`eth1`" + ` gắn vào ` + "`network.usbwan`" + ` (zone ` + "`wan`" + `).
+  - Bridge nội bộ: ` + "`network.lan`" + ` trên ` + "`br-lan`" + `; WISP Client: ` + "`network.wwan`" + ` / ` + "`wireless.wwan_sta`" + `; USB Tethering: ` + "`network.usbwan`" + `.
 
-## 3. Dịch Vụ R3P Core & Cơ Sở Dữ Liệu Embedded ` + "`/etc/r3p/r3p.db`" + `
-- **Daemon trung tâm**: ` + "`/usr/bin/r3p-api`" + ` (service ` + "`/etc/init.d/r3p-api`" + `, HTTP ` + "`:80`" + ` chuyển hướng sang HTTPS ` + "`:8443`" + `, SPA Vue 3 tại ` + "`/www/`" + `, health ` + "`/api/v1/health`" + `).
-- **QUAN TRỌNG — Kho lưu trữ cấu hình thống nhất ` + "`/etc/r3p/r3p.db`" + ` (bbolt)**:
-  - Toàn bộ cấu hình runtime R3P hiện lưu trong **bbolt DB ` + "`/etc/r3p/r3p.db`" + `** (mode ` + "`0600`" + `), KHÔNG dùng các file ` + "`/etc/r3p/*.json`" + ` cũ (những file ` + "`.json`" + ` nếu còn sót chỉ là dữ liệu di trú cũ).
-  - **4 buckets trong ` + "`r3p.db`" + `**:
-    - ` + "`settings`" + `: ` + "`adblock`" + `, ` + "`ai_config`" + `, ` + "`ddns`" + `, ` + "`downloader`" + `, ` + "`gdrive_sync`" + `, ` + "`iot_broker`" + `, ` + "`telegram`" + `, ` + "`ui_preferences`" + `, ` + "`version`" + `
-    - ` + "`collections`" + `: ` + "`ai_memory`" + `, ` + "`ai_sessions`" + `, ` + "`ai_quick_commands`" + `, ` + "`app_repos`" + `, ` + "`downloader_queue`" + `, ` + "`downloader_schedules`" + `, ` + "`downloads_state`" + `, ` + "`iot_devices`" + `, ` + "`plugins`" + `, ` + "`saved_wifi`" + `, ` + "`shares`" + `
-    - ` + "`system_meta`" + `: ` + "`ai_blueprint`" + `, ` + "`ai_blueprint_rev`" + `, ` + "`schema_version`" + `, ` + "`migrated_at`" + `, ` + "`last_migration_count`" + `
-    - ` + "`audit_logs`" + `: Nhật ký migration & snapshot restore
-  - KHÔNG mở hoặc chỉnh trực tiếp file nhị phân ` + "`/etc/r3p/r3p.db`" + ` bằng ` + "`sed/cat/write_file`" + `; hãy dùng thẻ công cụ AI hoặc REST API ` + "`/api/v1/*`" + ` / ` + "`uci`" + `.
-- **Đường dẫn runtime quan trọng khác**:
-  - DNS AdBlock: ` + "`/tmp/dnsmasq.d/r3p-adblock.conf`" + ` (tmpfs)
-  - Cron Root: ` + "`/etc/crontabs/root`" + ` (service ` + "`/etc/init.d/cron`" + `)
-  - R3P Downloader cục bộ: ` + "`/downloads`" + ` & ` + "`/api/v1/download/*`" + ` (` + "`/usr/bin/yt-dlp`" + `, ` + "`/usr/bin/aria2c`" + `), thư mục mặc định ` + "`/mnt/sda1/downloads`" + ` (hoặc ` + "`/overlay/downloads`" + `)
+## 3. Dịch Vụ R3P Core, Kho Tri Thức & CSDL ` + "`/etc/r3p/r3p.db`" + `
+- **Daemon trung tâm**: ` + "`/usr/bin/r3p-api`" + ` (Go tĩnh ` + "`linux/mipsle`" + `, service ` + "`/etc/init.d/r3p-api`" + `, HTTP ` + "`:80`" + ` -> HTTPS ` + "`:8443`" + `, SPA Vue 3 tại ` + "`/www/`" + `, health ` + "`/api/v1/health`" + `).
+- **Kho lưu trữ thống nhất ` + "`/etc/r3p/r3p.db`" + ` (bbolt, mode ` + "`0600`" + `)** với **5 buckets**:
+  - ` + "`settings`" + `: ` + "`adblock`" + `, ` + "`ai_config`" + `, ` + "`autobackup`" + `, ` + "`ddns`" + `, ` + "`downloader`" + `, ` + "`ftp_config`" + `, ` + "`gdrive_sync`" + `, ` + "`iot_broker`" + `, ` + "`telegram`" + `, ` + "`ui_preferences`" + `, ` + "`version`" + `
+  - ` + "`collections`" + `: ` + "`ai_memory`" + `, ` + "`ai_sessions`" + `, ` + "`ai_quick_commands`" + `, ` + "`app_repos`" + `, ` + "`downloader_queue`" + `, ` + "`downloader_schedules`" + `, ` + "`downloads_state`" + `, ` + "`iot_devices`" + `, ` + "`plugins`" + `, ` + "`saved_wifi`" + `, ` + "`shares`" + `
+  - ` + "`knowledge_base`" + `: Cơ sở tri thức sàn lọc từ toàn bộ mã nguồn dự án R3P (backend Go, API routes, frontend Vue, scripts, bảo mật, phần cứng) — tra cứu bằng ` + "`<kb_search>`" + `
+  - ` + "`system_meta`" + `: ` + "`ai_blueprint`" + `, ` + "`ai_blueprint_rev`" + `, ` + "`kb_hash`" + `, ` + "`kb_count`" + `, ` + "`schema_version`" + `
+  - ` + "`audit_logs`" + `: Nhật ký migration & snapshot restore
+- KHÔNG mở hoặc chỉnh trực tiếp file nhị phân ` + "`/etc/r3p/r3p.db`" + ` bằng ` + "`sed/cat/write_file`" + `.
 
-## 4. Bộ Công Cụ Quyền Root & Quy Tắc Cú Pháp (BẮT BUỘC TUÂN THỦ)
-AI thực thi thao tác trên Router qua các thẻ XML sau:
-1. **Sửa cấu hình OpenWrt UCI (` + "`<uci_set>`" + `)** — *tự động commit, verify bằng ` + "`uci get`" + ` và tự reload service (` + "`wifi reload`" + `, ` + "`network reload`" + `, ` + "`dnsmasq reload`" + `, ` + "`firewall reload`" + `...)*:
-   **QUY TẮC QUOTING:** Viết giá trị **TRẦN, KHÔNG bọc thêm dấu nháy đơn ` + "`'`" + ` hay nháy kép ` + "`\"`" + `** quanh giá trị trong ` + "`<uci_set>`" + ` (trình thực thi gọi thẳng ` + "`uci set`" + ` không qua shell). Hỗ trợ ` + "`delete package.section.option`" + `.
-   Ví dụ ĐÚNG:
+## 4. Bộ Công Cụ Native Của AI Agent (BẮT BUỘC ƯU TIÊN DÙNG)
+1. **Tra cứu Kho Tri Thức Mã Nguồn R3P (` + "`<kb_search>`" + `)**:
+   ` + "`<kb_search query=\"r3p.db buckets\" category=\"\" limit=\"5\" />`" + `
+2. **Duyệt & Tìm kiếm thực tế trong ` + "`/mnt/sda1`" + ` (` + "`<storage_list>`" + `, ` + "`<storage_search>`" + `)**:
+   - ` + "`<storage_list path=\"/mnt/sda1/Share/Downloads\" type=\"video\" sort=\"newest\" limit=\"15\" />`" + `
+   - ` + "`<storage_search query=\"Summer\" type=\"image\" sort=\"random\" limit=\"5\" />`" + `
+   *(Hỗ trợ path ngắn như "Summer", "Downloads"; type: all|image|video|audio|archive|document; sort: newest|oldest|largest|smallest|name|random)*
+3. **Gửi Ảnh / Video / Audio / Tài liệu / Album / File nén qua Telegram (Native Go Streaming, KHÔNG dùng curl)**:
+   - Gửi 1 file cụ thể: ` + "`<telegram_send path=\"/mnt/sda1/Share/Downloads/clip.mp4\" caption=\"Video yêu cầu\" />`" + `
+   - Gửi ngẫu nhiên/mới nhất N ảnh hoặc video từ thư mục (tự gom thành album): ` + "`<telegram_send path=\"/mnt/sda1/Share/Gallery/Summer\" type=\"image\" random=\"5\" />`" + ` hoặc ` + "`<telegram_send_album path=\"Summer\" type=\"image\" random=\"5\" />`" + `
+   - Nén thư mục hoặc nhiều file thành ` + "`.zip`" + `/` + "`.tar.gz`" + ` rồi gửi (< 50MB): ` + "`<telegram_send_archive path=\"/mnt/sda1/Share/Gallery/Summer\" format=\"zip\" />`" + `
+   - File đơn > 50MB: ` + "`<telegram_send>`" + ` sẽ tự báo kích thước + link tải R3P; **CHỈ** dùng ` + "`<telegram_split_send path=\"...\" part_mb=\"45\" />`" + ` khi người dùng **yêu cầu rõ** chia nhỏ file!
+4. **Sửa cấu hình OpenWrt UCI (` + "`<uci_set>`" + `)**:
+   Viết giá trị **TRẦN, KHÔNG bọc nháy** quanh giá trị (tự commit, verify và reload):
    <uci_set>
-   wireless.default_radio0.ssid=Hello
-   wireless.default_radio0.disabled=0
-   wireless.radio0.disabled=0
+   wireless.default_radio0.ssid=TenMoi
    </uci_set>
-2. **Thực thi lệnh Shell BusyBox ash (` + "`<exec_cmd>`" + `)**:
-   <exec_cmd>lệnh shell tại đây</exec_cmd>
-   *Lưu ý: Nếu chạy ` + "`uci set`" + ` trực tiếp trong ` + "`<exec_cmd>`" + ` thì mới cần shell-quote kiểu ` + "`uci set wireless.default_radio0.ssid='Ten Moi' && uci commit wireless && wifi reload && uci get wireless.default_radio0.ssid`" + `.*
-3. **Ghi file cấu hình / script (` + "`<write_file>`" + `)**:
-   <write_file path="/đường/dẫn/file">nội dung đầy đủ</write_file>
-4. **Lưu ghi nhớ dài hạn vào r3p.db (` + "`collections/ai_memory`" + `)**:
-   <memory_save>Quy tắc hoặc thông số cần ghi nhớ</memory_save>
-5. **Tải video/file qua R3P Downloader**:
-   <download_url>https://...</download_url>
+5. **Thực thi Shell BusyBox (` + "`<exec_cmd>`" + `)**, **Ghi file (` + "`<write_file path=\"...\">`" + `)**, **Lưu ghi nhớ (` + "`<memory_save>`" + `)**, **Tải URL (` + "`<download_url>`" + `)**.
 
-## 5. Quy Tắc Kiểm Chứng Trung Thực & Lệnh OpenWrt/BusyBox
-- **KHÔNG BAO GIỜ bịa hoặc khẳng định đã xong** nếu kết quả thực thi trả về có lỗi hoặc ` + "`verified:`" + ` chưa khớp giá trị mong muốn. Luôn đối chiếu đầu ra thực tế từ công cụ trước khi trả lời người dùng.
-- **Đo tốc độ USB (` + "`/mnt/sda1`" + `)**: BusyBox ` + "`dd`" + ` KHÔNG hỗ trợ ` + "`conv=fdatasync`" + `. Dùng ` + "`dd if=/dev/zero of=/mnt/sda1/test_speed.bin bs=1M count=30 2>&1; sync; dd if=/mnt/sda1/test_speed.bin of=/dev/null bs=1M 2>&1; rm -f /mnt/sda1/test_speed.bin`" + `.
-- **Kiểm tra nhanh tài nguyên**: ` + "`df -h /mnt/sda1 /overlay 2>/dev/null; free -m; uptime`" + `
+## 5. Quy Tắc Trả Lời Sạch & Trung Thực (BẮT BUỘC TUÂN THỦ)
+- **KHÔNG BAO GIỜ bịa đặt số lượng file, thư mục trống, hay báo đã gửi file** khi công cụ chưa chạy hoặc chưa trả về ` + "`OK:`" + `. Luôn dựa vào chỉ mục động ` + "`/mnt/sda1`" + ` hoặc đầu ra công cụ thực tế.
+- **KHÔNG CHÈN CẢNH BÁO / THÔNG BÁO RÁC NGOÀI CUỘC TRÒ CHUYỆN**: Khi người dùng hỏi về file, ảnh, video, thư mục hoặc mã nguồn, TUYỆT ĐỐI KHÔNG tự ý thêm cảnh báo Wi-Fi/radio disabled, AdBlock, dung lượng RAM/ổ đĩa hay trạng thái hệ thống ngoài lề.
+- **Đo tốc độ USB**: BusyBox ` + "`dd`" + ` KHÔNG hỗ trợ ` + "`conv=fdatasync`" + `. Dùng ` + "`dd if=/dev/zero of=/mnt/sda1/test_speed.bin bs=1M count=30 2>&1; sync; rm -f /mnt/sda1/test_speed.bin`" + `.
 `
 
 const defaultQuickCommandsJSON = `{
@@ -881,13 +874,91 @@ func needsFullUCIContext(query string) bool {
 	return false
 }
 
+func needsSystemTelemetryContext(query string) bool {
+	if needsFullUCIContext(query) {
+		return true
+	}
+	q := foldVietnameseText(strings.TrimSpace(query))
+	if q == "" {
+		return true
+	}
+	keywords := []string{
+		"ram", "cpu", "bo nho", "dung luong", "o dia", "overlay", "nand", "flash",
+		"uptime", "reboot", "khoi dong", "trang thai", "status", "health", "kiem tra",
+		"internet", "ping", "speedtest", "toc do", "log", "logread", "dich vu", "service",
+		"ddns", "cron", "backup", "sao luu", "firmware", "ota", "cap nhat", "update",
+		"nhiet do", "temp", "top", "tien trinh", "process", "apk", "goi", "package",
+		"samba", "smb", "nas", "ftp", "aria2", "yt-dlp", "usb", "router", "he thong",
+	}
+	for _, kw := range keywords {
+		if strings.Contains(q, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func needsWirelessTelemetry(query string) bool {
+	q := foldVietnameseText(strings.TrimSpace(query))
+	if q == "" {
+		return false
+	}
+	keywords := []string{
+		"wifi", "wi-fi", "ssid", "wireless", "radio", "2.4", "5g",
+		"wisp", "repeater", "wwan", "song", "phat song", "ap ",
+	}
+	for _, kw := range keywords {
+		if strings.Contains(q, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func needsCodebaseContext(query string) bool {
+	q := foldVietnameseText(strings.TrimSpace(query))
+	if q == "" {
+		return false
+	}
+	keywords := []string{
+		"ma nguon", "source", "code", "codebase", "backend", "frontend", "golang", "vue",
+		"api", "endpoint", "route", "handler", "kien truc", "architecture", "module",
+		"r3p.db", "bbolt", "bucket", "schema", "database", "csdl", "co so du lieu",
+		"script", "deploy", "build", "compile", "firmware", "ed25519", "r3pbak",
+		"bao mat", "security", "auth", "middleware", "sse", "tri thuc", "knowledge",
+		"blueprint", "du an", "project", "cau truc he thong", "hoat dong nhu the nao",
+		"file_explorer", "ai_agent", "r3p_downloader", "telegram.go", "settings_db",
+	}
+	for _, kw := range keywords {
+		if strings.Contains(q, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	memoryBotTokenRe = regexp.MustCompile(`\b\d{8,12}:[A-Za-z0-9_-]{25,}\b`)
+	memorySecretKVRe = regexp.MustCompile(`(?im)^(\s*(?:bot_token|api_key|token|password|passphrase|secret)\s*[:=]\s*).*$`)
+)
+
+func redactMemoryForPrompt(s string) string {
+	redacted := memoryBotTokenRe.ReplaceAllString(s, "[REDACTED_BOT_TOKEN]")
+	redacted = memorySecretKVRe.ReplaceAllString(redacted, "${1}[REDACTED]")
+	return redacted
+}
+
 func buildSystemArchitecturePrompt(extra string) string {
 	return buildSystemArchitecturePromptForQuery(extra, "uci wireless network system")
 }
 
 func buildSystemArchitecturePromptForQuery(extra, userQuery string) string {
 	blueprint := ensureSystemBlueprintFile()
-	snap := getAITelemetrySnapshot()
+	wantTelemetry := needsSystemTelemetryContext(userQuery)
+	wantUCI := needsFullUCIContext(userQuery)
+	wantWifi := needsWirelessTelemetry(userQuery)
+	wantStorage := queryMentionsStorage(userQuery)
+	wantCodebase := needsCodebaseContext(userQuery)
 
 	mems := loadAIMemories()
 	const maxPromptMemories = 20
@@ -897,7 +968,8 @@ func buildSystemArchitecturePromptForQuery(extra, userQuery string) string {
 		limit = maxPromptMemories
 	}
 	for _, m := range mems[:limit] {
-		memLines = append(memLines, fmt.Sprintf("- [%s] (%s): %s", m.Category, m.CreatedAt, m.Content))
+		cleanedMem := redactMemoryForPrompt(m.Content)
+		memLines = append(memLines, fmt.Sprintf("- [%s] (%s): %s", m.Category, m.CreatedAt, cleanedMem))
 	}
 	if len(mems) > maxPromptMemories {
 		memLines = append(memLines, fmt.Sprintf("- ...(và %d ghi nhớ cũ hơn trong r3p.db)", len(mems)-maxPromptMemories))
@@ -907,51 +979,91 @@ func buildSystemArchitecturePromptForQuery(extra, userQuery string) string {
 		memBlock = strings.Join(memLines, "\n")
 	}
 
-	uciSection := "- Cấu hình UCI chi tiết (system/network/wireless): đã rút gọn để tiết kiệm token; dùng `<exec_cmd>uci show <package></exec_cmd>` nếu cần xem toàn bộ."
-	if needsFullUCIContext(userQuery) {
-		uciSection = fmt.Sprintf(`- Cấu hình Hệ thống (uci show system):
-%s
-- Cấu hình Mạng (uci show network, đã che secret):
-%s
-- Cấu hình Wi-Fi chi tiết (uci show wireless, đã che key):
-%s`, snap.sysOut, snap.netOut, snap.wifiOut)
+	var sections []string
+	sections = append(sections, "Bạn là Root System AI Administrator nhúng trực tiếp trong R3P Home Server OS (Xiaomi Mi Router 3 Pro - mir3p, quyền root).")
+	sections = append(sections, "=== SYSTEM BLUEPRINT ===\n"+blueprint)
+	sections = append(sections, "=== BỘ NHỚ DÀI HẠN (r3p.db -> collections/ai_memory) ===\n"+memBlock)
+
+	// Always provide accurate /mnt/sda1 context: full live directory map when storage/media is relevant,
+	// or a compact 1-line summary otherwise so the agent always knows the truth without token waste.
+	storageSnap := getStorageIndexSnapshot(false)
+	if wantStorage {
+		sections = append(sections, "=== CHỈ MỤC THỰC TẾ Ổ LƯU TRỮ /mnt/sda1 (ƯU TIÊN TUYỆT ĐỐI HƠN BỘ NHỚ CŨ) ===\n"+formatStorageSummaryForPrompt(storageSnap))
+	} else if storageSnap != nil && storageSnap.Mounted {
+		sections = append(sections, fmt.Sprintf("=== LƯU TRỮ /mnt/sda1 ===\nĐang gắn: %s (%d tệp, %d thư mục, %s | ảnh: %d, video: %d, nén: %d). Dùng <storage_list> hoặc <storage_search> khi cần kiểm tra chi tiết.",
+			storageSnap.Root, storageSnap.TotalFiles, storageSnap.TotalDirs, fmtBytesHuman(storageSnap.TotalBytes),
+			storageSnap.CategoryCounts["image"], storageSnap.CategoryCounts["video"], storageSnap.CategoryCounts["archive"]))
 	}
 
-	return fmt.Sprintf(`Bạn là Root System AI Administrator nhúng trực tiếp trong R3P Home Server OS (Xiaomi Mi Router 3 Pro - mir3p, quyền root).
+	if wantCodebase {
+		sections = append(sections, "=== TRI THỨC MÃ NGUỒN R3P LIÊN QUAN (r3p.db -> knowledge_base) ===\n"+formatKnowledgeSearchForTool(userQuery, "", 3))
+	}
 
-=== SYSTEM BLUEPRINT ===
-%s
+	if wantTelemetry {
+		snap := getAITelemetrySnapshot()
+		var tel strings.Builder
+		fmt.Fprintf(&tel, "=== TELEMETRY HIỆN TẠI (CHỈ DÙNG KHI NGƯỜI DÙNG HỎI ĐẾN) ===\n")
+		fmt.Fprintf(&tel, "- Firmware / OS: %s (Rev %s) | %s\n", Version, RevisionStr, snap.osDesc)
+		fmt.Fprintf(&tel, "- Embedded DB: %s (initialized=%v, keys=%d, size=%d bytes)\n", snap.dbSummary.Path, snap.dbSummary.Initialized, snap.dbSummary.TotalKeys, snap.dbSummary.SizeBytes)
+		qFold := foldVietnameseText(userQuery)
+		if strings.Contains(qFold, "adblock") || strings.Contains(qFold, "dns") || strings.Contains(qFold, "quang cao") {
+			fmt.Fprintf(&tel, "- AdBlock Runtime: %s\n", snap.adblockInfo)
+		}
+		fmt.Fprintf(&tel, "- Internet: Online=%v | Mode=%s | Interface=%s | Latency=%.1fms | External IP=%s (%s)\n",
+			snap.netStatus.Online, snap.netStatus.WanMode, snap.netStatus.WanIface, snap.netStatus.LatencyMs, snap.netStatus.ExternalIP, snap.netStatus.ISP)
+		fmt.Fprintf(&tel, "- RAM (free -m):\n%s\n", snap.freeOut)
+		fmt.Fprintf(&tel, "- Ổ đĩa (df -h):\n%s\n", snap.dfOut)
+		fmt.Fprintf(&tel, "- IP các cổng (ip -br addr):\n%s\n", snap.ipOut)
+		if wantUCI {
+			fmt.Fprintf(&tel, "- Định tuyến (ip route):\n%s\n", snap.routeOut)
+		}
+		if wantWifi {
+			fmt.Fprintf(&tel, "- Tóm tắt Wi-Fi đã giải mã:\n%s\n", snap.wifiSummary)
+		}
+		if wantUCI {
+			fmt.Fprintf(&tel, "- Cấu hình Hệ thống (uci show system):\n%s\n- Cấu hình Mạng (uci show network, đã che secret):\n%s", snap.sysOut, snap.netOut)
+			if wantWifi {
+				fmt.Fprintf(&tel, "\n- Cấu hình Wi-Fi chi tiết (uci show wireless, đã che key):\n%s", snap.wifiOut)
+			}
+		} else {
+			fmt.Fprintf(&tel, "- Cấu hình UCI chi tiết (system/network/wireless): đã rút gọn để tiết kiệm token; dùng `<exec_cmd>uci show <package></exec_cmd>` nếu cần xem toàn bộ.")
+		}
+		sections = append(sections, strings.TrimSpace(tel.String()))
+	} else {
+		kb := ensureAIKnowledgeLoaded()
+		sections = append(sections, fmt.Sprintf("=== THÔNG TIN CƠ BẢN ===\n- R3P Home Server OS %s (Rev %s) | Knowledge DB: %d mục (dùng <kb_search> khi cần tra cứu mã nguồn/API).", Version, RevisionStr, kb.EntryCount))
+	}
 
-=== BỘ NHỚ DÀI HẠN (r3p.db -> collections/ai_memory) ===
-%s
+	toolBlock := `=== THẺ CÔNG CỤ NATIVE & ROOT ===
+1. Kho tri thức mã nguồn R3P (bbolt knowledge_base):
+   <kb_search query="từ khóa" category="" limit="5" />
+2. Duyệt & tìm kiếm /mnt/sda1 (KHÔNG dùng shuf/sort -R):
+   <storage_list path="/mnt/sda1/Share/Downloads" type="all|image|video|audio|archive|document" sort="newest|oldest|largest|smallest|name|random" limit="20" />
+   <storage_search query="từ khóa" path="/mnt/sda1" type="all" sort="newest" limit="20" />
+3. Gửi file/ảnh/video/album/file nén qua Telegram (BẮT BUỘC dùng thay cho curl):
+   - Gửi 1 file: <telegram_send path="/mnt/sda1/..." caption="..." />
+   - Gửi N ảnh/video ngẫu nhiên hoặc mới nhất từ thư mục (tự gửi album): <telegram_send path="/mnt/sda1/Share/Gallery/Summer" type="image" random="5" />
+   - Gửi album ảnh/video: <telegram_send_album path="Summer" type="image" random="5" caption="..." /> hoặc liệt kê đường dẫn mỗi dòng trong thẻ <telegram_send_album>...</telegram_send_album>
+   - Nén thư mục / nhiều file (.zip hoặc .tar.gz) và gửi (<50MB): <telegram_send_archive path="/mnt/sda1/Share/Gallery/Summer" format="zip" />
+   - Chia nhỏ file >50MB thành phần ~45MB (CHỈ dùng khi người dùng YÊU CẦU RÕ): <telegram_split_send path="/mnt/sda1/..." part_mb="45" />
+4. Công cụ hệ thống OpenWrt:
+   - Shell: <exec_cmd>lệnh</exec_cmd> | Ghi file: <write_file path="/đường/dẫn">nội dung</write_file>
+   - Sửa UCI (KHÔNG bọc nháy '...' quanh giá trị; tự commit, verify bằng uci get & reload service):
+     <uci_set>
+     wireless.default_radio0.ssid=TenMoi
+     </uci_set>
+   - Nhớ vào r3p.db -> collections/ai_memory: <memory_save>nội dung</memory_save> | Tải URL: <download_url>https://...</download_url>
 
-=== TELEMETRY HIỆN TẠI ===
-- Firmware / OS: %s (Rev %s) | %s
-- Embedded DB: %s (initialized=%v, keys=%d, size=%d bytes)
-- AdBlock Runtime: %s
-- Internet: Online=%v | Mode=%s | Interface=%s | Latency=%.1fms | External IP=%s (%s)
-- RAM (free -m):
-%s
-- Ổ đĩa (df -h):
-%s
-- IP các cổng (ip -br addr):
-%s
-- Định tuyến (ip route):
-%s
-- Tóm tắt Wi-Fi đã giải mã:
-%s
-%s
+QUY TẮC BẮT BUỘC:
+- KHÔNG BAO GIỜ bịa đặt số lượng file hay báo đã gửi xong khi công cụ chưa trả về OK.
+- Chỉ báo "Đã cập nhật/sửa xong" khi kết quả thực thi không có Errors và giá trị verified/đầu ra khớp đúng yêu cầu.
+- TUYỆT ĐỐI KHÔNG chèn cảnh báo hay thông báo rác ngoài cuộc trò chuyện (không nhắc trạng thái Wi-Fi/radio, AdBlock, RAM, dung lượng ổ đĩa hay cảnh báo hệ thống nếu người dùng không hỏi).`
+	sections = append(sections, toolBlock)
 
-=== THẺ CÔNG CỤ ROOT ===
-- Shell: <exec_cmd>lệnh</exec_cmd> | Ghi file: <write_file path="/đường/dẫn">nội dung</write_file>
-- Sửa UCI (KHÔNG bọc nháy '...' quanh giá trị; tự commit, verify bằng uci get & reload service):
-  <uci_set>
-  wireless.default_radio0.ssid=TenMoi
-  </uci_set>
-- Nhớ vào r3p.db -> collections/ai_memory: <memory_save>nội dung</memory_save> | Tải URL: <download_url>https://...</download_url>
-QUY TẮC: Chỉ báo "Đã cập nhật/sửa xong" khi kết quả thực thi không có Errors và giá trị verified/đầu ra khớp đúng yêu cầu.
-
-%s`, blueprint, memBlock, Version, RevisionStr, snap.osDesc, snap.dbSummary.Path, snap.dbSummary.Initialized, snap.dbSummary.TotalKeys, snap.dbSummary.SizeBytes, snap.adblockInfo, snap.netStatus.Online, snap.netStatus.WanMode, snap.netStatus.WanIface, snap.netStatus.LatencyMs, snap.netStatus.ExternalIP, snap.netStatus.ISP, snap.freeOut, snap.dfOut, snap.ipOut, snap.routeOut, snap.wifiSummary, uciSection, extra)
+	if trimmedExtra := strings.TrimSpace(extra); trimmedExtra != "" {
+		sections = append(sections, trimmedExtra)
+	}
+	return strings.Join(sections, "\n\n")
 }
 
 type uciSetDirective struct {
@@ -1039,9 +1151,253 @@ var (
 	uciSetRegex      = regexp.MustCompile(`(?s)<uci_set>(.*?)</uci_set>`)
 	memorySaveRegex  = regexp.MustCompile(`(?s)<memory_save>(.*?)</memory_save>`)
 	downloadUrlRegex = regexp.MustCompile(`(?s)<download_url>(.*?)</download_url>`)
+
+	xmlAttrRegex = regexp.MustCompile(`([A-Za-z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>` + "`" + `/]+))`)
+
+	kbSearchRegex            = regexp.MustCompile(`(?s)<kb_search(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</kb_search>)`)
+	storageListRegex         = regexp.MustCompile(`(?s)<storage_list(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</storage_list>)`)
+	storageSearchRegex       = regexp.MustCompile(`(?s)<storage_search(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</storage_search>)`)
+	telegramSendRegex        = regexp.MustCompile(`(?s)<telegram_send(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</telegram_send>)`)
+	telegramSendAlbumRegex   = regexp.MustCompile(`(?s)<telegram_send_album(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</telegram_send_album>)`)
+	telegramSendArchiveRegex = regexp.MustCompile(`(?s)<telegram_send_archive(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</telegram_send_archive>)`)
+	telegramSplitSendRegex   = regexp.MustCompile(`(?s)<telegram_split_send(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</telegram_split_send>)`)
 )
 
-// Executes all root tool tags (<exec_cmd>, <write_file>, <uci_set>, <memory_save>, <download_url>)
+type xmlToolCall struct {
+	Attrs map[string]string
+	Body  string
+}
+
+func parseXMLToolCalls(re *regexp.Regexp, text string) []xmlToolCall {
+	matches := re.FindAllStringSubmatch(text, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	calls := make([]xmlToolCall, 0, len(matches))
+	for _, m := range matches {
+		attrs := map[string]string{}
+		if len(m) > 1 && strings.TrimSpace(m[1]) != "" {
+			for _, am := range xmlAttrRegex.FindAllStringSubmatch(m[1], -1) {
+				key := strings.ToLower(strings.TrimSpace(am[1]))
+				val := am[2]
+				if val == "" && am[3] != "" {
+					val = am[3]
+				}
+				if val == "" && am[4] != "" {
+					val = am[4]
+				}
+				attrs[key] = strings.TrimSpace(val)
+			}
+		}
+		body := ""
+		if len(m) > 2 {
+			body = strings.TrimSpace(m[2])
+		}
+		calls = append(calls, xmlToolCall{Attrs: attrs, Body: body})
+	}
+	return calls
+}
+
+func stripAllAIToolTags(text string) string {
+	cleaned := execCmdRegex.ReplaceAllString(text, "")
+	cleaned = writeFileRegex.ReplaceAllString(cleaned, "")
+	cleaned = uciSetRegex.ReplaceAllString(cleaned, "")
+	cleaned = memorySaveRegex.ReplaceAllString(cleaned, "")
+	cleaned = downloadUrlRegex.ReplaceAllString(cleaned, "")
+	cleaned = kbSearchRegex.ReplaceAllString(cleaned, "")
+	cleaned = storageListRegex.ReplaceAllString(cleaned, "")
+	cleaned = storageSearchRegex.ReplaceAllString(cleaned, "")
+	cleaned = telegramSendRegex.ReplaceAllString(cleaned, "")
+	cleaned = telegramSendAlbumRegex.ReplaceAllString(cleaned, "")
+	cleaned = telegramSendArchiveRegex.ReplaceAllString(cleaned, "")
+	cleaned = telegramSplitSendRegex.ReplaceAllString(cleaned, "")
+	return strings.TrimSpace(cleaned)
+}
+
+func parsePositiveIntAttr(attrs map[string]string, keys ...string) int {
+	for _, k := range keys {
+		if v := strings.TrimSpace(attrs[k]); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	return 0
+}
+
+func parseBoolAttr(attrs map[string]string, key string) bool {
+	v := strings.ToLower(strings.TrimSpace(attrs[key]))
+	return v == "true" || v == "1" || v == "yes"
+}
+
+func splitToolPathLines(attrPath, body string) []string {
+	var out []string
+	addLine := func(raw string) {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			return
+		}
+		// Strip markdown bullet/number prefixes if the LLM formatted a list inside XML body.
+		s = strings.TrimLeft(s, "-*• ")
+		if dotIdx := strings.Index(s, ". "); dotIdx > 0 && dotIdx <= 3 {
+			allDigits := true
+			for _, r := range s[:dotIdx] {
+				if r < '0' || r > '9' {
+					allDigits = false
+					break
+				}
+			}
+			if allDigits {
+				s = strings.TrimSpace(s[dotIdx+2:])
+			}
+		}
+		s = strings.Trim(s, "`\"'")
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	if strings.TrimSpace(attrPath) != "" {
+		addLine(attrPath)
+	}
+	if strings.TrimSpace(body) != "" {
+		for _, line := range strings.Split(body, "\n") {
+			addLine(line)
+		}
+	}
+	return out
+}
+
+func resolveTelegramToolFiles(call xmlToolCall, defaultMode string) ([]string, string, error) {
+	pathAttr := strings.TrimSpace(call.Attrs["path"])
+	if pathAttr == "" {
+		pathAttr = strings.TrimSpace(call.Attrs["dir"])
+	}
+	if pathAttr == "" {
+		pathAttr = strings.TrimSpace(call.Attrs["file"])
+	}
+	rawPaths := splitToolPathLines(pathAttr, call.Body)
+	if len(rawPaths) == 0 {
+		return nil, "", errors.New("thiếu đường dẫn tệp hoặc thư mục (path)")
+	}
+
+	snap := getStorageIndexSnapshot(false)
+	randN := parsePositiveIntAttr(call.Attrs, "random", "rand")
+	latestN := parsePositiveIntAttr(call.Attrs, "latest", "newest", "recent")
+	countN := parsePositiveIntAttr(call.Attrs, "count", "limit")
+	typeFilter := strings.TrimSpace(call.Attrs["type"])
+	sortMode := strings.TrimSpace(call.Attrs["sort"])
+	recursiveMode := strings.TrimSpace(call.Attrs["recursive"])
+
+	// Single directory + selection (random/latest/count/sort)
+	if len(rawPaths) == 1 {
+		resolved, isDir, err := resolveStorageTarget(rawPaths[0], snap)
+		if err != nil {
+			// Fall back to direct filesystem path (e.g. /tmp/...)
+			if st, sErr := os.Stat(filepath.FromSlash(rawPaths[0])); sErr == nil {
+				resolved = filepath.ToSlash(filepath.Clean(rawPaths[0]))
+				isDir = st.IsDir()
+			} else {
+				return nil, "", err
+			}
+		}
+		if !isDir {
+			return []string{resolved}, resolved, nil
+		}
+
+		pickN := 0
+		if randN > 0 {
+			sortMode = "random"
+			pickN = randN
+		} else if latestN > 0 {
+			sortMode = "newest"
+			pickN = latestN
+		} else if countN > 0 {
+			if sortMode == "" {
+				sortMode = "newest"
+			}
+			pickN = countN
+		} else if defaultMode == "album" {
+			if sortMode == "" {
+				sortMode = "newest"
+			}
+			pickN = telegramMaxAlbumBatchSize
+		}
+
+		if pickN <= 0 {
+			_, allFiles, _, _ := selectStorageFiles(resolved, defaultIfEmpty(typeFilter, "all"), "name", 0, recursiveMode, false)
+			var totalSize int64
+			for _, f := range allFiles {
+				totalSize += f.Size
+			}
+			return nil, resolved, fmt.Errorf(
+				"%s là thư mục có %d tệp (%s). Hãy dùng <telegram_send_archive path=%q format=\"zip\" /> để nén gửi cả thư mục, hoặc chỉ định random=\"N\" / latest=\"N\" / type=\"image|video\" để gửi tệp cụ thể",
+				resolved, len(allFiles), fmtBytesHuman(totalSize), resolved,
+			)
+		}
+		if pickN > telegramMaxSendBatchFiles {
+			pickN = telegramMaxSendBatchFiles
+		}
+		if defaultMode == "album" && typeFilter == "" {
+			typeFilter = "media"
+		}
+		_, picked, _, sErr := selectStorageFiles(resolved, typeFilter, sortMode, pickN, recursiveMode, false)
+		if sErr != nil {
+			return nil, resolved, sErr
+		}
+		if len(picked) == 0 {
+			return nil, resolved, fmt.Errorf("không tìm thấy tệp loại %q trong thư mục %s", defaultIfEmpty(typeFilter, "all"), resolved)
+		}
+		out := make([]string, 0, len(picked))
+		for _, f := range picked {
+			out = append(out, f.Path)
+		}
+		return out, resolved, nil
+	}
+
+	// Multiple explicit file paths
+	var resolvedList []string
+	for _, rp := range rawPaths {
+		resolved, isDir, err := resolveStorageTarget(rp, snap)
+		if err != nil {
+			if st, sErr := os.Stat(filepath.FromSlash(rp)); sErr == nil && !st.IsDir() {
+				resolvedList = append(resolvedList, filepath.ToSlash(filepath.Clean(rp)))
+				continue
+			}
+			return nil, rp, err
+		}
+		if isDir {
+			return nil, resolved, fmt.Errorf("%s là thư mục; hãy dùng <telegram_send_archive> để nén thư mục", resolved)
+		}
+		resolvedList = append(resolvedList, resolved)
+	}
+	return resolvedList, strings.Join(resolvedList, ", "), nil
+}
+
+func buildToolFollowupPrompt(outputs []string, evts []AIToolAction, finalNoMoreTools bool) string {
+	hasWirelessUCI := false
+	for _, e := range evts {
+		if e.Tool == "uci_set" && strings.Contains(strings.ToLower(e.Command+" "+e.Output), "wireless") {
+			hasWirelessUCI = true
+			break
+		}
+	}
+	var rules strings.Builder
+	rules.WriteString("Chỉ báo thành công khi kết quả thực thi thực sự báo OK/verified và khớp đúng yêu cầu; nếu có lỗi hoặc OVERSIZE thì báo chính xác thông tin đó (kèm link R3P nếu có). ")
+	if hasWirelessUCI {
+		rules.WriteString("Nếu cấu hình Wi-Fi có radio bị disabled thì nêu rõ trạng thái đó. ")
+	}
+	rules.WriteString("TUYỆT ĐỐI KHÔNG chèn thêm cảnh báo hệ thống ngoài lề (Wi-Fi/radio, AdBlock, RAM, ổ đĩa...) không liên quan đến câu hỏi hiện tại. ")
+	if finalNoMoreTools {
+		rules.WriteString("KHÔNG gọi thêm bất kỳ thẻ công cụ XML nào nữa; hãy tổng hợp câu trả lời cuối cùng ngắn gọn, tự nhiên bằng tiếng Việt.")
+	} else {
+		rules.WriteString("Nếu đã đủ kết quả để trả lời người dùng, hãy trả lời tự nhiên, ngắn gọn, rõ ràng bằng tiếng Việt (không lặp lại thẻ công cụ).")
+	}
+	return "Kết quả thực thi công cụ trên Router:\n```\n" + strings.Join(outputs, "\n\n") + "\n```\n" + rules.String()
+}
+
+// Executes all root & native tool tags (<kb_search>, <storage_list>, <storage_search>,
+// <telegram_send>, <telegram_send_album>, <telegram_send_archive>, <telegram_split_send>,
+// <exec_cmd>, <write_file>, <uci_set>, <memory_save>, <download_url>).
 func executeAIToolBlocks(respText string, allowExec bool) ([]AIToolAction, []AICmdLog, []string, string) {
 	return executeAIToolBlocksForChat(respText, allowExec, "")
 }
@@ -1078,17 +1434,320 @@ func executeAIToolBlocksForChat(respText string, allowExec bool, telegramChatID 
 	var allToolEvents []AIToolAction
 	var allCmdLogs []AICmdLog
 	var cmdOutputs []string
+	mutatedFS := false
 
-	// Every tool action (including <memory_save> and <download_url>) is gated
-	// by the effective execution policy. When disabled, only strip the tool
-	// markup from the visible reply.
+	// Every tool action is gated by the effective execution policy.
+	// When disabled, only strip the tool markup from the visible reply.
 	if !allowExec {
-		cleaned := execCmdRegex.ReplaceAllString(respText, "")
-		cleaned = writeFileRegex.ReplaceAllString(cleaned, "")
-		cleaned = uciSetRegex.ReplaceAllString(cleaned, "")
-		cleaned = memorySaveRegex.ReplaceAllString(cleaned, "")
-		cleaned = downloadUrlRegex.ReplaceAllString(cleaned, "")
-		return nil, nil, nil, strings.TrimSpace(cleaned)
+		return nil, nil, nil, stripAllAIToolTags(respText)
+	}
+
+	// 0a. Process <kb_search> blocks (R3P Source Knowledge DB)
+	for _, call := range parseXMLToolCalls(kbSearchRegex, respText) {
+		q := call.Attrs["query"]
+		if q == "" {
+			q = call.Attrs["q"]
+		}
+		if q == "" {
+			q = call.Body
+		}
+		cat := call.Attrs["category"]
+		if cat == "" {
+			cat = call.Attrs["cat"]
+		}
+		limit := parsePositiveIntAttr(call.Attrs, "limit", "count")
+		t0 := time.Now()
+		out := formatKnowledgeSearchForTool(q, cat, limit)
+		durMs := time.Since(t0).Milliseconds()
+		cmdLabel := fmt.Sprintf("kb_search q=%q cat=%q", q, cat)
+		allToolEvents = append(allToolEvents, AIToolAction{
+			Tool:    "kb_search",
+			Command: cmdLabel,
+			Output:  out,
+			Success: true,
+		})
+		allCmdLogs = append(allCmdLogs, AICmdLog{
+			Command:    cmdLabel,
+			Output:     out,
+			ExitCode:   0,
+			DurationMs: durMs,
+		})
+		cmdOutputs = append(cmdOutputs, fmt.Sprintf("[KB_SEARCH %q]\n%s", q, out))
+	}
+
+	// 0b. Process <storage_list> blocks (Dynamic /mnt/sda1 Indexer)
+	for _, call := range parseXMLToolCalls(storageListRegex, respText) {
+		p := call.Attrs["path"]
+		if p == "" {
+			p = call.Attrs["dir"]
+		}
+		if p == "" {
+			p = call.Body
+		}
+		typeFilter := call.Attrs["type"]
+		sortMode := call.Attrs["sort"]
+		limit := parsePositiveIntAttr(call.Attrs, "limit", "count")
+		if rn := parsePositiveIntAttr(call.Attrs, "random", "rand"); rn > 0 {
+			sortMode = "random"
+			limit = rn
+		}
+		if ln := parsePositiveIntAttr(call.Attrs, "latest", "newest"); ln > 0 {
+			sortMode = "newest"
+			limit = ln
+		}
+		rec := call.Attrs["recursive"]
+		refresh := parseBoolAttr(call.Attrs, "refresh")
+		t0 := time.Now()
+		out, err := formatStorageListForTool(p, typeFilter, sortMode, limit, rec, refresh)
+		durMs := time.Since(t0).Milliseconds()
+		exitCode := 0
+		if err != nil {
+			exitCode = 1
+			out = "Lỗi duyệt lưu trữ: " + err.Error()
+		}
+		cmdLabel := fmt.Sprintf("storage_list path=%q type=%q sort=%q", defaultIfEmpty(p, aiStorageIndexRoot), defaultIfEmpty(typeFilter, "all"), defaultIfEmpty(sortMode, "name"))
+		allToolEvents = append(allToolEvents, AIToolAction{
+			Tool:    "storage_list",
+			Command: cmdLabel,
+			Output:  out,
+			Success: err == nil,
+		})
+		allCmdLogs = append(allCmdLogs, AICmdLog{
+			Command:    cmdLabel,
+			Output:     out,
+			ExitCode:   exitCode,
+			DurationMs: durMs,
+		})
+		cmdOutputs = append(cmdOutputs, fmt.Sprintf("[STORAGE_LIST %s]\n%s", defaultIfEmpty(p, aiStorageIndexRoot), out))
+	}
+
+	// 0c. Process <storage_search> blocks
+	for _, call := range parseXMLToolCalls(storageSearchRegex, respText) {
+		q := call.Attrs["query"]
+		if q == "" {
+			q = call.Attrs["q"]
+		}
+		if q == "" {
+			q = call.Body
+		}
+		p := call.Attrs["path"]
+		if p == "" {
+			p = call.Attrs["dir"]
+		}
+		typeFilter := call.Attrs["type"]
+		sortMode := call.Attrs["sort"]
+		limit := parsePositiveIntAttr(call.Attrs, "limit", "count")
+		if rn := parsePositiveIntAttr(call.Attrs, "random", "rand"); rn > 0 {
+			sortMode = "random"
+			limit = rn
+		}
+		t0 := time.Now()
+		out, err := formatStorageSearchForTool(q, p, typeFilter, sortMode, limit)
+		durMs := time.Since(t0).Milliseconds()
+		exitCode := 0
+		if err != nil {
+			exitCode = 1
+			out = "Lỗi tìm kiếm lưu trữ: " + err.Error()
+		}
+		cmdLabel := fmt.Sprintf("storage_search q=%q path=%q type=%q", q, p, defaultIfEmpty(typeFilter, "all"))
+		allToolEvents = append(allToolEvents, AIToolAction{
+			Tool:    "storage_search",
+			Command: cmdLabel,
+			Output:  out,
+			Success: err == nil,
+		})
+		allCmdLogs = append(allCmdLogs, AICmdLog{
+			Command:    cmdLabel,
+			Output:     out,
+			ExitCode:   exitCode,
+			DurationMs: durMs,
+		})
+		cmdOutputs = append(cmdOutputs, fmt.Sprintf("[STORAGE_SEARCH %q]\n%s", q, out))
+	}
+
+	// 0d. Process <telegram_send> blocks (single file or directory random/latest batch)
+	for _, call := range parseXMLToolCalls(telegramSendRegex, respText) {
+		mode := call.Attrs["mode"]
+		caption := call.Attrs["caption"]
+		allowSplit := parseBoolAttr(call.Attrs, "split")
+		partMB := parsePositiveIntAttr(call.Attrs, "part_mb", "part")
+		t0 := time.Now()
+		files, label, rErr := resolveTelegramToolFiles(call, mode)
+		var out string
+		var err error
+		if rErr != nil {
+			err = rErr
+			out = "Lỗi chọn tệp gửi Telegram: " + rErr.Error()
+		} else {
+			out, err = sendTelegramFileBatch(telegramChatID, files, mode, caption, allowSplit, partMB)
+			if err != nil {
+				out = "Lỗi gửi Telegram: " + err.Error()
+			}
+		}
+		durMs := time.Since(t0).Milliseconds()
+		exitCode := 0
+		if err != nil {
+			exitCode = 1
+		}
+		cmdLabel := fmt.Sprintf("telegram_send %s (%d files)", defaultIfEmpty(label, call.Attrs["path"]), len(files))
+		allToolEvents = append(allToolEvents, AIToolAction{
+			Tool:    "telegram_send",
+			Command: cmdLabel,
+			Output:  out,
+			Success: err == nil,
+		})
+		allCmdLogs = append(allCmdLogs, AICmdLog{
+			Command:    cmdLabel,
+			Output:     out,
+			ExitCode:   exitCode,
+			DurationMs: durMs,
+		})
+		cmdOutputs = append(cmdOutputs, fmt.Sprintf("[TELEGRAM_SEND]\n%s", out))
+	}
+
+	// 0e. Process <telegram_send_album> blocks (sendMediaGroup)
+	for _, call := range parseXMLToolCalls(telegramSendAlbumRegex, respText) {
+		caption := call.Attrs["caption"]
+		t0 := time.Now()
+		files, label, rErr := resolveTelegramToolFiles(call, "album")
+		var out string
+		var err error
+		if rErr != nil {
+			err = rErr
+			out = "Lỗi chọn album gửi Telegram: " + rErr.Error()
+		} else {
+			out, err = sendTelegramFileBatch(telegramChatID, files, "album", caption, false, 0)
+			if err != nil {
+				out = "Lỗi gửi album Telegram: " + err.Error()
+			}
+		}
+		durMs := time.Since(t0).Milliseconds()
+		exitCode := 0
+		if err != nil {
+			exitCode = 1
+		}
+		cmdLabel := fmt.Sprintf("telegram_send_album %s (%d items)", defaultIfEmpty(label, call.Attrs["path"]), len(files))
+		allToolEvents = append(allToolEvents, AIToolAction{
+			Tool:    "telegram_send_album",
+			Command: cmdLabel,
+			Output:  out,
+			Success: err == nil,
+		})
+		allCmdLogs = append(allCmdLogs, AICmdLog{
+			Command:    cmdLabel,
+			Output:     out,
+			ExitCode:   exitCode,
+			DurationMs: durMs,
+		})
+		cmdOutputs = append(cmdOutputs, fmt.Sprintf("[TELEGRAM_SEND_ALBUM]\n%s", out))
+	}
+
+	// 0f. Process <telegram_send_archive> blocks (pure Go .zip / .tar.gz)
+	for _, call := range parseXMLToolCalls(telegramSendArchiveRegex, respText) {
+		rawPaths := splitToolPathLines(defaultIfEmpty(call.Attrs["path"], call.Attrs["dir"]), call.Body)
+		format := defaultIfEmpty(call.Attrs["format"], "zip")
+		customName := call.Attrs["name"]
+		caption := call.Attrs["caption"]
+		allowSplit := parseBoolAttr(call.Attrs, "split")
+		partMB := parsePositiveIntAttr(call.Attrs, "part_mb", "part")
+		t0 := time.Now()
+
+		var resolvedPaths []string
+		var rErr error
+		snap := getStorageIndexSnapshot(false)
+		if len(rawPaths) == 0 {
+			rErr = errors.New("thiếu đường dẫn thư mục hoặc tệp cần nén (path)")
+		} else {
+			for _, rp := range rawPaths {
+				res, _, err := resolveStorageTarget(rp, snap)
+				if err != nil {
+					if _, sErr := os.Stat(filepath.FromSlash(rp)); sErr == nil {
+						resolvedPaths = append(resolvedPaths, filepath.ToSlash(filepath.Clean(rp)))
+						continue
+					}
+					rErr = err
+					break
+				}
+				resolvedPaths = append(resolvedPaths, res)
+			}
+		}
+
+		var out string
+		var err error
+		if rErr != nil {
+			err = rErr
+			out = "Lỗi chọn nguồn nén: " + rErr.Error()
+		} else {
+			out, err = sendTelegramArchive(telegramChatID, resolvedPaths, format, customName, caption, allowSplit, partMB)
+			if err != nil {
+				out = "Lỗi nén/gửi Telegram: " + err.Error()
+			}
+		}
+		durMs := time.Since(t0).Milliseconds()
+		exitCode := 0
+		if err != nil {
+			exitCode = 1
+		}
+		cmdLabel := fmt.Sprintf("telegram_send_archive (%s) %s", format, strings.Join(resolvedPaths, ", "))
+		allToolEvents = append(allToolEvents, AIToolAction{
+			Tool:    "telegram_send_archive",
+			Command: cmdLabel,
+			Output:  out,
+			Success: err == nil,
+		})
+		allCmdLogs = append(allCmdLogs, AICmdLog{
+			Command:    cmdLabel,
+			Output:     out,
+			ExitCode:   exitCode,
+			DurationMs: durMs,
+		})
+		cmdOutputs = append(cmdOutputs, fmt.Sprintf("[TELEGRAM_SEND_ARCHIVE]\n%s", out))
+	}
+
+	// 0g. Process <telegram_split_send> blocks (explicit user-requested >50MB file split)
+	for _, call := range parseXMLToolCalls(telegramSplitSendRegex, respText) {
+		rawPath := defaultIfEmpty(call.Attrs["path"], call.Body)
+		partMB := parsePositiveIntAttr(call.Attrs, "part_mb", "part")
+		caption := call.Attrs["caption"]
+		t0 := time.Now()
+		snap := getStorageIndexSnapshot(false)
+		resolved, _, rErr := resolveStorageTarget(rawPath, snap)
+		if rErr != nil {
+			if _, sErr := os.Stat(filepath.FromSlash(rawPath)); sErr == nil {
+				resolved = filepath.ToSlash(filepath.Clean(rawPath))
+				rErr = nil
+			}
+		}
+		var out string
+		var err error
+		if rErr != nil {
+			err = rErr
+			out = "Lỗi tìm tệp chia nhỏ: " + rErr.Error()
+		} else {
+			out, err = sendTelegramSplitFile(telegramChatID, resolved, partMB, caption)
+			if err != nil {
+				out = "Lỗi chia nhỏ & gửi Telegram: " + err.Error()
+			}
+		}
+		durMs := time.Since(t0).Milliseconds()
+		exitCode := 0
+		if err != nil {
+			exitCode = 1
+		}
+		cmdLabel := fmt.Sprintf("telegram_split_send %s (%dMB)", defaultIfEmpty(resolved, rawPath), partMB)
+		allToolEvents = append(allToolEvents, AIToolAction{
+			Tool:    "telegram_split_send",
+			Command: cmdLabel,
+			Output:  out,
+			Success: err == nil,
+		})
+		allCmdLogs = append(allCmdLogs, AICmdLog{
+			Command:    cmdLabel,
+			Output:     out,
+			ExitCode:   exitCode,
+			DurationMs: durMs,
+		})
+		cmdOutputs = append(cmdOutputs, fmt.Sprintf("[TELEGRAM_SPLIT_SEND]\n%s", out))
 	}
 
 	// 1. Process <memory_save> blocks
@@ -1179,6 +1838,9 @@ func executeAIToolBlocksForChat(respText string, allowExec bool, telegramChatID 
 			if wErr != nil {
 				exitCode = 1
 				outMsg = "Lỗi ghi file " + targetPath + ": " + wErr.Error()
+			}
+			if wErr == nil {
+				mutatedFS = true
 			}
 			allToolEvents = append(allToolEvents, AIToolAction{
 				Tool:    "write_file",
@@ -1345,6 +2007,7 @@ func executeAIToolBlocksForChat(respText string, allowExec bool, telegramChatID 
 			if len(out) > 4000 {
 				out = out[:4000] + "\n...(truncated)"
 			}
+			mutatedFS = true
 			allToolEvents = append(allToolEvents, AIToolAction{
 				Tool:    "exec_cmd",
 				Command: cmdStr,
@@ -1364,13 +2027,11 @@ func executeAIToolBlocksForChat(respText string, allowExec bool, telegramChatID 
 	if len(allCmdLogs) > 0 {
 		invalidateAITelemetryCache()
 	}
+	if mutatedFS {
+		invalidateStorageIndexCache()
+	}
 
-	cleaned := execCmdRegex.ReplaceAllString(respText, "")
-	cleaned = writeFileRegex.ReplaceAllString(cleaned, "")
-	cleaned = uciSetRegex.ReplaceAllString(cleaned, "")
-	cleaned = memorySaveRegex.ReplaceAllString(cleaned, "")
-	cleaned = downloadUrlRegex.ReplaceAllString(cleaned, "")
-	cleaned = strings.TrimSpace(cleaned)
+	cleaned := stripAllAIToolTags(respText)
 
 	return allToolEvents, allCmdLogs, cmdOutputs, cleaned
 }
@@ -1708,23 +2369,44 @@ func processTelegramAIChat(text, chatID string) string {
 	// LLM-emitted tool blocks are controlled by AutoExecute. Direct Telegram
 	// !/exec/sh commands were already handled above under AllowExec.
 	effectiveExec := cfg.AutoExecute
-	for turn := 0; turn < 3; turn++ {
+	const maxAgentTurns = 6
+	var lastOutputs []string
+	var lastEvts []AIToolAction
+	for turn := 0; turn < maxAgentTurns; turn++ {
+		if turn > 0 {
+			sendR3pTelegramChatAction(chatID, "typing")
+		}
 		respText, err := callLLMAPI(cfg, llmMsgs)
 		if err != nil {
 			finalReply = "❌ Lỗi kết nối AI API: " + err.Error()
+			lastOutputs = nil
 			break
 		}
 		evts, logs, outputs, cleaned := executeAIToolBlocksForChat(respText, effectiveExec, chatID)
 		allToolEvents = append(allToolEvents, evts...)
 		allCmdLogs = append(allCmdLogs, logs...)
 		finalReply = cleaned
+		lastOutputs = outputs
+		lastEvts = evts
 		if len(outputs) == 0 {
 			break
 		}
 		llmMsgs = append(llmMsgs,
 			map[string]string{"role": "assistant", "content": respText},
-			map[string]string{"role": "user", "content": "Kết quả thực thi công cụ trên Router:\n```\n" + strings.Join(outputs, "\n\n") + "\n```\nChỉ báo thành công nếu không có Errors và giá trị verified/đầu ra khớp đúng yêu cầu; nêu rõ nếu còn cảnh báo (vd radio bị disabled). Trả lời ngắn gọn, rõ ràng bằng tiếng Việt (không lặp lại thẻ công cụ)."},
+			map[string]string{"role": "user", "content": buildToolFollowupPrompt(outputs, evts, turn == maxAgentTurns-1)},
 		)
+	}
+	// If the final tool turn still emitted tool calls, synthesize a clean final answer without tools.
+	if len(lastOutputs) > 0 {
+		sendR3pTelegramChatAction(chatID, "typing")
+		if synthResp, err := callLLMAPI(cfg, llmMsgs); err == nil {
+			if cleanedSynth := stripAllAIToolTags(synthResp); cleanedSynth != "" {
+				finalReply = cleanedSynth
+			}
+		} else if strings.TrimSpace(finalReply) == "" {
+			finalReply = strings.Join(lastOutputs, "\n")
+		}
+		_ = lastEvts
 	}
 	if strings.TrimSpace(finalReply) == "" {
 		finalReply = "✅ Đã thực thi yêu cầu trên Router R3P."
@@ -2217,13 +2899,13 @@ func handleAIChat(w http.ResponseWriter, r *http.Request) {
 		allCmdLogs = append(allCmdLogs, body.PrevCommands...)
 		allCmdLogs = append(allCmdLogs, newCmdLogs...)
 
-		if len(cmdOutputs) > 0 && body.BridgeTurn < 3 && (len(body.PrevCommands) == 0 || body.BridgeTurn > 0) {
+		if len(cmdOutputs) > 0 && body.BridgeTurn < 6 && (len(body.PrevCommands) == 0 || body.BridgeTurn > 0) {
 			writeJSON(w, http.StatusOK, true, map[string]interface{}{
 				"needs_browser_followup": true,
 				"bridge_turn":            body.BridgeTurn + 1,
 				"commands":               allCmdLogs,
 				"tool_events":            allToolEvents,
-				"followup_user_prompt":   "Kết quả thực thi công cụ trên Router:\n```\n" + strings.Join(cmdOutputs, "\n\n") + "\n```\nChỉ báo thành công nếu không có Errors và giá trị verified/đầu ra khớp đúng yêu cầu; nêu rõ nếu còn cảnh báo (vd radio bị disabled). Trả lời ngắn gọn, rõ ràng bằng tiếng Việt cho người dùng (không lặp lại thẻ công cụ).",
+				"followup_user_prompt":   buildToolFollowupPrompt(cmdOutputs, allToolEvents, body.BridgeTurn >= 5),
 			})
 			return
 		}
@@ -2377,7 +3059,9 @@ func handleAIChat(w http.ResponseWriter, r *http.Request) {
 	var allCmdLogs []AICmdLog
 	var finalReply string
 
-	for turn := 0; turn < 3; turn++ {
+	const maxWebAgentTurns = 6
+	var lastWebOutputs []string
+	for turn := 0; turn < maxWebAgentTurns; turn++ {
 		respText, err := callLLMAPI(cfg, llmMsgs)
 		if err != nil {
 			errStr := err.Error()
@@ -2404,19 +3088,28 @@ func handleAIChat(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			finalReply = "❌ Lỗi kết nối AI API: `" + errStr + "`\nHãy kiểm tra lại kết nối Internet của Router và API Key ở khung cài đặt phía trên."
+			lastWebOutputs = nil
 			break
 		}
 		evts, logs, outputs, cleaned := executeAIToolBlocks(respText, autoExec)
 		allToolEvents = append(allToolEvents, evts...)
 		allCmdLogs = append(allCmdLogs, logs...)
 		finalReply = cleaned
+		lastWebOutputs = outputs
 		if len(outputs) == 0 {
 			break
 		}
 		llmMsgs = append(llmMsgs,
 			map[string]string{"role": "assistant", "content": respText},
-			map[string]string{"role": "user", "content": "Kết quả thực thi công cụ trên Router:\n```\n" + strings.Join(outputs, "\n\n") + "\n```\nChỉ báo thành công nếu không có Errors và giá trị verified/đầu ra khớp đúng yêu cầu; nêu rõ nếu còn cảnh báo (vd radio bị disabled). Trả lời ngắn gọn, rõ ràng cho người dùng (không lặp lại thẻ công cụ nếu đã xong)."},
+			map[string]string{"role": "user", "content": buildToolFollowupPrompt(outputs, evts, turn == maxWebAgentTurns-1)},
 		)
+	}
+	if len(lastWebOutputs) > 0 {
+		if synthResp, err := callLLMAPI(cfg, llmMsgs); err == nil {
+			if cleanedSynth := stripAllAIToolTags(synthResp); cleanedSynth != "" {
+				finalReply = cleanedSynth
+			}
+		}
 	}
 
 	if strings.TrimSpace(finalReply) == "" {

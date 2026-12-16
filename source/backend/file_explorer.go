@@ -490,6 +490,7 @@ func handleExplorerWrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = runCmd(2, "sync")
+	invalidateStorageIndexCache()
 
 	writeJSON(w, http.StatusOK, true, map[string]interface{}{
 		"saved":   true,
@@ -563,6 +564,7 @@ func handleExplorerCreate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_, _ = runCmd(2, "sync")
+	invalidateStorageIndexCache()
 
 	writeJSON(w, http.StatusOK, true, map[string]interface{}{
 		"created": true,
@@ -613,6 +615,7 @@ func handleExplorerDelete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_, _ = runCmd(2, "sync")
+	invalidateStorageIndexCache()
 
 	writeJSON(w, http.StatusOK, true, map[string]interface{}{
 		"deleted": true,
