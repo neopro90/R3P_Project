@@ -23,7 +23,7 @@ async function submit() {
 </script>
 
 <template>
-  <main class="fixed inset-0 z-50 w-screen h-screen flex items-center justify-center p-4 bg-[var(--bg-base)] overflow-y-auto">
+<main class="login-screen fixed inset-0 z-50 w-screen h-screen flex items-center justify-center p-4 bg-[var(--bg-base)] overflow-y-auto">
     <!-- Card is strictly constrained to 380px via inline style & login-card class -->
     <div
       class="pro-card login-card p-6 bg-[var(--bg-card)] border border-white/10 rounded-2xl shadow-2xl shrink-0"

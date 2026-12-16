@@ -1717,6 +1717,7 @@ func handleNASOverview(w http.ResponseWriter, r *http.Request) {
 		Percent    float64 `json:"percent"`
 	}
 	var volumes []diskVolume
+	seenMount := map[string]bool{}
 	lines := strings.Split(dfOut, "\n")
 	if len(lines) > 1 {
 		for _, line := range lines[1:] {
@@ -1737,12 +1738,20 @@ func handleNASOverview(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 			}
+			// Deduplicate identical mount points (e.g. /dev/ubi0_1 and overlayfs:/overlay both mapping to /overlay)
+			if seenMount[mp] {
+				continue
+			}
+			seenMount[mp] = true
 			tot, _ := strconv.ParseUint(f[1], 10, 64)
 			used, _ := strconv.ParseUint(f[2], 10, 64)
 			avail, _ := strconv.ParseUint(f[3], 10, 64)
 			pct := 0.0
 			if tot > 0 {
 				pct = float64(used) / float64(tot) * 100
+				if used > 0 && pct < 0.01 {
+					pct = 0.01
+				}
 			}
 			label := "System Partition"
 			switch {
@@ -1752,7 +1761,7 @@ func handleNASOverview(w http.ResponseWriter, r *http.Request) {
 				label = "RAM Disk (tmpfs /tmp)"
 			case mp == "/rom":
 				label = "Read-Only SquashFS (/rom)"
-			case strings.HasPrefix(dev, "/dev/sd"):
+			case strings.HasPrefix(dev, "/dev/sd") || strings.HasPrefix(mp, "/mnt/sd"):
 				label = "USB 3.0 External Storage (" + dev + ")"
 			}
 			volumes = append(volumes, diskVolume{
@@ -1766,6 +1775,24 @@ func handleNASOverview(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
+	// Prioritize writable user/system volumes (/mnt/sd*, /overlay, /tmp) ahead of read-only /rom.
+	volRank := func(mp string) int {
+		switch {
+		case strings.HasPrefix(mp, "/mnt/sd"):
+			return 0
+		case mp == "/overlay":
+			return 1
+		case mp == "/tmp":
+			return 2
+		case mp == "/rom":
+			return 4
+		default:
+			return 3
+		}
+	}
+	sort.SliceStable(volumes, func(i, j int) bool {
+		return volRank(volumes[i].MountPoint) < volRank(volumes[j].MountPoint)
+	})
 
 	// Browse requested directory
 	browseDir := r.URL.Query().Get("dir")

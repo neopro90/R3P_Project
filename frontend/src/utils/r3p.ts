@@ -54,3 +54,61 @@ export function extractAdblockSummary(payload: AdblockDashboardPayload | null | 
     blockedHits: Number.isFinite(blockedHits) ? blockedHits : 0,
   }
 }
+
+export interface StorageVolumeLike {
+  total_kb?: number
+  used_kb?: number
+  avail_kb?: number
+  percent?: number
+}
+
+/**
+ * Computes the accurate usage percentage of a disk volume from raw KB counters
+ * (avoiding BusyBox / integer truncation that displays non-empty large drives as 0%).
+ */
+export function computeVolumePercent(vol: StorageVolumeLike | null | undefined): number {
+  if (!vol) return 0
+  const total = Number(vol.total_kb ?? 0)
+  const used = Number(vol.used_kb ?? 0)
+  if (Number.isFinite(total) && total > 0 && Number.isFinite(used) && used >= 0) {
+    return Math.min(100, Math.max(0, (used / total) * 100))
+  }
+  const fallback = Number(vol.percent ?? 0)
+  if (!Number.isFinite(fallback) || fallback <= 0) return 0
+  return Math.min(100, Math.max(0, fallback))
+}
+
+/**
+ * Formats volume percentage cleanly: preserves sub-1% values (e.g. "0.18%" on a 500GB SSD
+ * with 850 MB of files) instead of rounding down to "0%".
+ */
+export function formatVolumePercent(vol: StorageVolumeLike | null | undefined): string {
+  if (!vol) return '0%'
+  const used = Number(vol.used_kb ?? 0)
+  const pct = computeVolumePercent(vol)
+  if (pct <= 0) return '0%'
+  if (used > 0 && pct < 0.01) return '<0.01%'
+  if (pct < 1) return `${pct.toFixed(2)}%`
+  if (pct < 10) return `${pct.toFixed(1)}%`
+  return `${Math.round(pct)}%`
+}
+
+/**
+ * Computes a visually honest progress-bar width percentage so non-empty large drives
+ * never look completely empty at 0px width.
+ */
+export function computeVolumeBarWidth(vol: StorageVolumeLike | null | undefined): number {
+  if (!vol) return 0
+  const used = Number(vol.used_kb ?? 0)
+  const pct = computeVolumePercent(vol)
+  if (pct <= 0 && used <= 0) return 0
+  return Math.min(100, Math.max(3, pct))
+}
+
+export function formatStorageKB(kb: number | undefined): string {
+  if (!kb || !Number.isFinite(kb) || kb <= 0) return '0 MB'
+  if (kb >= 1024 * 1024 * 1024) return `${(kb / (1024 * 1024 * 1024)).toFixed(2)} TB`
+  if (kb >= 1024 * 1024) return `${(kb / (1024 * 1024)).toFixed(1)} GB`
+  if (kb >= 1024) return `${(kb / 1024).toFixed(1)} MB`
+  return `${Math.round(kb)} KB`
+}

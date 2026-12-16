@@ -7,6 +7,7 @@ describe('useUiPreferences composable', () => {
     delete document.documentElement.dataset.theme
     delete document.documentElement.dataset.accent
     delete document.documentElement.dataset.hass
+    delete document.documentElement.dataset.ui
     document.documentElement.lang = ''
   })
 
@@ -19,6 +20,36 @@ describe('useUiPreferences composable', () => {
     expect(prefs.state.accent).toBe('blue')
     expect(prefs.state.lang).toBe('vi')
     expect(prefs.state.hassStyle).toBe('hass-mushroom')
+    expect(prefs.state.uiInterface).toBe('basic')
+  })
+
+  it('switches between the Basic and Glass interface surfaces', async () => {
+    const { useUiPreferences } = await import('@/composables/useUiPreferences')
+    const prefs = useUiPreferences()
+
+    prefs.setUiInterface('glass')
+    expect(prefs.state.uiInterface).toBe('glass')
+    expect(document.documentElement.dataset.ui).toBe('glass')
+    expect(document.documentElement.dataset.hass).toBeUndefined()
+    expect(document.documentElement.dataset.accent).toBeUndefined()
+
+    prefs.setUiInterface('bigsur')
+    expect(prefs.state.uiInterface).toBe('bigsur')
+    expect(document.documentElement.dataset.ui).toBe('bigsur')
+    expect(document.documentElement.dataset.hass).toBeUndefined()
+    expect(document.documentElement.dataset.accent).toBeUndefined()
+
+    prefs.setUiInterface('liquid')
+    expect(prefs.state.uiInterface).toBe('liquid')
+    expect(document.documentElement.dataset.ui).toBe('liquid')
+    expect(document.documentElement.dataset.hass).toBeUndefined()
+    expect(document.documentElement.dataset.accent).toBeUndefined()
+
+    prefs.setUiInterface('basic')
+    expect(prefs.state.uiInterface).toBe('basic')
+    expect(document.documentElement.dataset.ui).toBe('basic')
+    expect(document.documentElement.dataset.hass).toBe('hass-mushroom')
+    expect(document.documentElement.dataset.accent).toBe('blue')
   })
 
   it('applies theme, accent, hassStyle, and language preferences to DOM', async () => {
@@ -86,6 +117,7 @@ describe('useUiPreferences composable', () => {
               accent: 'teal',
               lang: 'en',
               hassStyle: 'hass-neon',
+              uiInterface: 'glass',
             },
           },
         }),
@@ -105,6 +137,8 @@ describe('useUiPreferences composable', () => {
     expect(prefs.state.lang).toBe('vi')
     expect(prefs.state.hassStyle).toBe('hass-neon')
     expect(document.documentElement.dataset.theme).toBe('light')
+    expect(prefs.state.uiInterface).toBe('glass')
+    expect(document.documentElement.dataset.ui).toBe('glass')
     prefs.setServerSync(false)
     vi.unstubAllGlobals()
   })

@@ -3,6 +3,9 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import AppTopbar from '@/components/layout/AppTopbar.vue'
+import BigSurSidebar from '@/components/layout/BigSurSidebar.vue'
+import GlassSidebar from '@/components/layout/GlassSidebar.vue'
+import LiquidSidebar from '@/components/layout/LiquidSidebar.vue'
 import ConfirmHost from '@/components/ui/ConfirmHost.vue'
 import LoginView from '@/views/LoginView.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -44,7 +47,7 @@ watch(
 )
 
 watch(
-  () => [preferences.state.theme, preferences.state.accent, preferences.state.hassStyle],
+  () => [preferences.state.theme, preferences.state.accent, preferences.state.hassStyle, preferences.state.uiInterface],
   () => preferences.applyTheme(),
   { immediate: true },
 )
@@ -112,59 +115,67 @@ onUnmounted(() => {
     {{ preferences.t('checking_session') }}
   </main>
   <LoginView v-else-if="!auth.authenticated" />
-  <div v-else class="app-shell flex h-screen overflow-hidden relative">
+  <div v-else class="app-shell flex h-screen overflow-hidden relative" :class="{ 'bigsur-shell': preferences.state.uiInterface === 'bigsur' }">
     <a class="skip-link" href="#main-content">Bỏ qua đến nội dung chính</a>
 
-    <!-- Desktop persistent sidebar -->
-    <AppSidebar
-      :collapsed="collapsed"
-      class="hidden lg:flex"
-      @toggle="collapsed = !collapsed"
-    />
-
-    <!-- Mobile slide-over drawer -->
-    <div
-      v-if="mobileSidebarOpen"
-      id="mobile-sidebar"
-      class="fixed inset-0 z-50 lg:hidden flex"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Danh mục điều hướng"
-      v-modal="{ onClose: closeMobileSidebar }"
-    >
-      <div
-        class="fixed inset-0 backdrop-blur-sm transition-opacity"
-        style="background: rgba(2, 6, 23, 0.66)"
-        aria-hidden="true"
-        @click="closeMobileSidebar"
-      ></div>
-      <div class="relative w-[300px] max-w-[88vw] h-full z-10 shadow-2xl flex flex-col bg-[var(--bg-sidebar)]">
+    <div class="bigsur-window-stage">
+      <div class="bigsur-window">
+        <!-- Desktop persistent sidebar -->
+        <BigSurSidebar v-if="preferences.state.uiInterface === 'bigsur'" />
+        <GlassSidebar v-else-if="preferences.state.uiInterface === 'glass'" />
+        <LiquidSidebar v-else-if="preferences.state.uiInterface === 'liquid'" />
         <AppSidebar
-          :collapsed="false"
-          :is-mobile="true"
-          @close="closeMobileSidebar"
+          v-else
+          :collapsed="collapsed"
+          class="hidden lg:flex"
+          @toggle="collapsed = !collapsed"
         />
+
+        <!-- Mobile slide-over drawer -->
+        <div
+          v-if="mobileSidebarOpen"
+          id="mobile-sidebar"
+          class="fixed inset-0 z-50 lg:hidden flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Danh mục điều hướng"
+          v-modal="{ onClose: closeMobileSidebar }"
+        >
+          <div
+            class="fixed inset-0 backdrop-blur-sm transition-opacity"
+            style="background: rgba(2, 6, 23, 0.66)"
+            aria-hidden="true"
+            @click="closeMobileSidebar"
+          ></div>
+          <div class="relative w-[300px] max-w-[88vw] h-full z-10 shadow-2xl flex flex-col bg-[var(--bg-sidebar)]">
+            <AppSidebar
+              :collapsed="false"
+              :is-mobile="true"
+              @close="closeMobileSidebar"
+            />
+          </div>
+        </div>
+
+        <!-- Main workspace column -->
+        <div class="bigsur-main-pane flex min-w-0 flex-1 flex-col">
+          <AppTopbar @open-mobile-sidebar="mobileSidebarOpen = true" />
+
+          <div
+            v-if="streamError"
+            class="flex items-center gap-2 px-4 py-2 text-xs font-medium"
+            style="background: var(--danger-bg); color: var(--accent-danger); border-bottom: 1px solid var(--danger-border)"
+            role="status"
+            aria-live="polite"
+          >
+            <span aria-hidden="true">⚠</span>
+            <span>{{ streamError }}</span>
+          </div>
+
+          <main id="main-content" class="app-main-scroll" tabindex="-1">
+            <RouterView />
+          </main>
+        </div>
       </div>
-    </div>
-
-    <!-- Main workspace column -->
-    <div class="flex min-w-0 flex-1 flex-col">
-      <AppTopbar @open-mobile-sidebar="mobileSidebarOpen = true" />
-
-      <div
-        v-if="streamError"
-        class="flex items-center gap-2 px-4 py-2 text-xs font-medium"
-        style="background: var(--danger-bg); color: var(--accent-danger); border-bottom: 1px solid var(--danger-border)"
-        role="status"
-        aria-live="polite"
-      >
-        <span aria-hidden="true">⚠</span>
-        <span>{{ streamError }}</span>
-      </div>
-
-      <main id="main-content" class="app-main-scroll" tabindex="-1">
-        <RouterView />
-      </main>
     </div>
 
     <!-- Mobile bottom navigation with safe-area padding -->

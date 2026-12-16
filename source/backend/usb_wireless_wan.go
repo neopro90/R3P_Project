@@ -527,9 +527,9 @@ func scanUSBStorageDevices() []USBStorageDeviceInfo {
 				MountPoint: mp,
 				Mounted:    mp != "",
 				TotalGB:    totGB,
-				UsedGB:     float64(int((float64(capInfo.UsedKB)/(1024*1024))*100)) / 100,
-				AvailGB:    float64(int((float64(capInfo.AvailKB)/(1024*1024))*100)) / 100,
-				UsePct:     float64(int(capInfo.Pct*10)) / 10,
+				UsedGB:     float64(int((float64(capInfo.UsedKB)/(1024*1024))*100+0.5)) / 100,
+				AvailGB:    float64(int((float64(capInfo.AvailKB)/(1024*1024))*100+0.5)) / 100,
+				UsePct:     roundStoragePercent(capInfo.Pct, capInfo.UsedKB),
 				ReadAhead:  readAhead,
 				MaxSectors: maxSectors,
 			})
@@ -570,9 +570,9 @@ func scanUSBStorageDevices() []USBStorageDeviceInfo {
 					MountPoint: mp,
 					Mounted:    mp != "",
 					TotalGB:    totGB,
-					UsedGB:     float64(int((float64(capInfo.UsedKB)/(1024*1024))*100)) / 100,
-					AvailGB:    float64(int((float64(capInfo.AvailKB)/(1024*1024))*100)) / 100,
-					UsePct:     float64(int(capInfo.Pct*10)) / 10,
+					UsedGB:     float64(int((float64(capInfo.UsedKB)/(1024*1024))*100+0.5)) / 100,
+					AvailGB:    float64(int((float64(capInfo.AvailKB)/(1024*1024))*100+0.5)) / 100,
+					UsePct:     roundStoragePercent(capInfo.Pct, capInfo.UsedKB),
 					ReadAhead:  readAhead,
 					MaxSectors: maxSectors,
 				})
@@ -584,6 +584,20 @@ func scanUSBStorageDevices() []USBStorageDeviceInfo {
 		list = []USBStorageDeviceInfo{}
 	}
 	return list
+}
+
+func roundStoragePercent(pct float64, usedKB uint64) float64 {
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	rounded := float64(int(pct*100+0.5)) / 100
+	if usedKB > 0 && rounded < 0.01 {
+		return 0.01
+	}
+	return rounded
 }
 
 // GET /api/v1/usb/status & /api/v1/usb/disks

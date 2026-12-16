@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   NEW_PASSWORD_MIN_LENGTH,
   BACKUP_PASSPHRASE_MIN_LENGTH,
+  computeVolumeBarWidth,
+  computeVolumePercent,
   extractAdblockSummary,
+  formatStorageKB,
+  formatVolumePercent,
   isEncryptedBackupFilename,
   validateBackupPassphrase,
   validateNewPassword,
@@ -52,5 +56,24 @@ describe('v1.1.37 UI helpers', () => {
       blockedHits: 5,
     })
     expect(extractAdblockSummary(null)).toEqual({ enabled: false, activeRules: 0, blockedHits: 0 })
+  })
+
+  it('preserves sub-1% storage percentages instead of truncating large USB drives to 0%', () => {
+    const usb500GB = {
+      total_kb: 480_644_800,
+      used_kb: 867_964,
+      avail_kb: 479_760_452,
+      percent: 0.18058324983438914,
+    }
+    expect(computeVolumePercent(usb500GB)).toBeCloseTo(0.18058, 4)
+    expect(formatVolumePercent(usb500GB)).toBe('0.18%')
+    expect(computeVolumeBarWidth(usb500GB)).toBeGreaterThanOrEqual(3)
+    expect(formatStorageKB(usb500GB.used_kb)).toBe('847.6 MB')
+    expect(formatStorageKB(usb500GB.total_kb)).toBe('458.4 GB')
+
+    expect(formatVolumePercent({ total_kb: 211_708, used_kb: 46_832 })).toBe('22%')
+    expect(formatVolumePercent({ total_kb: 221_352, used_kb: 10_424 })).toBe('4.7%')
+    expect(formatVolumePercent({ total_kb: 100_000, used_kb: 0 })).toBe('0%')
+    expect(computeVolumeBarWidth({ total_kb: 100_000, used_kb: 0 })).toBe(0)
   })
 })

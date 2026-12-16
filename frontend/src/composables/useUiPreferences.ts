@@ -13,6 +13,7 @@ export type ThemeMode = 'dark' | 'light' | 'system'
 export type AccentColor = 'blue' | 'teal' | 'purple' | 'green' | 'orange'
 export type LangCode = 'vi' | 'en' | 'cn'
 export type HassThemeStyle = 'hass-classic' | 'hass-mushroom' | 'hass-neon'
+export type UiInterface = 'basic' | 'glass' | 'bigsur' | 'liquid'
 
 interface Preferences {
   widgets: DashboardWidgetId[]
@@ -21,6 +22,7 @@ interface Preferences {
   accent: AccentColor
   lang: LangCode
   hassStyle: HassThemeStyle
+  uiInterface: UiInterface
   sidebarCollapsed: boolean
 }
 
@@ -36,6 +38,7 @@ const allowedWidgets: DashboardWidgetId[] = [
 const allowedThemes: ThemeMode[] = ['dark', 'light', 'system']
 const allowedAccents: AccentColor[] = ['blue', 'teal', 'purple', 'green', 'orange']
 const allowedHassStyles: HassThemeStyle[] = ['hass-classic', 'hass-mushroom', 'hass-neon']
+const allowedUiInterfaces: UiInterface[] = ['basic', 'glass', 'bigsur', 'liquid']
 const hassStyleAccents: Record<HassThemeStyle, AccentColor> = {
   'hass-classic': 'blue',
   'hass-mushroom': 'purple',
@@ -51,6 +54,7 @@ const defaults: Preferences = {
   accent: 'blue',
   lang: 'vi',
   hassStyle: 'hass-mushroom',
+  uiInterface: 'basic',
   sidebarCollapsed: false,
 }
 
@@ -476,6 +480,9 @@ function loadPreferences(): Preferences {
       hassStyle: allowedHassStyles.includes(record.hassStyle as HassThemeStyle)
         ? (record.hassStyle as HassThemeStyle)
         : 'hass-mushroom',
+      uiInterface: allowedUiInterfaces.includes(record.uiInterface as UiInterface)
+        ? (record.uiInterface as UiInterface)
+        : 'basic',
       sidebarCollapsed: Boolean(record.sidebarCollapsed),
     }
   } catch (cause) {
@@ -509,6 +516,7 @@ async function pushPreferencesToServer() {
           accent: state.accent,
           lang: state.lang,
           hassStyle: state.hassStyle,
+          uiInterface: state.uiInterface,
         },
       }),
     })
@@ -602,6 +610,11 @@ export function useUiPreferences() {
     applyTheme()
   }
 
+  function setUiInterface(uiInterface: UiInterface) {
+    state.uiInterface = allowedUiInterfaces.includes(uiInterface) ? uiInterface : 'basic'
+    applyTheme()
+  }
+
   function t(key: string): string {
     return translations[state.lang]?.[key] || translations.vi[key] || key
   }
@@ -615,8 +628,14 @@ export function useUiPreferences() {
           : 'dark'
         : state.theme
     root.dataset.theme = mode
-    root.dataset.hass = state.hassStyle
-    root.dataset.accent = state.accent
+    root.dataset.ui = state.uiInterface
+    if (state.uiInterface === 'glass' || state.uiInterface === 'bigsur' || state.uiInterface === 'liquid') {
+      delete root.dataset.hass
+      delete root.dataset.accent
+    } else {
+      root.dataset.hass = state.hassStyle
+      root.dataset.accent = state.accent
+    }
     root.lang = state.lang === 'cn' ? 'zh-CN' : state.lang
   }
 
@@ -660,6 +679,9 @@ export function useUiPreferences() {
         if (allowedHassStyles.includes(extra.hassStyle as HassThemeStyle)) {
           state.hassStyle = extra.hassStyle as HassThemeStyle
         }
+        if (allowedUiInterfaces.includes(extra.uiInterface as UiInterface)) {
+          state.uiInterface = extra.uiInterface as UiInterface
+        }
         if (Array.isArray(extra.widgets)) {
           const valid = extra.widgets.filter((id): id is DashboardWidgetId =>
             typeof id === 'string' && allowedWidgets.includes(id as DashboardWidgetId),
@@ -696,6 +718,7 @@ export function useUiPreferences() {
     cycleLang,
     setLang,
     setHassStyle,
+    setUiInterface,
     setAccent,
     cycleAccent,
     cycleHassStyle,

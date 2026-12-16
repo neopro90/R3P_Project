@@ -3,8 +3,9 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useSystemStore } from '@/stores/system'
 import { useAuthStore } from '@/stores/auth'
-import { useUiPreferences, type AccentColor, type HassThemeStyle, type ThemeMode } from '@/composables/useUiPreferences'
+import { useUiPreferences, type AccentColor, type HassThemeStyle, type ThemeMode, type UiInterface } from '@/composables/useUiPreferences'
 import { copyToClipboard } from '@/composables/useClipboard'
+import AppGlassSearch from './AppGlassSearch.vue'
 
 const route = useRoute()
 const system = useSystemStore()
@@ -70,6 +71,13 @@ const hassThemes: Array<{
   { id: 'hass-classic', preview: 'classic', label: 'Cổ điển', description: 'Phẳng, gọn, góc nhỏ' },
   { id: 'hass-mushroom', preview: 'mushroom', label: 'Mushroom', description: 'Kính mờ, bo tròn' },
   { id: 'hass-neon', preview: 'neon', label: 'Neon', description: 'Lưới phát sáng, góc vuông' },
+]
+
+const interfaceOptions: Array<{ id: UiInterface; label: string; description: string }> = [
+  { id: 'basic', label: 'Basic', description: 'Giao diện hiện tại' },
+  { id: 'glass', label: 'Glassmorphism', description: 'Glass xanh, bo tròn, nổi lớp' },
+  { id: 'bigsur', label: 'Big Sur', description: 'macOS Big Sur, icon đa sắc toàn màn hình' },
+  { id: 'liquid', label: 'Liquid Glass', description: 'Kính lỏng iOS 26 / Tahoe, viền quang học' },
 ]
 
 const accentOptions: Array<{ id: AccentColor; label: string; hex: string }> = [
@@ -202,7 +210,7 @@ onUnmounted(() => {
 
       <router-link
         to="/"
-        class="hidden md:flex items-center gap-2 shrink-0 no-underline rounded-lg"
+        class="topbar-brand hidden md:flex items-center gap-2 shrink-0 no-underline rounded-lg"
         aria-label="R3P Home Server · Trang chủ"
       >
         <span class="brand-mark" aria-hidden="true">R3P</span>
@@ -211,10 +219,20 @@ onUnmounted(() => {
           <span class="text-[10px] font-medium tracking-wide uppercase" style="color: var(--text-muted)">OpenWrt OS</span>
         </span>
       </router-link>
-      <span class="hidden md:inline text-sm" style="color: var(--text-faint)" aria-hidden="true">/</span>
-      <h1 class="min-w-0 flex-1 truncate text-[15px] sm:text-[17px] lg:text-[19px] font-bold" style="color: var(--text-primary)">
+      <span class="topbar-slash hidden md:inline text-sm" style="color: var(--text-faint)" aria-hidden="true">/</span>
+      <h1 class="topbar-title min-w-0 flex-1 truncate text-[15px] sm:text-[17px] lg:text-[19px] font-bold" style="color: var(--text-primary)">
         {{ currentTitle }}
       </h1>
+      <div v-if="prefs.state.uiInterface === 'bigsur'" class="bigsur-topbar-tabs hidden xl:flex" role="navigation" aria-label="Nhóm nhanh">
+        <router-link to="/" class="bigsur-top-tab" :class="{ active: route.path === '/' }">Tổng quan</router-link>
+        <router-link to="/network" class="bigsur-top-tab" :class="{ active: route.path.startsWith('/network') || route.path.startsWith('/wireless') }">Mạng</router-link>
+        <router-link to="/firewall" class="bigsur-top-tab" :class="{ active: route.path.startsWith('/firewall') || route.path.startsWith('/adblock') }">Bảo mật</router-link>
+        <router-link to="/downloads" class="bigsur-top-tab" :class="{ active: route.path.startsWith('/downloads') || route.path.startsWith('/nas') }">Dịch vụ</router-link>
+      </div>
+      <AppGlassSearch
+        v-if="prefs.state.uiInterface === 'glass' || prefs.state.uiInterface === 'bigsur' || prefs.state.uiInterface === 'liquid'"
+        class="topbar-glass-search"
+      />
     </div>
 
     <div class="flex items-center gap-1.5 shrink-0">
@@ -282,6 +300,28 @@ onUnmounted(() => {
           aria-label="Tùy chỉnh giao diện"
         >
           <div class="app-popover-section">
+            <span class="app-popover-label">Giao diện</span>
+            <div class="app-preset interface-preset-grid" role="group" aria-label="Giao diện">
+              <button
+                v-for="option in interfaceOptions"
+                :key="option.id"
+                type="button"
+                :aria-pressed="prefs.state.uiInterface === option.id"
+                :aria-label="`${option.label}: ${option.description}`"
+                :title="`${option.label} — ${option.description}`"
+                class="interface-preset-card"
+                @click="prefs.setUiInterface(option.id)"
+              >
+                <span class="interface-preview" :class="`interface-preview-${option.id}`" aria-hidden="true"></span>
+                <span class="text-[11.5px] font-bold leading-tight">{{ option.label }}</span>
+              </button>
+            </div>
+            <p class="app-popover-hint">
+              Basic là mặc định; Glassmorphism kính xanh; Big Sur kiểu macOS; Liquid Glass kính lỏng viền quang học.
+            </p>
+          </div>
+
+          <div class="app-popover-section">
             <span class="app-popover-label">Chế độ sáng / tối</span>
             <div class="app-segment" role="group" aria-label="Chế độ màu">
               <button
@@ -297,9 +337,9 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <div class="app-popover-section">
-            <span class="app-popover-label">Phong cách giao diện</span>
-            <div class="app-preset theme-preset-grid" role="group" aria-label="Phong cách giao diện">
+          <div v-if="prefs.state.uiInterface === 'basic'" class="app-popover-section">
+            <span class="app-popover-label">Biến thể Basic</span>
+            <div class="app-preset theme-preset-grid" role="group" aria-label="Biến thể Basic">
               <button
                 v-for="theme in hassThemes"
                 :key="theme.id"
@@ -315,11 +355,11 @@ onUnmounted(() => {
               </button>
             </div>
             <p class="app-popover-hint">
-              Mỗi phong cách có màu nhấn và bề mặt riêng. Có thể chỉnh lại màu nhấn bên dưới.
+              Các biến thể Basic dùng chung bố cục hiện tại; khác màu nhấn, bo góc và bề mặt.
             </p>
           </div>
 
-          <div class="app-popover-section">
+          <div v-if="prefs.state.uiInterface === 'basic'" class="app-popover-section">
             <span class="app-popover-label">Màu nhấn</span>
             <div class="flex flex-wrap gap-3" role="group" aria-label="Màu nhấn">
               <button
