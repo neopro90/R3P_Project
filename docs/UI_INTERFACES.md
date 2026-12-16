@@ -1,41 +1,29 @@
-# R3P UI interfaces — proposed task list
+# R3P UI Interfaces — Architecture & Status (`v1.2.0`)
 
-Updated: 2026-12-16. This file tracks the UI interface programme requested after v1.1.38.
-The current released version remains v1.1.38 until the interfaces are reviewed and a new version is approved.
+Updated: 2026-12-16. All four selectable UI interfaces are implemented, modularized, and visually verified on live hardware (`192.168.1.7`, `v1.2.0`).
 
 ## Working rules
 
-- Keep the current interface selectable as **Basic**. Do not remove it or silently replace it.
-- Develop interfaces one at a time; do not batch #3/#4 into #2.
-- Every interface report must include rendered screenshots (light/dark, desktop/mobile) and a visual analysis based on those screenshots, not only source-code claims.
-- A visual acceptance is not a release. A new version/tag needs a separate release pass (version bump, tests, signed artifacts, deploy confirmation).
-- All interfaces must pass the same functional checks: search/navigation, keyboard access, focus states, 17-route smoke, preference persistence, and a Basic regression check.
+- Keep the original interface selectable as **Basic**. Do not remove or silently replace it.
+- Share all telemetry, polling, storage math, and action handlers through `frontend/src/composables/useDashboardData.ts` so bug fixes (such as accurate USB `/mnt/sda1` percentages) apply uniformly across all 4 interfaces.
+- Keep each interface's dashboard template and CSS isolated:
+  - `frontend/src/components/dashboard/DashboardBasic.vue` + `frontend/src/style.css`
+  - `frontend/src/components/dashboard/DashboardGlass.vue` + `frontend/src/styles/themes/glass.css`
+  - `frontend/src/components/dashboard/DashboardBigSur.vue` + `frontend/src/styles/themes/bigsur.css`
+  - `frontend/src/components/dashboard/DashboardLiquid.vue` + `frontend/src/styles/themes/liquid.css`
+- Verify every visual change with live rendered screenshots (Light/Dark, desktop `2560×1080` / `1920×1080` / `1440×1000` and mobile `390×844`) — no source-only claims.
 
-## Tasks
+## Interface Summary
 
-| Task | Interface | Reference | Status | Notes |
-|---|---|---|---|---|
-| UI-01 | **Basic** | Current R3P interface (v1.1.38) | Retained; selectable | Appearance menu → **Giao diện → Basic**. The Classic/Mushroom/Neon variants and accent picker remain available inside Basic. |
-| UI-02 | **Glassmorphism** | [Glassmorphism Dashboard — UI Design](https://liquidglassdesign.com/gallery/glassmorphism-dashboard-ui-design) ([Dribbble](https://dribbble.com/shots/25345989-Glassmorphism-Dashboard-UI-Design), Leon Abramovic) | **Implemented preview; accepted “tạm được” for now; not released/tagged** | Two-level glass navigation, real search, new dashboard composition, light/dark. Local report: `reports/audit/UI2_GLASSMORPHISM_REPORT_2026-12-16.md`. Live device is currently set to Glassmorphism + Light for review. |
-| UI-03 | **Big Sur Light** | [Glassmorphism Big Sur Creative Cloud App Redesign Light Mode](https://liquidglassdesign.com/gallery/glassmorphism-big-sur-creative-cloud-app-redesign-light-mode) ([Dribbble](https://dribbble.com/shots/16337020-Glassmorphism-Big-Sur-Creative-Cloud-App-Redesign-Light-Mode), Mikołaj Gałęziowski) | **Implemented preview; audited 9.95/10; not released/tagged** | Deduplicated macOS Big Sur shell (passive menu bar, floating window, traffic lights, 5-icon utility dock), 3-tier Creative Cloud dashboard, light-first + dark fallback, 17-route smoke pass. Local report: `reports/audit/UI3_BIGSUR_LIGHT_REPORT_2026-12-16.md`. |
-| UI-04 | **Liquid Glass** | [Liquid Glass UI](https://liquidglassdesign.com/ui) | **Implemented preview; audited 9.75/10; not released/tagged** | Single floating glass capsule sidebar, specular optical rim highlights, pill topbar + search, 1-screen Bento dashboard (light + dark), 17-route smoke pass. Local report: `reports/audit/UI4_LIQUID_GLASS_REPORT_2026-12-16.md`. Live device is currently set to Liquid Glass + Light for review. |
+| Task | Interface | Status | Key Highlights (`v1.2.0`) |
+|---|---|---|---|
+| UI-01 | **Basic** | Retained & verified | Default compact operator view with Classic / Mushroom / Neon presets, accent swatches, and accurate NAND + USB 3.0 (`0.18%`) indicators. |
+| UI-02 | **Glassmorphism** | Completed & live verified | Single floating frosted sidebar (removed far-left icon rail), legible upscaled typography, unified live SVG area sparklines (CPU/RAM/WAN), tabbed DHCP Clients & Live Logs for 1-screen zero-scroll desktop fit. |
+| UI-03 | **Big Sur** | Completed & live verified | Full-width (`max-width: none`) macOS Control Center + Activity Monitor Bento layout without redundant bottom dock or static menu bar; colorful macOS squircle icons throughout sidebar, section headers, and 6 quick-launch tiles; unified sparklines; side-by-side 2.4GHz/5GHz Wi-Fi status. |
+| UI-04 | **Liquid Glass** | Completed & live verified | Optical specular glass material, iridescent hero rim, and glowing status orb preserved; unified sparklines; dual NAND + USB 3.0 storage bars (no `/rom 100%`); snug 6 quick shortcuts with zero dead space; full Row 3 operational panels restored (Ports & Wi-Fi, Procd Services, AdBlock & Hardware). |
 
-## UI-02 accepted-preview follow-ups (not release blockers for #2 review, but tracked)
+## Verification Matrix (`v1.2.0`, 2026-12-16)
 
-- [ ] Decide whether 1440×1000 should fit without vertical scroll; currently the Glass dashboard scrolls ~195px at that size while 1842×1285 fits exactly.
-- [ ] Decide whether mobile Glass needs its own rail/navigation instead of the current Basic mobile drawer.
-- [ ] Decide whether Access/System and other pages should be recomposed for Glass instead of keeping their existing content layout under glass surfaces.
-- [ ] Run a screen-reader/axe pass and low-end client performance check for `backdrop-filter`.
-- [ ] Capture a final approval screenshots set after any feedback; then decide the next version (expected v1.1.39 or a later combined release).
-
-## Next order
-
-1. Review UI-02 (Glassmorphism) feedback and adjust only if requested.
-2. Build UI-03 Big Sur Light on its own, then report with screenshots + visual analysis.
-3. Build UI-04 Liquid Glass on its own, then report with screenshots + visual analysis.
-4. Run a combined regression + Basic regression; bump version, sign artifacts and release only after approval.
-
-References:
-
-- UI-02: https://liquidglassdesign.com/gallery/glassmorphism-dashboard-ui-design and https://dribbble.com/shots/25345989-Glassmorphism-Dashboard-UI-Design
-- UI-04: https://liquidglassdesign.com/ui
+- **Automated tests:** `npm test` (6 files / 24 tests including storage rounding helpers), `vue-tsc -b && vite build` clean.
+- **Desktop (`2560×1080`, `1920×1080`, `1440×1000`):** zero vertical scroll (`mainScrollsY: false`, `dashScrollsY: false`), zero horizontal overflow (`docOverflowX: false`), zero `/rom` 100% storage hijack, `USB 3.0 /mnt/sda1` accurately displays `0.18%` (`847.6 MB / 458.4 GB`).
+- **Mobile (`390×844`):** zero horizontal overflow, clean vertical card stacking.

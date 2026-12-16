@@ -42,4 +42,5 @@ Thumbs.db
 # Release signing material & local audit artifacts (never commit)
 build/keys/
 reports/audit/
+reports/soak/
 reports/cookies.txt

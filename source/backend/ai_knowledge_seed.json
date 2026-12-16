@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "project_version": "v1.1.38",
-  "content_hash": "4e3e60cb52ffe300",
-  "entry_count": 45,
+  "project_version": "v1.2.0",
+  "content_hash": "68164022dcd1cddd",
+  "entry_count": 46,
   "entries": [
     {
       "id": "project-overview",
@@ -19,8 +19,8 @@
         "vue",
         "mipsle"
       ],
-      "summary": "R3P Home Server OS (v1.1.38 / Rev 38) chạy trên Xiaomi Mi Router 3 Pro (mir3p, MT7621AT, 512MB RAM, 256MB NAND, USB 3.0 /mnt/sda1), gồm backend Go tĩnh /usr/bin/r3p-api và frontend Vue 3 SPA tại /www/.",
-      "details": "- Phiên bản: v1.1.38 (Rev 38), OpenWrt 25.12.5, Linux Kernel 6.12.94, kiến trúc mipsle_24kc.\n- Backend daemon: /usr/bin/r3p-api (Go modular monolith, HTTP :80 redirect -> HTTPS :8443, service /etc/init.d/r3p-api).\n- Frontend SPA: Vue 3.5 + TypeScript + Pinia + Tailwind CSS v4 tại /www/, giao tiếp /api/v1/* + SSE /api/v1/monitor/stream.\n- Kho cấu hình ACID: /etc/r3p/r3p.db (bbolt, mode 0600). Không mở trực tiếp bằng cat/sed.\n- Lưu trữ ngoài USB 3.0: /mnt/sda1 (~458GB). Thư mục tải xuống thường dùng /mnt/sda1/Share/Downloads hoặc /mnt/sda1/downloads.\n- Công cụ hệ thống OpenWrt trên router: BusyBox ash (/bin/sh), apk (KHÔNG dùng opkg), fw4/nftables, dnsmasq, dropbear, curl, yt-dlp, tar, gzip, find, stat, du, python3.\n- Công cụ KHÔNG cài sẵn trên router: shuf, zip, unzip, split, ffmpeg, ffprobe, aria2c, sort -R, sort -h. Phải dùng thẻ công cụ Go native thay vì shell!"
+      "summary": "R3P Home Server OS (v1.2.0 / Rev 39) chạy trên Xiaomi Mi Router 3 Pro (mir3p, MT7621AT, 512MB RAM, 256MB NAND, USB 3.0 /mnt/sda1), gồm backend Go tĩnh /usr/bin/r3p-api và frontend Vue 3 SPA tại /www/.",
+      "details": "- Phiên bản: v1.2.0 (Rev 39), OpenWrt 25.12.5, Linux Kernel 6.12.94, kiến trúc mipsle_24kc.\n- Backend daemon: /usr/bin/r3p-api (Go modular monolith, HTTP :80 redirect -> HTTPS :8443, service /etc/init.d/r3p-api).\n- Frontend SPA: Vue 3.5 + TypeScript + Pinia + Tailwind CSS v4 tại /www/, giao tiếp /api/v1/* + SSE /api/v1/monitor/stream.\n- Kho cấu hình ACID: /etc/r3p/r3p.db (bbolt, mode 0600). Không mở trực tiếp bằng cat/sed.\n- Lưu trữ ngoài USB 3.0: /mnt/sda1 (~458GB). Thư mục tải xuống thường dùng /mnt/sda1/Share/Downloads hoặc /mnt/sda1/downloads.\n- Công cụ hệ thống OpenWrt trên router: BusyBox ash (/bin/sh), apk (KHÔNG dùng opkg), fw4/nftables, dnsmasq, dropbear, curl, yt-dlp, tar, gzip, find, stat, du, python3.\n- Công cụ KHÔNG cài sẵn trên router: shuf, zip, unzip, split, ffmpeg, ffprobe, aria2c, sort -R, sort -h. Phải dùng thẻ công cụ Go native thay vì shell!"
     },
     {
       "id": "hardware-flash-layout",
@@ -444,7 +444,7 @@
         "ext"
       ],
       "summary": "Các handler mở rộng: quản lý Wi-Fi MT7615, tường lửa fw4/port-forward, NAS Samba4/ksmbd/FTP, IoT/MQTT, Plugins allowlist, Automation cron, Access/SSH/DHCP, kiểm thử Telegram.",
-      "details": "File: source/backend/handlers_ext.go (5280 dòng)\nStructs: uciSection, ShareItem, DownloadFileItem, CronEntry, IoTDevice, IoTBrokerConfig, PluginManifest, backupArchiveItem\nHTTP Handlers: handleNetworkDetails, handleSystemPing, handleSystemNslookup, handleWirelessFull, handleWirelessRestart, handleFirewallGet, handleFirewallRedirect, handleFirewallRule, handleNASServices, handleNASOverview, handleNASMkdir, handleNASUpload, handleNASDeleteFile, handleNASDownloadFile, handleNASShares, handleUSBStandby, handleNASUsers, handleDownloadFiles, handleDownloadFileServe, handleDownloadSettings, handleAccessGet, handleAccessSSH, handleAccessDHCP, handleAccessStaticLease\nKey Functions: isSafeTokenKey, isValidIPv4AddrOrWildcard, isAllowedInitAction, atomicWriteFile, unquoteUCIValue, parseUCIConfigMap, parseUCISections, isValidPortSpec, uciFirewallSectionType, snapshotFirewallConfig, rollbackFirewall, factoryNASShares, loadNASShares, saveNASShares, escapeUCIQuote, sanitizeSambaShareName, getServerLanIP, syncSambaConfigFile, isMountedOrValidNASDir, validateNASPath, ensureSafeNASParentDir, ensureUnixAndSambaUser\nPaths/Consts: mp=/overlay; browseDir=/mnt/sda1; browseDir=/overlay/share; validDir=/overlay/share"
+      "details": "File: source/backend/handlers_ext.go (5322 dòng)\nStructs: uciSection, ShareItem, nasDiskVolume, DownloadFileItem, CronEntry, IoTDevice, IoTBrokerConfig, PluginManifest, backupArchiveItem\nHTTP Handlers: handleNetworkDetails, handleSystemPing, handleSystemNslookup, handleWirelessFull, handleWirelessRestart, handleFirewallGet, handleFirewallRedirect, handleFirewallRule, handleNASServices, handleNASOverview, handleNASMkdir, handleNASUpload, handleNASDeleteFile, handleNASDownloadFile, handleNASShares, handleUSBStandby, handleNASUsers, handleDownloadFiles, handleDownloadFileServe, handleDownloadSettings, handleAccessGet, handleAccessSSH, handleAccessDHCP, handleAccessStaticLease\nKey Functions: isSafeTokenKey, isValidIPv4AddrOrWildcard, isAllowedInitAction, atomicWriteFile, unquoteUCIValue, parseUCIConfigMap, parseUCISections, isValidPortSpec, uciFirewallSectionType, snapshotFirewallConfig, rollbackFirewall, validateFirewallRedirectInput, factoryNASShares, loadNASShares, saveNASShares, escapeUCIQuote, sanitizeSambaShareName, getServerLanIP, syncSambaConfigFile, isMountedOrValidNASDir, validateNASPath, parseNASVolumesFromDF\nPaths/Consts: mp=/overlay; browseDir=/mnt/sda1; browseDir=/overlay/share; validDir=/overlay/share"
     },
     {
       "id": "backend-main",
@@ -618,7 +618,7 @@
         "wan"
       ],
       "summary": "Quản lý ổ USB 3.0 (lsblk, mount, format, benchmark tốc độ đọc/ghi), WISP Wi-Fi client (wwan_sta) và USB Tethering/4G WAN.",
-      "details": "File: source/backend/usb_wireless_wan.go (1961 dòng)\nStructs: InternetStatus, UsbBenchmarkResult, USBStorageDeviceInfo, ScannedWifiNetwork, SavedWifiNetwork\nHTTP Handlers: handleInternetStatus, handleUSBStatus, handleUSBMount, handleUSBFormat, handleUSBBenchmark, handleWirelessScan, handleWirelessClient, handleWirelessSaved, handleWirelessSavedForget, handleWirelessSavedConnect\nKey Functions: startInternetMonitor, getInternetStatusSnapshot, refreshInternetStatus, netParseIP, ensureUSBHotplugAndTuning, tuneBlockQueue, ensureFirewallWanNetwork, ensureUsbNASShares, scanUSBStorageDevices, fileMissing, resolveMountDeviceAndFS, scanPhyWithIwinfo, sanitizeSavedWifiList, loadSavedWifiList, addOrUpdateSavedWifi\nPaths/Consts: MNT=/mnt/$DEVNAME; mntPoint=/mnt/; mntPoint=/mnt/sda1; rawDev=/dev/sda1; mntPoint=/mnt/sda1; targetDir=/mnt/sda1"
+      "details": "File: source/backend/usb_wireless_wan.go (1975 dòng)\nStructs: InternetStatus, UsbBenchmarkResult, USBStorageDeviceInfo, ScannedWifiNetwork, SavedWifiNetwork\nHTTP Handlers: handleInternetStatus, handleUSBStatus, handleUSBMount, handleUSBFormat, handleUSBBenchmark, handleWirelessScan, handleWirelessClient, handleWirelessSaved, handleWirelessSavedForget, handleWirelessSavedConnect\nKey Functions: startInternetMonitor, getInternetStatusSnapshot, refreshInternetStatus, netParseIP, ensureUSBHotplugAndTuning, tuneBlockQueue, ensureFirewallWanNetwork, ensureUsbNASShares, scanUSBStorageDevices, roundStoragePercent, fileMissing, resolveMountDeviceAndFS, scanPhyWithIwinfo, sanitizeSavedWifiList, loadSavedWifiList, addOrUpdateSavedWifi\nPaths/Consts: MNT=/mnt/$DEVNAME; mntPoint=/mnt/; mntPoint=/mnt/sda1; rawDev=/dev/sda1; mntPoint=/mnt/sda1; targetDir=/mnt/sda1"
     },
     {
       "id": "backend-web_sites",
@@ -673,7 +673,7 @@
         "service"
       ],
       "summary": "Các file cấu hình mặc định trong image OpenWrt: /etc/init.d/r3p-api, /etc/init.d/r3p-aria2, 99-r3p-setup, 98-r3p-aria2, cấu hình ksmbd/samba4/uhttpd.",
-      "details": "Overlay files:\n- build/files/etc/config/ksmbd (289 bytes)\n- build/files/etc/config/samba4 (315 bytes)\n- build/files/etc/config/uhttpd (37 bytes)\n- build/files/etc/init.d/r3p-api (1823 bytes)\n- build/files/etc/init.d/r3p-aria2 (497 bytes)\n- build/files/etc/r3p/shares.json (3 bytes)\n- build/files/etc/r3p/version.json (459 bytes)\n- build/files/etc/uci-defaults/98-r3p-aria2 (863 bytes)\n- build/files/etc/uci-defaults/99-r3p-setup (4565 bytes)\n\nQuản lý dịch vụ trên router: /etc/init.d/r3p-api restart|status, /etc/init.d/dnsmasq reload, /etc/init.d/firewall reload, wifi reload."
+      "details": "Overlay files:\n- build/files/etc/config/ksmbd (289 bytes)\n- build/files/etc/config/samba4 (315 bytes)\n- build/files/etc/config/uhttpd (37 bytes)\n- build/files/etc/init.d/r3p-api (1823 bytes)\n- build/files/etc/init.d/r3p-aria2 (497 bytes)\n- build/files/etc/r3p/shares.json (3 bytes)\n- build/files/etc/r3p/version.json (583 bytes)\n- build/files/etc/uci-defaults/98-r3p-aria2 (863 bytes)\n- build/files/etc/uci-defaults/99-r3p-setup (4565 bytes)\n\nQuản lý dịch vụ trên router: /etc/init.d/r3p-api restart|status, /etc/init.d/dnsmasq reload, /etc/init.d/firewall reload, wifi reload."
     },
     {
       "id": "build-deploy-scripts",
@@ -692,7 +692,7 @@
         "firmware"
       ],
       "summary": "Bộ script dựng firmware OpenWrt ImageBuilder, đóng gói r3p-update-bundle.tar.gz, triển khai SSH lên router, ký Ed25519 và upload GitHub release.",
-      "details": "Danh sách scripts:\n- scripts/build-baseline.sh (2280 bytes)\n- scripts/build-custom.sh (3499 bytes)\n- scripts/build_knowledge_db.py (27006 bytes)\n- scripts/fix_ddns_and_firewall.py (1021 bytes)\n- scripts/flash-router.sh (7083 bytes)\n- scripts/package-and-deploy.py (7400 bytes)\n- scripts/patch-imagebuilder-apk.sh (1813 bytes)\n- scripts/post-flash-check.sh (3040 bytes)\n- scripts/tools/release-sign/go.mod (33 bytes)\n- scripts/tools/release-sign/main.go (3731 bytes)\n- scripts/upload-github-rev.ps1 (14431 bytes)\n- scripts/verify-custom.sh (4805 bytes)\n- scripts/wsl-setup.sh (3274 bytes)\n- deployment/scripts/deploy_all_live.py (8605 bytes)\n- deployment/scripts/inspect_router.py (1915 bytes)\n\nLệnh cross-compile backend trên Windows/Linux: GOOS=linux GOARCH=mipsle GOMIPS=softfloat CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o ../../build/artifacts/r3p-api ."
+      "details": "Danh sách scripts:\n- scripts/build-baseline.sh (2280 bytes)\n- scripts/build-custom.sh (3499 bytes)\n- scripts/build_knowledge_db.py (27006 bytes)\n- scripts/fix_ddns_and_firewall.py (1021 bytes)\n- scripts/flash-router.sh (7083 bytes)\n- scripts/package-and-deploy.py (7400 bytes)\n- scripts/patch-imagebuilder-apk.sh (1813 bytes)\n- scripts/post-flash-check.sh (3040 bytes)\n- scripts/soak_monitor.py (13245 bytes)\n- scripts/tools/release-sign/go.mod (33 bytes)\n- scripts/tools/release-sign/main.go (3731 bytes)\n- scripts/upload-github-rev.ps1 (14431 bytes)\n- scripts/verify-custom.sh (4805 bytes)\n- scripts/wsl-setup.sh (3274 bytes)\n- deployment/scripts/deploy_all_live.py (8605 bytes)\n- deployment/scripts/inspect_router.py (1915 bytes)\n\nLệnh cross-compile backend trên Windows/Linux: GOOS=linux GOARCH=mipsle GOMIPS=softfloat CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o ../../build/artifacts/r3p-api ."
     },
     {
       "id": "docs-security-model",
@@ -746,6 +746,22 @@
       ],
       "summary": "Tóm tắt tài liệu docs/RELEASE_SIGNING.md.",
       "details": "# Release Signing and Verification\nR3P Home Server OS signs remotely delivered release artifacts with Ed25519. The daemon embeds the public key and refuses GitHub OTA artifacts without a valid detached `.sig`; the private key never enters the repository, the firmware image or CI.\n## 1. Trust anchor\nThe current release public key (hex, 32 bytes) is compiled into `source/backend/release_signature.go`:\n721dff2160d4213a4f264c74bea3f7a74e4e10d8f66df1ffc8109ef1a0d5e905\n`go test ./...` in `source/backend` includes a check that the embedded key is a valid Ed25519 public key. Changing the key requires rebuilding and releasing the daemon (and firmware), not just replacing a file on the router.\n## 2. Private-key handling\n- Private key location during release work: `build/keys/release.ed25519.key` (WSL/Linux) or `build\\keys\\release.ed25519.key` (Windows). `build/keys/` is ignored by Git. **Never commit, attach, paste into tickets/chat, or copy the private key to the router or CI.**\n- The private key file is a 32-byte Ed25519 seed encoded as 64 hex characters. The public key file is 32-byte hex. The signing tool creates the private key mode `0600` on POSIX systems; verify permissions on Windows and restrict access to the release manager account.\n- Keep at least one offline encrypted backup of the private key (for example an encrypted archive in a password manager or offline\n...(truncated)"
+    },
+    {
+      "id": "docs-ui-interfaces",
+      "category": "frontend",
+      "title": "Tài liệu giao diện UI & Chủ đề (Basic, Glassmorphism, Big Sur, Liquid Glass)",
+      "path": "docs/UI_INTERFACES.md",
+      "tags": [
+        "ui",
+        "theme",
+        "glassmorphism",
+        "classic",
+        "mushroom",
+        "neon"
+      ],
+      "summary": "Tóm tắt tài liệu docs/UI_INTERFACES.md.",
+      "details": "# R3P UI Interfaces — Architecture & Status (`v1.2.0`)\nUpdated: 2026-12-16. All four selectable UI interfaces are implemented, modularized, and visually verified on live hardware (`192.168.1.7`, `v1.2.0`).\n## Working rules\n- Keep the original interface selectable as **Basic**. Do not remove or silently replace it.\n- Share all telemetry, polling, storage math, and action handlers through `frontend/src/composables/useDashboardData.ts` so bug fixes (such as accurate USB `/mnt/sda1` percentages) apply uniformly across all 4 interfaces.\n- Keep each interface's dashboard template and CSS isolated:\n- `frontend/src/components/dashboard/DashboardBasic.vue` + `frontend/src/style.css`\n- `frontend/src/components/dashboard/DashboardGlass.vue` + `frontend/src/styles/themes/glass.css`\n- `frontend/src/components/dashboard/DashboardBigSur.vue` + `frontend/src/styles/themes/bigsur.css`\n- `frontend/src/components/dashboard/DashboardLiquid.vue` + `frontend/src/styles/themes/liquid.css`\n- Verify every visual change with live rendered screenshots (Light/Dark, desktop `2560×1080` / `1920×1080` / `1440×1000` and mobile `390×844`) — no source-only claims.\n## Interface Summary\n| Task | Interface | Status | Key Highlights (`v1.2.0`) |\n|---|---|---|---|\n| UI-01 | **Basic** | Retained & verified | Default compact operator view with Classic / Mushroom / Neon presets, accent swatches, and acc\n...(truncated)"
     },
     {
       "id": "docs-bug-register",

@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-var Version = "v1.1.38"
+var Version = "v1.2.0"
 
 // RevisionStr can be overridden via -ldflags="-X main.RevisionStr=38"
 var RevisionStr = "38"

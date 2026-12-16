@@ -97,3 +97,15 @@ This master checklist tracks the completion of all 59 tasks across all 15 phases
 - [x] **TASK 057** — Release documentation (Readme, dashboard/themes changelog, flashing guide, project status and bug register refreshed for v1.1.38)
 - [x] **TASK 058** — Final audit (v1.1.38 dashboard/theme findings, fixes and residual risks documented; no independent third-party audit)
 - [x] **TASK 059** — Final release (v1.1.38 signed app/bundle/firmware artifacts committed; annotated tag and branch published to GitHub)
+
+## Phase 16 — UI interface programme & USB storage accuracy (v1.2.0)
+- [x] **TASK 060** — Keep the original interface as **Basic** (`Appearance → Giao diện → Basic`; Classic/Mushroom/Neon variants and accent remain available)
+- [x] **TASK 061** — **Glassmorphism (#2)** refined (removed left icon rail, upscaled typography, unified CPU/RAM/WAN sparklines, merged live logs into segmented tab for 1-screen desktop fit)
+- [x] **TASK 062** — **Big Sur (#3)** redesigned as full-width macOS Control Center + Activity Monitor Bento (removed redundant bottom dock & width cap, colorful macOS squircle icons throughout, full DHCP/Procd/Logs, Storage, Wi-Fi, AdBlock & 6 quick tiles)
+- [x] **TASK 063** — **Liquid Glass (#4)** balanced with optical glass material preserved, full operational panels restored (Ports & Wi-Fi, Procd Services, AdBlock & Hardware), dual NAND + USB 3.0 storage, and snug 6 quick shortcuts
+- [x] **TASK 064** — Fixed USB `/mnt/sda1` `0%` bug & duplicate `/overlay`/`/rom` ordering; refactored `DashboardView.vue` into `useDashboardData.ts` + 4 theme components and split `style.css` into `styles/themes/{glass,bigsur,liquid}.css`
+
+## Phase 17 — AI Knowledge, Telegram Media & Stability Hardening (v1.2.0)
+- [x] **TASK 065** — Built R3P source Knowledge DB (`scripts/build_knowledge_db.py`, bbolt `knowledge_base`, `<kb_search>`), dynamic RAM/USB `/mnt/sda1` indexer (`<storage_list>`, `<storage_search>`), native Telegram media/album/archive/split tools, and removed unrelated warnings from Telegram replies (verified 9/9 live chats)
+- [x] **TASK 066** — Added backend integration tests (`api_integration_test.go`: Auth/CORS, NAS parsing/rounding, Firewall dry-run validation, UCI masking/allowlist) and multi-day soak watchdog (`scripts/soak_monitor.py`) with live baseline PASS on `192.168.1.7`
+- [x] **TASK 067** — Bumped version to `v1.2.0` (Rev 39), signed app/bundle artifacts with Ed25519, deployed & verified live on `192.168.1.7`, and synced project documentation (multi-day soak run & GitHub tag/push left to operator)

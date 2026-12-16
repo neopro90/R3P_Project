@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 > **Historical note (2026-12-15):** releases v1.1.27–v1.1.35 were tagged in Git but were not consistently recorded in this file. Their details may be incomplete; consult `git log` and the release tags. The entries below are not a complete history.
 
+## [v1.2.0] - 2026-12-16 (Revision 39)
+
+### Added
+- **R3P Knowledge Base (`<kb_search>` & `/api/v1/ai/knowledge`):** automated distillation script (`scripts/build_knowledge_db.py`) generates an embedded source/API/DB knowledge seed (`ai_knowledge_seed.json`, 46 entries) synced into bbolt bucket `knowledge_base` with Vietnamese-folded search so the AI agent answers architecture and configuration questions accurately without bloating prompts.
+- **Dynamic `/mnt/sda1` Storage Indexer (`<storage_list>`, `<storage_search>`, `/api/v1/ai/storage-index`):** indexes directory tree and media/archive metadata in RAM with optional cache on `/mnt/sda1/.r3p-storage-index.json` (zero NAND writes), automatically invalidated on File Explorer / Downloader mutations.
+- **Native Telegram Media Tools:** streaming multipart uploads (`<telegram_send>`, `<telegram_send_album>`, `<telegram_send_archive>`, `<telegram_split_send>`) with pure-Go `.zip`/`.tar.gz` archiving (<50 MB), `sendMediaGroup` albums, 50 MB Telegram limit checks with direct R3P links, explicit-request ~45 MB split sending, and strict path/symlink guards.
+- **UI Interfaces (#2 Glassmorphism, #3 Big Sur, #4 Liquid Glass):**
+  - **Basic (#1):** preserved intact with Classic/Mushroom/Neon presets and accurate USB storage display.
+  - **Glassmorphism (#2):** single floating glass sidebar (far-left icon rail removed), upscaled legible typography, unified live SVG area sparklines across CPU/RAM/WAN, tabbed `Thiết bị đang kết nối` / `Nhật ký trực tiếp` for 1-screen zero-scroll fit on desktop (`1920×1080` and `1440×1000`).
+  - **Big Sur (#3):** full-width (`max-width: none`) macOS Control Center + Activity Monitor Bento workspace without redundant bottom dock or static menu bar, colorful macOS squircle icons across sidebar/sections/quick-launch tiles, unified sparklines, side-by-side 2.4GHz/5GHz Wi-Fi status, and full DHCP/Procd/Logs sheet.
+  - **Liquid Glass (#4):** optical specular glass material, iridescent hero rim, and glowing orb preserved while restoring all operational panels (Ports & Wi-Fi, Procd Services, AdBlock & Hardware), unified sparklines, dual NAND + USB 3.0 bars, and balanced 6-shortcut grid with zero dead space.
+- **Integration Tests & Multi-Day Soak Monitor:** added `source/backend/api_integration_test.go` (Auth/CORS pipeline, NAS volume deduplication & percent rounding, Firewall redirect dry-run validation, UCI secret masking/allowlist) and `scripts/soak_monitor.py` (tracks `r3p-api` PID/RSS/FDs, system RAM/load, `/api/v1/health`, Telegram error deltas, and passive USB standby state).
+
+### Fixed
+- **USB `/mnt/sda1` storage percentage reporting `0%`:** fixed rounding truncation in both backend (`handlers_ext.go`, `usb_wireless_wan.go`) and frontend (`utils/r3p.ts`) so non-empty drives display accurate sub-1% usage (`0.18%` for `847.6 MB / 458.4 GB`) with a minimum visible bar width (`>= 3%`).
+- **Duplicate `/overlay` & `/rom 100%` hijacking dashboard storage cards:** `/api/v1/nas` now deduplicates identical mount points (`/dev/ubi0_1` & `overlayfs:/overlay`) and ranks writable storage (`/mnt/sd*`, `/overlay`, `/tmp`) ahead of read-only `/rom`.
+- **Clean Telegram AI replies:** removed unrelated system/Wi-Fi/AdBlock/RAM warning injection from Telegram AI prompts and replies.
+
+### Changed
+- **Modular Frontend UI Architecture:** split `DashboardView.vue` (~2,012 lines) into a thin dispatcher plus shared `useDashboardData.ts` composable and 4 per-theme components (`DashboardBasic.vue`, `DashboardGlass.vue`, `DashboardBigSur.vue`, `DashboardLiquid.vue`); split `style.css` into base styles plus `styles/themes/{glass,bigsur,liquid}.css`.
+
+### Tests & Live Verification
+- Backend: `go vet ./...` and `go test -count=1 ./...` passed (including new Auth/NAS/Firewall/UCI integration and AI/Telegram tests).
+- Frontend: `npm test` (6 files / 24 tests) and `npm run build` (`vue-tsc -b && vite build`) passed.
+- Signed rollout: Ed25519-signed `r3p-api` and `r3p-update-bundle.tar.gz` deployed and verified live on `192.168.1.7` (`v1.2.0`), Playwright verified across all 4 themes at `2560×1080`, `1920×1080`, `1440×1000`, and `390×844` (zero desktop scroll, zero horizontal overflow), Telegram Bot verified 9/9 live chats, and `soak_monitor.py` baseline verified PASS (`RSS ~19.1 MB`, `FDs = 10`, `restarts = 0`, `tgErr = 0`).
+
 ## [v1.1.38] - 2026-12-15 (Revision 38)
 
 ### Fixed

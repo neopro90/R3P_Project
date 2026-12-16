@@ -1,9 +1,9 @@
 {
-    "version": "v1.1.38",
-    "revision": 38,
-    "released_at": "2026-12-15 23:35:57",
+    "version": "v1.2.0",
+    "revision": 39,
+    "released_at": "2026-12-16 13:30:00",
     "repo_url": "https://github.com/neopro90/R3P_Project.git",
     "branch": "main",
-    "commit_sha": "b8c243742e823b2c2ee171d81edfc7b6847bba1c",
-    "changelog": "Dashboard fills tall viewports with a live log and quick navigation; three structurally distinct Hass themes (Classic/Mushroom/Neon) with style-specific accents, previews and dark/light modes"
+    "commit_sha": "4015defc73c96ac648461b6f63481143a21f4b9e",
+    "changelog": "R3P Knowledge DB + dynamic /mnt/sda1 indexer + native Telegram media/album/archive/split tools; USB /mnt/sda1 accurate percent fix; Glassmorphism, full-width Big Sur, and full-function Liquid Glass themes; modular DashboardView & theme CSS refactor; Auth/NAS/Firewall/UCI integration tests and multi-day soak monitor"
 }

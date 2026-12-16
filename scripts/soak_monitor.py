@@ -168,7 +168,7 @@ echo "TG_LOG_ERRORS=${TG_ERR:-0}"
 
         try:
             self.ensure_auth()
-            st, _, tdata = self._api("GET", "/api/v1/system/temperatures")
+            st, _, tdata = self._api("GET", "/api/v1/system")
             if st == 200 and tdata.get("ok"):
                 for item in tdata.get("data", {}).get("temperatures", []):
                     zone = item.get("zone")
@@ -179,7 +179,7 @@ echo "TG_LOG_ERRORS=${TG_ERR:-0}"
                         row["soc_temp_c"] = float(item.get("temp_celsius") or 0)
         except Exception as e:
             self.authed = False
-            row["error"] = (row["error"] + "; " if row["error"] else "") + f"temp:{e}"
+            row["error"] = (row["error"] + "; " if row["error"] else "") + f"system:{e}"
 
         try:
             snap = self.ssh_snapshot()
