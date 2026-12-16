@@ -807,6 +807,31 @@ func rollbackFirewall(snap []byte, perm os.FileMode, hasSnap bool) {
 	}
 }
 
+func validateFirewallRedirectInput(rawName, rawProto, rawSrcDport, rawDestIP, rawDestPort string) (name, proto, srcDport, destIP, destPort string, err error) {
+	name = strings.TrimSpace(rawName)
+	destIP = strings.TrimSpace(rawDestIP)
+	srcDport = strings.TrimSpace(rawSrcDport)
+	destPort = strings.TrimSpace(rawDestPort)
+	parsedDest := net.ParseIP(destIP)
+	if name == "" || len(name) > 64 || strings.ContainsAny(name, "\r\n\x00") || !isValidPortSpec(srcDport) || parsedDest == nil || parsedDest.To4() == nil {
+		return "", "", "", "", "", fmt.Errorf("invalid redirect rule fields (valid name, src_dport, IPv4 dest_ip required)")
+	}
+	destIP = parsedDest.To4().String()
+	if destPort == "" {
+		destPort = srcDport
+	} else if !isValidPortSpec(destPort) {
+		return "", "", "", "", "", fmt.Errorf("invalid destination port range")
+	}
+	proto = strings.ToLower(strings.TrimSpace(rawProto))
+	if proto == "" {
+		proto = "tcp"
+	}
+	if proto != "tcp" && proto != "udp" && proto != "tcp udp" {
+		return "", "", "", "", "", fmt.Errorf("invalid proto: expected tcp, udp, or 'tcp udp'")
+	}
+	return name, proto, srcDport, destIP, destPort, nil
+}
+
 // POST / PATCH / DELETE /api/v1/firewall/redirect
 func handleFirewallRedirect(w http.ResponseWriter, r *http.Request) {
 	if !requireOpenWrt(w) {
@@ -828,25 +853,9 @@ func handleFirewallRedirect(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, false, "invalid JSON")
 			return
 		}
-		name := strings.TrimSpace(body.Name)
-		destIP := strings.TrimSpace(body.DestIP)
-		parsedDest := net.ParseIP(destIP)
-		if name == "" || len(name) > 64 || strings.ContainsAny(name, "\r\n\x00") || !isValidPortSpec(body.SrcDport) || parsedDest == nil || parsedDest.To4() == nil {
-			writeJSON(w, http.StatusBadRequest, false, "invalid redirect rule fields (valid name, src_dport, IPv4 dest_ip required)")
-			return
-		}
-		if body.DestPort == "" {
-			body.DestPort = body.SrcDport
-		} else if !isValidPortSpec(body.DestPort) {
-			writeJSON(w, http.StatusBadRequest, false, "invalid destination port range")
-			return
-		}
-		proto := strings.ToLower(strings.TrimSpace(body.Proto))
-		if proto == "" {
-			proto = "tcp"
-		}
-		if proto != "tcp" && proto != "udp" && proto != "tcp udp" {
-			writeJSON(w, http.StatusBadRequest, false, "invalid proto: expected tcp, udp, or 'tcp udp'")
+		name, proto, srcDport, destIP, destPort, err := validateFirewallRedirectInput(body.Name, body.Proto, body.SrcDport, body.DestIP, body.DestPort)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, false, err.Error())
 			return
 		}
 		snap, perm, hasSnap := snapshotFirewallConfig()
@@ -861,9 +870,9 @@ func handleFirewallRedirect(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("firewall.%s.src=wan", secID),
 			fmt.Sprintf("firewall.%s.dest=lan", secID),
 			fmt.Sprintf("firewall.%s.proto=%s", secID, proto),
-			fmt.Sprintf("firewall.%s.src_dport=%s", secID, strings.TrimSpace(body.SrcDport)),
-			fmt.Sprintf("firewall.%s.dest_ip=%s", secID, parsedDest.To4().String()),
-			fmt.Sprintf("firewall.%s.dest_port=%s", secID, strings.TrimSpace(body.DestPort)),
+			fmt.Sprintf("firewall.%s.src_dport=%s", secID, srcDport),
+			fmt.Sprintf("firewall.%s.dest_ip=%s", secID, destIP),
+			fmt.Sprintf("firewall.%s.dest_port=%s", secID, destPort),
 			fmt.Sprintf("firewall.%s.target=DNAT", secID),
 			fmt.Sprintf("firewall.%s.enabled=1", secID),
 		}
@@ -1701,22 +1710,18 @@ func validateNASPath(rawDir string) (string, error) {
 	return clean, nil
 }
 
-// GET /api/v1/nas
-func handleNASOverview(w http.ResponseWriter, r *http.Request) {
-	if !requireOpenWrt(w) {
-		return
-	}
-	dfOut, _ := runCmd(4, "df", "-k")
-	type diskVolume struct {
-		Device     string  `json:"device"`
-		MountPoint string  `json:"mount_point"`
-		Label      string  `json:"label"`
-		TotalKB    uint64  `json:"total_kb"`
-		UsedKB     uint64  `json:"used_kb"`
-		AvailKB    uint64  `json:"avail_kb"`
-		Percent    float64 `json:"percent"`
-	}
-	var volumes []diskVolume
+type nasDiskVolume struct {
+	Device     string  `json:"device"`
+	MountPoint string  `json:"mount_point"`
+	Label      string  `json:"label"`
+	TotalKB    uint64  `json:"total_kb"`
+	UsedKB     uint64  `json:"used_kb"`
+	AvailKB    uint64  `json:"avail_kb"`
+	Percent    float64 `json:"percent"`
+}
+
+func parseNASVolumesFromDF(dfOut string) []nasDiskVolume {
+	var volumes []nasDiskVolume
 	seenMount := map[string]bool{}
 	lines := strings.Split(dfOut, "\n")
 	if len(lines) > 1 {
@@ -1764,7 +1769,7 @@ func handleNASOverview(w http.ResponseWriter, r *http.Request) {
 			case strings.HasPrefix(dev, "/dev/sd") || strings.HasPrefix(mp, "/mnt/sd"):
 				label = "USB 3.0 External Storage (" + dev + ")"
 			}
-			volumes = append(volumes, diskVolume{
+			volumes = append(volumes, nasDiskVolume{
 				Device:     dev,
 				MountPoint: mp,
 				Label:      label,
@@ -1793,6 +1798,16 @@ func handleNASOverview(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(volumes, func(i, j int) bool {
 		return volRank(volumes[i].MountPoint) < volRank(volumes[j].MountPoint)
 	})
+	return volumes
+}
+
+// GET /api/v1/nas
+func handleNASOverview(w http.ResponseWriter, r *http.Request) {
+	if !requireOpenWrt(w) {
+		return
+	}
+	dfOut, _ := runCmd(4, "df", "-k")
+	volumes := parseNASVolumesFromDF(dfOut)
 
 	// Browse requested directory
 	browseDir := r.URL.Query().Get("dir")
