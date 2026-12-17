@@ -4,6 +4,6 @@
     "released_at": "2026-12-17 09:40:00",
     "repo_url": "https://github.com/neopro90/R3P_Project.git",
     "branch": "main",
-    "commit_sha": "c49130a4d0c60f91aa6552b37b865edec82d6579",
+    "commit_sha": "d5776e8263103f85a3c3162dd1ada4f6f7d734a7",
     "changelog": "Mini Lab Edition & DeepSeek Auto-Failover: Secondary backup AI provider (DeepSeek default) with automatic failover + Test Connection; live r3p.db AI system inspection (<r3p_status>) & synced settings mutation tools (<r3p_set>, <gdrive_set_direction>); Telegram multimodal inbox auto-tagging, /sum web summarizer & automatic Videos/Images/Audio download classification; pure-Go SHA-256 read-only duplicate finder; zero-dependency RFC 4918 WebDAV server (/dav/); Mini Lab Uptime Watchdog, UBI NAND health & non-gateway DHCP optimizer"
 }
