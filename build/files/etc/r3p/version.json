@@ -4,6 +4,6 @@
     "released_at": "2026-12-17 09:40:00",
     "repo_url": "https://github.com/neopro90/R3P_Project.git",
     "branch": "main",
-    "commit_sha": "9e64a4657afc2bd4000ee3c5adade1cbe1865125",
-    "changelog": "Mini Lab Edition & DeepSeek Auto-Failover: Secondary backup AI provider (DeepSeek default) with automatic failover on primary quota/outage + Test Connection; Telegram multimodal inbox auto-tagging, /sum web summarizer & automatic Videos/Images/Audio download folder classification (including direct image URLs); pure-Go 2-phase SHA-256 read-only duplicate finder & top-dir tools; zero-dependency RFC 4918 WebDAV server (/dav/) with Basic Auth & HTTP Range video streaming; Mini Lab Uptime Watchdog, UBI NAND health, daily Telegram digest & non-gateway DHCP optimizer"
+    "commit_sha": "0c1880b591c2fbcd7cfb9a3e83e47268bffd664c",
+    "changelog": "Mini Lab Edition & DeepSeek Auto-Failover: Secondary backup AI provider (DeepSeek default) with automatic failover + Test Connection; live r3p.db AI system inspection (<r3p_status>) & synced settings mutation tools (<r3p_set>, <gdrive_set_direction>); Telegram multimodal inbox auto-tagging, /sum web summarizer & automatic Videos/Images/Audio download classification; pure-Go SHA-256 read-only duplicate finder; zero-dependency RFC 4918 WebDAV server (/dav/); Mini Lab Uptime Watchdog, UBI NAND health & non-gateway DHCP optimizer"
 }
