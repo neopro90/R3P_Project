@@ -25,7 +25,7 @@
 | Release signing | App/bundle signed for v1.3.0 | Ed25519 detached signatures verified for `build/artifacts/r3p-api` and `build/artifacts/r3p-update-bundle.tar.gz`. See [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md). |
 | Hardware acceptance | Live tested on 192.168.1.7 | Signed `v1.3.0` bundle deployed & verified live across 12 live API checks (UBI NAND `healthy`, `0` bad PEB, `13` max EC; live SHA-256 duplicate scan; TCP probe `2ms`; SSRF & WebDAV traversal guards) and Playwright screenshot inspection. |
 | Android application | Not started | Out of scope for the current release. |
-| Git publish / tag | v1.2.0 pushed; v1.3.0 clean local commits | `v1.2.0` (`799f71b`) is synced on GitHub; `v1.3.0` feature and signed release commits prepared cleanly on local `main` pending operator push confirmation. |
+| Git publish / tag | Published on GitHub (`v1.3.0`) | `main` and annotated tag `v1.3.0` (Rev 40) verified secret-free, Ed25519-signed, and synced with `origin`. |
 
 Task-level status is tracked in [MASTER_CHECKLIST.md](MASTER_CHECKLIST.md); [TASK_REGISTER.md](TASK_REGISTER.md) is a historical execution log with known reconciliation notes.
 
