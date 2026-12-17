@@ -2573,7 +2573,7 @@ func r3pTelegramPollerLoop() {
 					JobStatus: "REPLIED",
 				})
 				_ = sendR3pTelegramMsg(chatStr, fmt.Sprintf(
-					"🤖 R3P Mini Lab & Root AI Bot sẵn sàng!\nChat ID của bạn: %s\n• Gửi URL (Video/TikTok Photo/Facebook Photo/Ảnh trực tiếp) -> Tự tải & phân loại vào /mnt/sda1/Share/Downloads/{Videos,Images}.\n• Gửi ảnh kèm yêu cầu sửa (vd: \"xóa nền\", \"làm nét\", \"/edit ...\") -> 🍌 Nano Banana AI sửa & gửi trả ảnh ngay!\n• Gửi `/draw <mô tả>` (hoặc `/ve`) -> Tạo ảnh AI mới; `/edit <mô tả>` (hoặc `/sua`) -> Sửa tấm ảnh mới nhất.\n• Gửi ảnh/tài liệu không kèm lệnh sửa -> Tự lưu & gắn thẻ vào /mnt/sda1/Share/Inbox.\n• Gửi `/sum <url>` -> Tóm tắt bài viết & lưu Markdown vào /mnt/sda1/Share/Notes.\n• Gửi câu hỏi bất kỳ hoặc `!<lệnh>` -> Trợ lý AI Root (Gemini chính + DeepSeek dự phòng).",
+					"🤖 R3P Mini Lab & Root AI Bot sẵn sàng!\nChat ID của bạn: %s\n• Gửi URL (Video/TikTok Photo/Facebook Photo/Ảnh trực tiếp) -> Tự tải & phân loại vào /mnt/sda1/Share/Downloads/{Videos,Images}.\n• Gửi ảnh/tài liệu -> Tự lưu & gắn thẻ vào /mnt/sda1/Share/Inbox.\n• Gửi `/sum <url>` -> Tóm tắt bài viết & lưu Markdown vào /mnt/sda1/Share/Notes.\n• Gửi câu hỏi bất kỳ hoặc `!<lệnh>` -> Trợ lý AI Root (Gemini chính + DeepSeek dự phòng).",
 					chatStr,
 				))
 				continue
@@ -2638,10 +2638,14 @@ func r3pTelegramPollerLoop() {
 				continue
 			}
 
-			// Quick AI Image Generate (/draw, /ve) & Edit latest photo (/edit, /sua) via Nano Banana
+			// Quick AI Image Generate (/draw, /ve) & Edit latest photo (/edit, /sua) via Nano Banana (disabled by default)
 			lowerTrim := strings.ToLower(strings.TrimSpace(text))
 			if strings.HasPrefix(lowerTrim, "/draw ") || strings.HasPrefix(lowerTrim, "/ve ") ||
 				strings.HasPrefix(lowerTrim, "/edit ") || strings.HasPrefix(lowerTrim, "/sua ") {
+				if !loadAIConfig().ImageEditEnabled {
+					_ = sendR3pTelegramMsg(chatStr, "ℹ️ Tính năng chỉnh sửa/tạo ảnh AI hiện đang tạm tắt trong cài đặt Trợ Lý AI.")
+					continue
+				}
 				isEditCmd := strings.HasPrefix(lowerTrim, "/edit ") || strings.HasPrefix(lowerTrim, "/sua ")
 				promptText := strings.TrimSpace(text[strings.IndexByte(text, ' ')+1:])
 				logID := fmt.Sprintf("img_%d_%d", upd.UpdateID, time.Now().UnixNano()%10000)

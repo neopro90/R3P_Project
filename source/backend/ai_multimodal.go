@@ -518,9 +518,8 @@ func processTelegramIncomingAttachment(botToken, chatID, fileID, origFileName, m
 	var tags []string
 
 	cfg := loadAIConfig()
-	// If user sent a photo with an image-edit caption (e.g. "xóa nền", "/edit ...", "phong cách anime"),
-	// immediately edit with Nano Banana AI and send the result back to Telegram!
-	if category == "photo" {
+	// Only run Nano Banana AI photo editing when explicitly enabled in AI Settings (disabled by default).
+	if category == "photo" && cfg.ImageEditEnabled {
 		if wantEdit, editPrompt := isImageEditRequestCaption(caption); wantEdit && editPrompt != "" {
 			invalidateStorageIndexCache()
 			_ = sendR3pTelegramMsg(chatID, fmt.Sprintf("🍌 Đang chỉnh sửa ảnh bằng %s...\nYêu cầu: _%s_", formatImageModelLabel(cfg.ImageModel), editPrompt))

@@ -212,7 +212,7 @@ func formatAILiveStatus() string {
 	var sb strings.Builder
 	sb.WriteString("## AI Agent & Auto-Failover (r3p.db -> settings/ai_config)\n")
 	fmt.Fprintf(&sb, "- API Chính: provider=%s | model=%s | has_key=%v\n", cfg.Provider, cfg.Model, cfg.HasAPIKey)
-	fmt.Fprintf(&sb, "- Model Sửa/Tạo Ảnh AI: %s\n", formatImageModelLabel(cfg.ImageModel))
+	fmt.Fprintf(&sb, "- Chỉnh sửa/Tạo ảnh AI: enabled=%v | model=%s\n", cfg.ImageEditEnabled, formatImageModelLabel(cfg.ImageModel))
 	fmt.Fprintf(&sb, "- API Phụ (Auto-Failover): enabled=%v | provider=%s | model=%s | has_key=%v\n",
 		cfg.FallbackEnabled, cfg.FallbackProvider, cfg.FallbackModel, cfg.HasFallbackAPIKey)
 	fmt.Fprintf(&sb, "- Quyền thực thi: allow_exec=%v | auto_execute=%v | telegram_ai_enabled=%v\n",
@@ -626,6 +626,19 @@ func applyR3PSettingsForTool(body string) (string, error) {
 			saveAIConfig(cfg)
 			aiConfigUpdateMu.Unlock()
 			results = append(results, fmt.Sprintf("OK: ai.fallback_enabled = %v", b))
+
+		case "ai.image_edit_enabled":
+			b, err := parseBoolSetting(val)
+			if err != nil {
+				errs = append(errs, err.Error())
+				continue
+			}
+			aiConfigUpdateMu.Lock()
+			cfg := loadAIConfig()
+			cfg.ImageEditEnabled = b
+			saveAIConfig(cfg)
+			aiConfigUpdateMu.Unlock()
+			results = append(results, fmt.Sprintf("OK: ai.image_edit_enabled = %v", b))
 
 		case "ai.image_model":
 			if val == "" || len(val) > 80 || strings.ContainsAny(val, " \t\r\n/") {

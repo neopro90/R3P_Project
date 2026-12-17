@@ -835,10 +835,15 @@ func TestNanoBananaImageEditAndOfflineTransform(t *testing.T) {
 		t.Fatalf("unexpected offline transform output: fmt=%q %dx%d err=%v", decFmt, decCfg.Width, decCfg.Height, decErr)
 	}
 
-	// 5. executeAIToolBlocks gates and strips image tools when allowExec=false
+	// 5. executeAIToolBlocks gates and strips image tools when allowExec=false OR when ImageEditEnabled=false
 	blocked := `<image_edit path="latest" prompt="test" /><image_generate prompt="cat" /><image_transform path="latest" op="rotate:90" />Done`
 	evts, _, outs, clean := executeAIToolBlocks(blocked, false)
 	if len(evts) != 0 || len(outs) != 0 || clean != "Done" {
 		t.Fatalf("expected image tools blocked when allowExec=false, got evts=%d outs=%d clean=%q", len(evts), len(outs), clean)
+	}
+	saveAIConfig(AIConfig{Provider: "gemini", ImageEditEnabled: false})
+	evtsOff, _, outsOff, _ := executeAIToolBlocks(`<image_edit path="latest" prompt="test" />`, true)
+	if len(evtsOff) != 1 || evtsOff[0].Success || !strings.Contains(strings.Join(outsOff, ""), "tạm tắt") {
+		t.Fatalf("expected disabled image_edit notice when ImageEditEnabled=false, got evts=%+v outs=%v", evtsOff, outsOff)
 	}
 }

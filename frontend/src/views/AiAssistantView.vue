@@ -14,6 +14,7 @@ interface AIConfig {
   has_api_key?: boolean
   base_url: string
   model: string
+  image_edit_enabled: boolean
   image_model: string
   fallback_enabled: boolean
   fallback_provider: string
@@ -137,6 +138,7 @@ const config = ref<AIConfig>({
   api_key: '',
   base_url: '',
   model: 'gemini-3.1-flash-lite',
+  image_edit_enabled: false,
   image_model: 'gemini-3.1-flash-image',
   fallback_enabled: false,
   fallback_provider: 'deepseek',
@@ -1129,15 +1131,18 @@ onMounted(async () => {
           </p>
         </div>
 
-        <!-- Nano Banana AI Image Editing & Generation Model -->
+        <!-- Nano Banana AI Image Editing & Generation Model (Disabled by default) -->
         <div class="rounded-xl border p-3 space-y-2" style="background: var(--bg-surface); border-color: var(--border-subtle)">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-xs font-bold">🍌 Model Sửa &amp; Tạo Ảnh AI (Google Nano Banana — dùng chung Gemini API Key)</span>
-            <span class="text-[11px]" style="color: var(--text-muted)">
-              Telegram: gửi ảnh + caption sửa, <code>/edit</code> hoặc <code>/draw</code> → lưu vào <code>Downloads/Images/AI_Edited/</code>
+            <label class="flex items-center gap-2 text-xs font-bold cursor-pointer select-none">
+              <input v-model="config.image_edit_enabled" type="checkbox" class="rounded accent-amber-500" />
+              <span>🍌 Bật Sửa &amp; Tạo Ảnh AI (Google Nano Banana — cần API Key đã bật Billing Tier 1)</span>
+            </label>
+            <span class="badge text-[10px]" :class="config.image_edit_enabled ? 'badge-green' : 'badge-gray'">
+              {{ config.image_edit_enabled ? 'ĐANG BẬT' : 'ĐANG TẠM TẮT' }}
             </span>
           </div>
-          <div class="flex flex-wrap items-center gap-2">
+          <div v-if="config.image_edit_enabled" class="flex flex-wrap items-center gap-2">
             <input
               v-model="config.image_model"
               type="text"

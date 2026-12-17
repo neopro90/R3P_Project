@@ -685,6 +685,10 @@ func handleAIImageEdit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, false, "method not allowed")
 		return
 	}
+	if !loadAIConfig().ImageEditEnabled {
+		writeJSON(w, http.StatusServiceUnavailable, false, "tính năng chỉnh sửa/tạo ảnh AI hiện đang tạm tắt")
+		return
+	}
 	var body struct {
 		Prompt      string   `json:"prompt"`
 		Path        string   `json:"path"`
