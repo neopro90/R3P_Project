@@ -4,6 +4,7 @@ import { apiRequest } from '@/services/api'
 import { copyToClipboard as copyText } from '@/composables/useClipboard'
 import { useUiPreferences } from '@/composables/useUiPreferences'
 import { confirmAction } from '@/composables/useConfirm'
+import WebDavLabPanel from '@/components/nas/WebDavLabPanel.vue'
 
 const { t } = useUiPreferences()
 
@@ -2184,5 +2185,7 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
+
+    <WebDavLabPanel />
   </div>
 </template>

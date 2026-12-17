@@ -479,13 +479,29 @@ type telegramUpdate struct {
 	ChannelPost *telegramMessage `json:"channel_post"`
 }
 
+type telegramPhotoSize struct {
+	FileID   string `json:"file_id"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+	FileSize int64  `json:"file_size"`
+}
+
+type telegramDocument struct {
+	FileID   string `json:"file_id"`
+	FileName string `json:"file_name"`
+	MimeType string `json:"mime_type"`
+	FileSize int64  `json:"file_size"`
+}
+
 type telegramMessage struct {
 	MessageID int64 `json:"message_id"`
 	Chat      struct {
 		ID json.Number `json:"id"`
 	} `json:"chat"`
-	Text    string `json:"text"`
-	Caption string `json:"caption"`
+	Text     string              `json:"text"`
+	Caption  string              `json:"caption"`
+	Photo    []telegramPhotoSize `json:"photo,omitempty"`
+	Document *telegramDocument   `json:"document,omitempty"`
 }
 
 func writePrivateJSON(path string, value interface{}) error {

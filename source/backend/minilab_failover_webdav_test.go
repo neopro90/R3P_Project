@@ -1,0 +1,450 @@
+package main
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAIFallbackAutoFailoverAndKeyRedaction(t *testing.T) {
+	tmp := t.TempDir()
+	if err := initSettingsDBAt(filepath.Join(tmp, "r3p.db")); err != nil {
+		t.Fatalf("initSettingsDBAt failed: %v", err)
+	}
+	defer closeSettingsDB()
+
+	// Reset runtime status & cooldowns for deterministic assertion
+	aiRuntimeMu.Lock()
+	aiRuntimeStatus = AIRuntimeStatus{}
+	aiRuntimeMu.Unlock()
+	aiModelCooldownMu.Lock()
+	aiModelCooldownUntil = map[string]time.Time{}
+	aiModelCooldownMu.Unlock()
+
+	primaryKey := "FAKE_PRIMARY_TEST_KEY_ALPHA_999"
+	fallbackKey := "FAKE_SECONDARY_TEST_KEY_BETA_888"
+
+	primaryCalls := 0
+	primarySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		primaryCalls++
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"message":"Quota exceeded for key ` + primaryKey + `"}}`))
+	}))
+	defer primarySrv.Close()
+
+	fallbackCalls := 0
+	fallbackShouldFail := false
+	fallbackSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fallbackCalls++
+		if fallbackShouldFail {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"upstream overloaded for ` + fallbackKey + `"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"DeepSeek backup reply OK"}}]}`))
+	}))
+	defer fallbackSrv.Close()
+
+	cfg := AIConfig{
+		Provider:         "openai",
+		APIKey:           primaryKey,
+		BaseURL:          primarySrv.URL + "/v1",
+		Model:            "primary-test-model",
+		FallbackEnabled:  true,
+		FallbackProvider: "deepseek",
+		FallbackAPIKey:   fallbackKey,
+		FallbackBaseURL:  fallbackSrv.URL + "/v1",
+		FallbackModel:    "deepseek-chat",
+	}
+	// Persist config so redactAPIKey() can look up both primary & fallback keys if needed
+	saveAIConfig(cfg)
+
+	reply, err := callLLMAPI(cfg, []map[string]string{{"role": "user", "content": "ping"}})
+	if err != nil {
+		t.Fatalf("expected seamless DeepSeek failover, got error: %v", err)
+	}
+	if reply != "DeepSeek backup reply OK" {
+		t.Fatalf("unexpected failover reply: %q", reply)
+	}
+	if primaryCalls == 0 || fallbackCalls == 0 {
+		t.Fatalf("expected both primary (%d) and fallback (%d) to be invoked", primaryCalls, fallbackCalls)
+	}
+
+	rt := getAIRuntimeStatus()
+	if !rt.UsedFallback || rt.LastProvider != "deepseek" || rt.LastModel != "deepseek-chat" || rt.FailoverCount < 1 {
+		t.Fatalf("unexpected AI runtime failover status: %+v", rt)
+	}
+
+	// Both fail -> error must redact BOTH primary and fallback keys
+	fallbackShouldFail = true
+	aiModelCooldownMu.Lock()
+	aiModelCooldownUntil = map[string]time.Time{}
+	aiModelCooldownMu.Unlock()
+	_, dualErr := callLLMAPI(cfg, []map[string]string{{"role": "user", "content": "ping"}})
+	if dualErr == nil {
+		t.Fatalf("expected error when both primary and fallback fail")
+	}
+	errStr := dualErr.Error()
+	if strings.Contains(errStr, primaryKey) || strings.Contains(errStr, fallbackKey) {
+		t.Fatalf("API key leaked in dual-failover error string: %s", errStr)
+	}
+
+	// Persist + reload fallback config via BoltDB and verify masking & key clearing
+	saved := AIConfig{
+		Provider:         "gemini",
+		APIKey:           "FAKE_GEMINI_KEY_XYZ12345",
+		BaseURL:          "https://generativelanguage.googleapis.com/v1beta/openai",
+		Model:            "gemini-3.1-flash-lite",
+		FallbackEnabled:  true,
+		FallbackProvider: "deepseek",
+		FallbackAPIKey:   "FAKE_DEEPSEEK_KEY_ABC98765",
+		FallbackBaseURL:  "https://api.deepseek.com/v1",
+		FallbackModel:    "deepseek-chat",
+	}
+	saveAIConfig(saved)
+	reloaded := loadAIConfig()
+	if !reloaded.FallbackEnabled || reloaded.FallbackProvider != "deepseek" || reloaded.FallbackModel != "deepseek-chat" {
+		t.Fatalf("expected persisted DeepSeek fallback config, got %+v", reloaded)
+	}
+	if !reloaded.HasFallbackAPIKey || strings.Contains(reloaded.FallbackAPIKeyMasked, "ABC98765") {
+		t.Fatalf("expected masked fallback API key, got has=%v masked=%q", reloaded.HasFallbackAPIKey, reloaded.FallbackAPIKeyMasked)
+	}
+	if !hasUsableFallbackAI(reloaded) {
+		t.Fatalf("expected hasUsableFallbackAI=true")
+	}
+	reloaded.FallbackAPIKey = ""
+	saveAIConfig(reloaded)
+	cleared := loadAIConfig()
+	if cleared.HasFallbackAPIKey || hasUsableFallbackAI(cleared) {
+		t.Fatalf("expected cleared fallback key to disable failover, got %+v", cleared)
+	}
+}
+
+func TestMultimodalTagsHTMLAndDuplicateFinder(t *testing.T) {
+	tmpUSB := t.TempDir()
+	origRoot := aiStorageIndexRoot
+	aiStorageIndexRoot = tmpUSB
+	defer func() {
+		aiStorageIndexRoot = origRoot
+		invalidateStorageIndexCache()
+		mediaTagsMu.Lock()
+		mediaTagsReady = false
+		mediaTagsCache = nil
+		mediaTagsMu.Unlock()
+	}()
+	mediaTagsMu.Lock()
+	mediaTagsReady = false
+	mediaTagsCache = nil
+	mediaTagsMu.Unlock()
+
+	// 1. Media tags index saved on USB root (zero NAND writes) + Vietnamese diacritic-insensitive search
+	err := upsertMediaTagEntry(MediaTagEntry{
+		RelPath:  "Share/Inbox/Photos/receipt_01.jpg",
+		FullPath: filepath.ToSlash(filepath.Join(tmpUSB, "Share/Inbox/Photos/receipt_01.jpg")),
+		Category: "photo",
+		Title:    "Hóa đơn tiền điện tháng 12",
+		Summary:  "Biên lai thanh toán điện lực 450k",
+		Tags:     []string{"hoa-don", "tien-dien", "thang-12"},
+		Source:   "telegram",
+	})
+	if err != nil {
+		t.Fatalf("upsertMediaTagEntry failed: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(tmpUSB, ".r3p-media-tags.json")); statErr != nil {
+		t.Fatalf("expected .r3p-media-tags.json on USB dir, got: %v", statErr)
+	}
+	hits := searchMediaTagEntries("hoa don dien", 10)
+	if len(hits) != 1 || hits[0].RelPath != "Share/Inbox/Photos/receipt_01.jpg" {
+		t.Fatalf("expected 1 Vietnamese diacritic-insensitive tag match, got: %+v", hits)
+	}
+
+	// 2. Pure-Go HTML text extractor strips script/style/svg and keeps title & paragraphs
+	rawHTML := `<html><head><title>OpenWrt &amp; R3P Guide</title><style>body{color:red}</style></head>` +
+		`<body><script>alert("xss")</script><svg><path d="M0 0"/></svg>` +
+		`<p>First clean paragraph for summary.</p><p>Second useful line &mdash; tested.</p></body></html>`
+	title, clean := extractReadableTextFromHTML(rawHTML)
+	if title != "OpenWrt & R3P Guide" {
+		t.Fatalf("unexpected extracted HTML title: %q", title)
+	}
+	if strings.Contains(clean, "alert") || strings.Contains(clean, "color:red") || !strings.Contains(clean, "First clean paragraph") {
+		t.Fatalf("HTML sanitization failed: %q", clean)
+	}
+
+	// 3. 2-phase Size -> SHA-256 read-only duplicate finder
+	dirA := filepath.Join(tmpUSB, "Share", "Docs")
+	dirB := filepath.Join(tmpUSB, "Share", "Backup")
+	_ = os.MkdirAll(dirA, 0755)
+	_ = os.MkdirAll(dirB, 0755)
+
+	dupPayload := bytes.Repeat([]byte("R3P-DUPLICATE-BLOCK-"), 700) // ~14 KB
+	diffPayload := bytes.Repeat([]byte("R3P-DIFFERENT-BLOCK-"), 700)
+	file1 := filepath.Join(dirA, "manual.pdf")
+	file2 := filepath.Join(dirB, "manual_copy.pdf")
+	file3 := filepath.Join(dirA, "other_same_size.pdf")
+	fileTiny := filepath.Join(dirA, "tiny.txt")
+
+	_ = os.WriteFile(file1, dupPayload, 0644)
+	_ = os.WriteFile(file2, dupPayload, 0644)
+	_ = os.WriteFile(file3, diffPayload, 0644)
+	_ = os.WriteFile(fileTiny, []byte("small"), 0644)
+	invalidateStorageIndexCache()
+
+	dupRes := findStorageDuplicates("", 10*1024, 10)
+	if dupRes.ScannedFiles != 3 {
+		t.Fatalf("expected 3 scanned files >= 10KB, got %d", dupRes.ScannedFiles)
+	}
+	if len(dupRes.DuplicateGroups) != 1 {
+		t.Fatalf("expected exactly 1 duplicate group (same-size different content excluded), got %+v", dupRes.DuplicateGroups)
+	}
+	if dupRes.TotalDuplicateCopy != 1 || dupRes.TotalWastedBytes != int64(len(dupPayload)) {
+		t.Fatalf("unexpected duplicate stats: copies=%d wasted=%d", dupRes.TotalDuplicateCopy, dupRes.TotalWastedBytes)
+	}
+	// Verify read-only guarantee: both original files still exist
+	if _, err1 := os.Stat(file1); err1 != nil {
+		t.Fatalf("file1 should not be modified/deleted: %v", err1)
+	}
+	if _, err2 := os.Stat(file2); err2 != nil {
+		t.Fatalf("file2 should not be modified/deleted: %v", err2)
+	}
+
+	topOut := formatTopStorageDirsForTool(5)
+	if !strings.Contains(topOut, "Share") {
+		t.Fatalf("expected top dirs output to include Share, got: %s", topOut)
+	}
+
+	// 4. Tool gating: allowExec=false blocks and strips all 4 new v1.3.0 XML tool tags
+	blockedPrompt := `<media_tag_search>dien</media_tag_search><summarize_url>https://example.com</summarize_url><storage_duplicates></storage_duplicates><storage_top_dirs>5</storage_top_dirs>Hello user`
+	toolEvents, _, cmdOutputs, cleanReply := executeAIToolBlocks(blockedPrompt, false)
+	if len(toolEvents) != 0 || len(cmdOutputs) != 0 {
+		t.Fatalf("expected 0 executed tools when allowExec=false, got events=%d outputs=%d", len(toolEvents), len(cmdOutputs))
+	}
+	if strings.Contains(cleanReply, "<media_tag_search>") || strings.Contains(cleanReply, "<summarize_url>") ||
+		strings.Contains(cleanReply, "<storage_duplicates>") || strings.Contains(cleanReply, "<storage_top_dirs>") {
+		t.Fatalf("expected blocked v1.3.0 tool tags to be stripped, got: %q", cleanReply)
+	}
+}
+
+func TestPureGoWebDAVServerSecurityAndRangeStreaming(t *testing.T) {
+	tmp := t.TempDir()
+	if err := initSettingsDBAt(filepath.Join(tmp, "r3p.db")); err != nil {
+		t.Fatalf("initSettingsDBAt failed: %v", err)
+	}
+	defer closeSettingsDB()
+
+	davRoot := filepath.Join(tmp, "davroot")
+	_ = os.MkdirAll(davRoot, 0755)
+	_ = os.WriteFile(filepath.Join(davRoot, "movie.mp4"), []byte("HELLO_WEBDAV_STREAM_DATA"), 0644)
+	_ = os.WriteFile(filepath.Join(davRoot, ".r3p-storage-index.json"), []byte(`{"internal":true}`), 0644)
+
+	// 1. Disabled by default -> 503
+	saveWebDAVConfig(WebDAVConfig{Enabled: false, ReadOnly: true, Username: "r3p", Password: "secret-dav-pass", RootDir: davRoot})
+	rrDisabled := httptest.NewRecorder()
+	handleWebDAV(rrDisabled, httptest.NewRequest(http.MethodGet, "/dav/", nil))
+	if rrDisabled.Code != http.StatusServiceUnavailable {
+		t.Fatalf("disabled WebDAV = %d, want 503", rrDisabled.Code)
+	}
+
+	// 2. Enabled Read-Only -> missing/wrong Basic Auth returns 401
+	saveWebDAVConfig(WebDAVConfig{Enabled: true, ReadOnly: true, Username: "r3p", Password: "secret-dav-pass", RootDir: davRoot})
+	rrNoAuth := httptest.NewRecorder()
+	handleWebDAV(rrNoAuth, httptest.NewRequest(http.MethodGet, "/dav/", nil))
+	if rrNoAuth.Code != http.StatusUnauthorized || !strings.Contains(rrNoAuth.Header().Get("WWW-Authenticate"), "Basic") {
+		t.Fatalf("missing auth = %d (%s), want 401 Basic", rrNoAuth.Code, rrNoAuth.Header().Get("WWW-Authenticate"))
+	}
+
+	reqWrong := httptest.NewRequest(http.MethodGet, "/dav/", nil)
+	reqWrong.SetBasicAuth("r3p", "wrong-pass")
+	rrWrong := httptest.NewRecorder()
+	handleWebDAV(rrWrong, reqWrong)
+	if rrWrong.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong auth = %d, want 401", rrWrong.Code)
+	}
+
+	// 3. Valid Basic Auth OPTIONS -> DAV: 1, no PUT in Read-Only mode
+	reqOpt := httptest.NewRequest(http.MethodOptions, "/dav/", nil)
+	reqOpt.SetBasicAuth("r3p", "secret-dav-pass")
+	rrOpt := httptest.NewRecorder()
+	handleWebDAV(rrOpt, reqOpt)
+	if rrOpt.Code != http.StatusOK || rrOpt.Header().Get("DAV") != "1" || strings.Contains(rrOpt.Header().Get("Allow"), "PUT") {
+		t.Fatalf("OPTIONS unexpected: code=%d DAV=%q Allow=%q", rrOpt.Code, rrOpt.Header().Get("DAV"), rrOpt.Header().Get("Allow"))
+	}
+
+	// 4. PROPFIND Depth 1 -> 207 Multi-Status, includes movie.mp4, hides .r3p-storage-index.json
+	reqProp := httptest.NewRequest("PROPFIND", "/dav/", nil)
+	reqProp.Header.Set("Depth", "1")
+	reqProp.SetBasicAuth("r3p", "secret-dav-pass")
+	rrProp := httptest.NewRecorder()
+	handleWebDAV(rrProp, reqProp)
+	if rrProp.Code != http.StatusMultiStatus {
+		t.Fatalf("PROPFIND = %d, want 207", rrProp.Code)
+	}
+	propBody := rrProp.Body.String()
+	if !strings.Contains(propBody, "movie.mp4") || strings.Contains(propBody, ".r3p-storage-index.json") {
+		t.Fatalf("PROPFIND body unexpected: %s", propBody)
+	}
+
+	// 5. HTTP Range seeking (206 Partial Content) for smooth video playback
+	reqRange := httptest.NewRequest(http.MethodGet, "/dav/movie.mp4", nil)
+	reqRange.Header.Set("Range", "bytes=0-4")
+	reqRange.SetBasicAuth("r3p", "secret-dav-pass")
+	rrRange := httptest.NewRecorder()
+	handleWebDAV(rrRange, reqRange)
+	if rrRange.Code != http.StatusPartialContent || rrRange.Body.String() != "HELLO" {
+		t.Fatalf("Range GET = %d body=%q, want 206 'HELLO'", rrRange.Code, rrRange.Body.String())
+	}
+
+	// 6. Traversal & internal metadata file -> 403 Forbidden
+	for _, badPath := range []string{"/dav/../etc/passwd", "/dav/.r3p-storage-index.json"} {
+		reqBad := httptest.NewRequest(http.MethodGet, badPath, nil)
+		reqBad.SetBasicAuth("r3p", "secret-dav-pass")
+		rrBad := httptest.NewRecorder()
+		handleWebDAV(rrBad, reqBad)
+		if rrBad.Code != http.StatusForbidden {
+			t.Fatalf("GET %s = %d, want 403", badPath, rrBad.Code)
+		}
+	}
+
+	// 7. Read-Only PUT/DELETE -> 403 Forbidden
+	reqROPut := httptest.NewRequest(http.MethodPut, "/dav/new.txt", strings.NewReader("data"))
+	reqROPut.SetBasicAuth("r3p", "secret-dav-pass")
+	rrROPut := httptest.NewRecorder()
+	handleWebDAV(rrROPut, reqROPut)
+	if rrROPut.Code != http.StatusForbidden {
+		t.Fatalf("RO PUT = %d, want 403", rrROPut.Code)
+	}
+
+	// 8. Read-Write MKCOL, PUT, MOVE, DELETE + root delete protection
+	saveWebDAVConfig(WebDAVConfig{Enabled: true, ReadOnly: false, Username: "r3p", Password: "secret-dav-pass", RootDir: davRoot})
+	reqMk := httptest.NewRequest("MKCOL", "/dav/sub", nil)
+	reqMk.SetBasicAuth("r3p", "secret-dav-pass")
+	rrMk := httptest.NewRecorder()
+	handleWebDAV(rrMk, reqMk)
+	if rrMk.Code != http.StatusCreated {
+		t.Fatalf("RW MKCOL = %d, want 201", rrMk.Code)
+	}
+
+	reqPut := httptest.NewRequest(http.MethodPut, "/dav/sub/note.txt", strings.NewReader("hello-rw"))
+	reqPut.SetBasicAuth("r3p", "secret-dav-pass")
+	rrPut := httptest.NewRecorder()
+	handleWebDAV(rrPut, reqPut)
+	if rrPut.Code != http.StatusCreated {
+		t.Fatalf("RW PUT = %d, want 201", rrPut.Code)
+	}
+
+	reqMv := httptest.NewRequest("MOVE", "/dav/sub/note.txt", nil)
+	reqMv.Header.Set("Destination", "https://192.168.1.7:8443/dav/sub/moved.txt")
+	reqMv.SetBasicAuth("r3p", "secret-dav-pass")
+	rrMv := httptest.NewRecorder()
+	handleWebDAV(rrMv, reqMv)
+	if rrMv.Code != http.StatusCreated {
+		t.Fatalf("RW MOVE = %d, want 201", rrMv.Code)
+	}
+
+	reqDel := httptest.NewRequest(http.MethodDelete, "/dav/sub/moved.txt", nil)
+	reqDel.SetBasicAuth("r3p", "secret-dav-pass")
+	rrDel := httptest.NewRecorder()
+	handleWebDAV(rrDel, reqDel)
+	if rrDel.Code != http.StatusNoContent {
+		t.Fatalf("RW DELETE = %d, want 204", rrDel.Code)
+	}
+
+	reqDelRoot := httptest.NewRequest(http.MethodDelete, "/dav/", nil)
+	reqDelRoot.SetBasicAuth("r3p", "secret-dav-pass")
+	rrDelRoot := httptest.NewRecorder()
+	handleWebDAV(rrDelRoot, reqDelRoot)
+	if rrDelRoot.Code != http.StatusForbidden {
+		t.Fatalf("DELETE root = %d, want 403", rrDelRoot.Code)
+	}
+}
+
+func TestMiniLabMonitorUBIHealthAndDebounce(t *testing.T) {
+	// 1. Mock UBI sysfs health checks (healthy & warning thresholds)
+	origUBI := ubiSysClassDir
+	defer func() { ubiSysClassDir = origUBI }()
+
+	ubiDir := t.TempDir()
+	ubiSysClassDir = ubiDir
+	_ = os.WriteFile(filepath.Join(ubiDir, "bad_peb_count"), []byte("0\n"), 0644)
+	_ = os.WriteFile(filepath.Join(ubiDir, "max_ec"), []byte("14\n"), 0644)
+	_ = os.WriteFile(filepath.Join(ubiDir, "avail_eraseblocks"), []byte("1200\n"), 0644)
+	_ = os.WriteFile(filepath.Join(ubiDir, "total_eraseblocks"), []byte("1800\n"), 0644)
+	_ = os.WriteFile(filepath.Join(ubiDir, "reserved_for_bad"), []byte("40\n"), 0644)
+
+	h := readUBINandHealth()
+	if !h.Available || h.Status != "healthy" || h.BadPEBCount != 0 || h.MaxEraseCount != 14 {
+		t.Fatalf("unexpected healthy UBI result: %+v", h)
+	}
+	_ = os.WriteFile(filepath.Join(ubiDir, "bad_peb_count"), []byte("12\n"), 0644)
+	hWarn := readUBINandHealth()
+	if hWarn.Status != "warning" {
+		t.Fatalf("expected warning when bad_peb_count=12, got %+v", hWarn)
+	}
+
+	// 2. Target validation
+	if err := validateLabTarget(LabMonitorTarget{Name: "GW", Type: "tcp", Address: "192.168.1.1:80"}); err != nil {
+		t.Fatalf("expected valid tcp target, got: %v", err)
+	}
+	if err := validateLabTarget(LabMonitorTarget{Name: "Web", Type: "http", Address: "https://example.com"}); err != nil {
+		t.Fatalf("expected valid http target, got: %v", err)
+	}
+	for _, bad := range []LabMonitorTarget{
+		{Name: "BadPort", Type: "tcp", Address: "192.168.1.1:99999"},
+		{Name: "BadScheme", Type: "http", Address: "ftp://example.com"},
+		{Name: "LinkLocal", Type: "http", Address: "http://169.254.169.254/latest/meta-data"},
+	} {
+		if err := validateLabTarget(bad); err == nil {
+			t.Fatalf("expected validation failure for %+v", bad)
+		}
+	}
+
+	// 3. Debounced monitor pass against local httptest.Server (0 Telegram tokens -> no network calls)
+	labMonMu.Lock()
+	labMonState = map[string]*LabMonitorTarget{}
+	labMonAlertLastMap = map[string]time.Time{}
+	labMonAlertedDown = map[string]bool{}
+	labMonMu.Unlock()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	cfg := LabMonitorConfig{
+		Enabled:       true,
+		IntervalSec:   60,
+		CooldownMin:   30,
+		AlertTelegram: true,
+		Targets: []LabMonitorTarget{
+			{ID: "t-local", Name: "Local Service", Type: "http", Address: srv.URL, Enabled: true},
+		},
+	}
+
+	pass1 := runLabMonitorPass(cfg)
+	if pass1[0].Status != "up" || pass1[0].ConsecutiveFails != 0 {
+		t.Fatalf("pass 1 expected UP, got %+v", pass1[0])
+	}
+
+	// Stop server -> 1st failure must be debounced (no alert yet)
+	srv.Close()
+	pass2 := runLabMonitorPass(cfg)
+	if pass2[0].Status != "down" || pass2[0].ConsecutiveFails != 1 || pass2[0].LastAlertAt != "" {
+		t.Fatalf("pass 2 expected debounced fail #1 without alert, got %+v", pass2[0])
+	}
+
+	// 2nd consecutive failure triggers alert threshold
+	pass3 := runLabMonitorPass(cfg)
+	if pass3[0].Status != "down" || pass3[0].ConsecutiveFails != 2 || pass3[0].LastAlertAt == "" {
+		t.Fatalf("pass 3 expected fail #2 with LastAlertAt populated, got %+v", pass3[0])
+	}
+	firstAlertTs := pass3[0].LastAlertAt
+
+	// 3rd failure within cooldown must NOT overwrite LastAlertAt
+	pass4 := runLabMonitorPass(cfg)
+	if pass4[0].ConsecutiveFails != 3 || pass4[0].LastAlertAt != firstAlertTs {
+		t.Fatalf("pass 4 expected cooldown suppression, got %+v", pass4[0])
+	}
+}

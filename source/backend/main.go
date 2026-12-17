@@ -32,10 +32,10 @@ import (
 	"time"
 )
 
-var Version = "v1.2.0"
+var Version = "v1.3.0"
 
-// RevisionStr can be overridden via -ldflags="-X main.RevisionStr=38"
-var RevisionStr = "38"
+// RevisionStr can be overridden via -ldflags="-X main.RevisionStr=40"
+var RevisionStr = "40"
 
 func currentRevision() int {
 	if n, err := strconv.Atoi(strings.TrimSpace(RevisionStr)); err == nil && n > 0 {
@@ -2124,6 +2124,7 @@ func main() {
 	}
 	initR3pDownloadRuntime()
 	initGDriveSync()
+	startLabMonitorLoop()
 
 	port := "80"
 	if p := os.Getenv("R3P_PORT"); p != "" {
@@ -2193,6 +2194,7 @@ func main() {
 	mux.HandleFunc("/api/v1/wireless/saved/forget", cors(handleWirelessSavedForget, "POST"))
 	mux.HandleFunc("/api/v1/wireless/saved/connect", cors(handleWirelessSavedConnect, "POST"))
 	mux.HandleFunc("/api/v1/ai/config", cors(handleAIConfig, "GET", "PUT"))
+	mux.HandleFunc("/api/v1/ai/test", cors(handleAITestProvider, "POST"))
 	mux.HandleFunc("/api/v1/ai/chat", cors(handleAIChat, "POST", "DELETE"))
 	mux.HandleFunc("/api/v1/ai/sessions", cors(handleAISessions, "GET", "POST", "PUT", "DELETE"))
 	mux.HandleFunc("/api/v1/ai/memory", cors(handleAIMemory, "GET", "POST", "DELETE"))
@@ -2200,6 +2202,8 @@ func main() {
 	mux.HandleFunc("/api/v1/ai/quick-commands", cors(handleAIQuickCommands, "GET", "PUT", "POST", "DELETE"))
 	mux.HandleFunc("/api/v1/ai/knowledge", cors(handleAIKnowledge, "GET"))
 	mux.HandleFunc("/api/v1/ai/storage-index", cors(handleAIStorageIndex, "GET"))
+	mux.HandleFunc("/api/v1/ai/media-tags", cors(handleAIMediaTags, "GET"))
+	mux.HandleFunc("/api/v1/ai/summarize-url", cors(handleAISummarizeURL, "POST"))
 	mux.HandleFunc("/api/v1/adblock/streams", cors(handleAdblockStreams, "GET", "POST", "DELETE"))
 	mux.HandleFunc("/api/v1/explorer/list", cors(handleExplorerList, "GET"))
 	mux.HandleFunc("/api/v1/explorer/read", cors(handleExplorerRead, "GET"))
@@ -2227,6 +2231,13 @@ func main() {
 	mux.HandleFunc("/api/v1/nas/gdrive-sync/run", cors(handleGDriveSyncRun, "POST"))
 	mux.HandleFunc("/api/v1/nas/gdrive-sync/refresh", cors(handleGDriveSyncRefresh, "POST"))
 	mux.HandleFunc("/api/v1/nas/gdrive-sync/clear-log", cors(handleGDriveSyncClearLog, "POST"))
+	mux.HandleFunc("/api/v1/nas/webdav", cors(handleNASWebDAVConfig, "GET", "PUT"))
+	mux.HandleFunc("/api/v1/nas/duplicates", cors(handleNASDuplicates, "GET"))
+	mux.HandleFunc("/api/v1/lab/status", cors(handleLabStatus, "GET"))
+	mux.HandleFunc("/api/v1/lab/monitor", cors(handleLabMonitorConfig, "GET", "PUT"))
+	mux.HandleFunc("/api/v1/lab/optimize", cors(handleLabOptimize, "POST"))
+	mux.HandleFunc("/dav", handleWebDAV)
+	mux.HandleFunc("/dav/", handleWebDAV)
 	mux.HandleFunc("/api/v1/usb/standby", cors(handleUSBStandby, "GET", "POST"))
 	mux.HandleFunc("/api/v1/download/files", cors(handleDownloadFiles, "GET"))
 	mux.HandleFunc("/api/v1/download/file", cors(handleDownloadFileServe, "GET"))

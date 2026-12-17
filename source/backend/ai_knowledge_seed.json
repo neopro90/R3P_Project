@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "project_version": "v1.2.0",
-  "content_hash": "68164022dcd1cddd",
-  "entry_count": 46,
+  "content_hash": "5d5a59938dd57077",
+  "entry_count": 49,
   "entries": [
     {
       "id": "project-overview",
@@ -101,8 +101,8 @@
         "auth",
         "ota"
       ],
-      "summary": "Danh sách 25 endpoint REST API nhóm system_auth_ota đăng ký trong source/backend/main.go.",
-      "details": "GET /api/v1/health -> handleHealth\nGET,POST,DELETE /api/v1/auth/session -> auth.handleSession\nGET /api/v1/system -> handleSystem\nGET /api/v1/system/ping -> handleSystemPing\nGET /api/v1/system/nslookup -> handleSystemNslookup\nGET,POST /api/v1/system/backup -> handleSystemBackup\nGET,POST /api/v1/system/autobackup -> handleSystemAutoBackup\nPOST /api/v1/system/autobackup/run -> handleSystemAutoBackupRun\nGET,DELETE /api/v1/system/autobackup/file -> handleSystemAutoBackupFile\nPOST /api/v1/system/restore -> handleSystemRestore\nPOST /api/v1/system/reboot -> handleSystemReboot\nPUT /api/v1/system/settings -> handleSystemSettings\nPOST /api/v1/system/drop-caches -> handleSystemDropCaches\nGET /api/v1/system/firmware/status -> handleFirmwareStatus\nPUT /api/v1/system/firmware/config -> handleFirmwareConfigPut\nGET,POST /api/v1/system/db -> handleSystemDB\nGET,PUT,POST /api/v1/ui/preferences -> handleUIPreferences\nGET /api/v1/system/firmware/github-check -> handleFirmwareGitHubCheck\nPOST /api/v1/system/firmware/github-update -> handleFirmwareGitHubUpdate\nPOST /api/v1/system/firmware/upload -> handleFirmwareManualUpload\nPOST /api/v1/system/firmware/apply -> handleFirmwareApply\nGET /api/v1/memory -> handleMemory\nGET,POST,DELETE /api/v1/ai/memory -> handleAIMemory\nPOST,DELETE /api/v1/system/logs/clear -> handleSystemLogsClear\nGET /api/v1/monitor/stream -> handleMonitorStream"
+      "summary": "Danh sách 26 endpoint REST API nhóm system_auth_ota đăng ký trong source/backend/main.go.",
+      "details": "GET /api/v1/health -> handleHealth\nGET,POST,DELETE /api/v1/auth/session -> auth.handleSession\nGET /api/v1/system -> handleSystem\nGET /api/v1/system/ping -> handleSystemPing\nGET /api/v1/system/nslookup -> handleSystemNslookup\nGET,POST /api/v1/system/backup -> handleSystemBackup\nGET,POST /api/v1/system/autobackup -> handleSystemAutoBackup\nPOST /api/v1/system/autobackup/run -> handleSystemAutoBackupRun\nGET,DELETE /api/v1/system/autobackup/file -> handleSystemAutoBackupFile\nPOST /api/v1/system/restore -> handleSystemRestore\nPOST /api/v1/system/reboot -> handleSystemReboot\nPUT /api/v1/system/settings -> handleSystemSettings\nPOST /api/v1/system/drop-caches -> handleSystemDropCaches\nGET /api/v1/system/firmware/status -> handleFirmwareStatus\nPUT /api/v1/system/firmware/config -> handleFirmwareConfigPut\nGET,POST /api/v1/system/db -> handleSystemDB\nGET,PUT,POST /api/v1/ui/preferences -> handleUIPreferences\nGET /api/v1/system/firmware/github-check -> handleFirmwareGitHubCheck\nPOST /api/v1/system/firmware/github-update -> handleFirmwareGitHubUpdate\nPOST /api/v1/system/firmware/upload -> handleFirmwareManualUpload\nPOST /api/v1/system/firmware/apply -> handleFirmwareApply\nGET /api/v1/memory -> handleMemory\nGET,POST,DELETE /api/v1/ai/memory -> handleAIMemory\nGET,PUT /api/v1/lab/monitor -> handleLabMonitorConfig\nPOST,DELETE /api/v1/system/logs/clear -> handleSystemLogsClear\nGET /api/v1/monitor/stream -> handleMonitorStream"
     },
     {
       "id": "api-routes-network_wifi_firewall_adblock",
@@ -139,8 +139,8 @@
         "nas",
         "usb"
       ],
-      "summary": "Danh sách 37 endpoint REST API nhóm ai_explorer_nas_usb đăng ký trong source/backend/main.go.",
-      "details": "GET /api/v1/usb/status -> handleUSBStatus\nGET /api/v1/usb/disks -> handleUSBStatus\nPOST /api/v1/usb/mount -> handleUSBMount\nPOST /api/v1/usb/format -> handleUSBFormat\nPOST /api/v1/usb/benchmark -> handleUSBBenchmark\nGET,PUT /api/v1/ai/config -> handleAIConfig\nPOST,DELETE /api/v1/ai/chat -> handleAIChat\nGET,POST,PUT,DELETE /api/v1/ai/sessions -> handleAISessions\nGET,PUT /api/v1/ai/blueprint -> handleAIBlueprint\nGET,PUT,POST,DELETE /api/v1/ai/quick-commands -> handleAIQuickCommands\nGET /api/v1/ai/knowledge -> handleAIKnowledge\nGET /api/v1/ai/storage-index -> handleAIStorageIndex\nGET /api/v1/explorer/list -> handleExplorerList\nGET /api/v1/explorer/read -> handleExplorerRead\nGET /api/v1/explorer/raw -> handleExplorerRaw\nPOST /api/v1/explorer/write -> handleExplorerWrite\nPOST /api/v1/explorer/create -> handleExplorerCreate\nDELETE /api/v1/explorer/delete -> handleExplorerDelete\nGET /api/v1/nas -> handleNASOverview\nPOST /api/v1/nas/mkdir -> handleNASMkdir\nPOST /api/v1/nas/upload -> handleNASUpload\nDELETE /api/v1/nas/file -> handleNASDeleteFile\nGET /api/v1/nas/download -> handleNASDownloadFile\nPOST,PUT,DELETE /api/v1/nas/shares -> handleNASShares\nGET,PUT /api/v1/nas/services -> handleNASServices\nPUT /api/v1/nas/services/samba -> handleNASServices\nPUT /api/v1/nas/services/ftp -> handleNASServices\nGET,POST,DELETE /api/v1/nas/users -> handleNASUsers\nGET,POST,PUT /api/v1/nas/gdrive-sync -> handleGDriveSync\nPOST /api/v1/nas/gdrive-sync/run -> handleGDriveSyncRun\nPOST /api/v1/nas/gdrive-sync/refresh -> handleGDriveSyncRefresh\nPOST /api/v1/nas/gdrive-sync/clear-log -> handleGDriveSyncClearLog\nGET,POST /api/v1/usb/standby -> handleUSBStandby\nGET /api/v1/download/files -> handleDownloadFiles\nGET /api/v1/files -> handleFiles\nGET /api/v1/files/download -> handleFiles\nGET /api/v1/files/preview -> handleFiles"
+      "summary": "Danh sách 42 endpoint REST API nhóm ai_explorer_nas_usb đăng ký trong source/backend/main.go.",
+      "details": "GET /api/v1/usb/status -> handleUSBStatus\nGET /api/v1/usb/disks -> handleUSBStatus\nPOST /api/v1/usb/mount -> handleUSBMount\nPOST /api/v1/usb/format -> handleUSBFormat\nPOST /api/v1/usb/benchmark -> handleUSBBenchmark\nGET,PUT /api/v1/ai/config -> handleAIConfig\nPOST /api/v1/ai/test -> handleAITestProvider\nPOST,DELETE /api/v1/ai/chat -> handleAIChat\nGET,POST,PUT,DELETE /api/v1/ai/sessions -> handleAISessions\nGET,PUT /api/v1/ai/blueprint -> handleAIBlueprint\nGET,PUT,POST,DELETE /api/v1/ai/quick-commands -> handleAIQuickCommands\nGET /api/v1/ai/knowledge -> handleAIKnowledge\nGET /api/v1/ai/storage-index -> handleAIStorageIndex\nGET /api/v1/ai/media-tags -> handleAIMediaTags\nPOST /api/v1/ai/summarize-url -> handleAISummarizeURL\nGET /api/v1/explorer/list -> handleExplorerList\nGET /api/v1/explorer/read -> handleExplorerRead\nGET /api/v1/explorer/raw -> handleExplorerRaw\nPOST /api/v1/explorer/write -> handleExplorerWrite\nPOST /api/v1/explorer/create -> handleExplorerCreate\nDELETE /api/v1/explorer/delete -> handleExplorerDelete\nGET /api/v1/nas -> handleNASOverview\nPOST /api/v1/nas/mkdir -> handleNASMkdir\nPOST /api/v1/nas/upload -> handleNASUpload\nDELETE /api/v1/nas/file -> handleNASDeleteFile\nGET /api/v1/nas/download -> handleNASDownloadFile\nPOST,PUT,DELETE /api/v1/nas/shares -> handleNASShares\nGET,PUT /api/v1/nas/services -> handleNASServices\nPUT /api/v1/nas/services/samba -> handleNASServices\nPUT /api/v1/nas/services/ftp -> handleNASServices\nGET,POST,DELETE /api/v1/nas/users -> handleNASUsers\nGET,POST,PUT /api/v1/nas/gdrive-sync -> handleGDriveSync\nPOST /api/v1/nas/gdrive-sync/run -> handleGDriveSyncRun\nPOST /api/v1/nas/gdrive-sync/refresh -> handleGDriveSyncRefresh\nPOST /api/v1/nas/gdrive-sync/clear-log -> handleGDriveSyncClearLog\nGET,PUT /api/v1/nas/webdav -> handleNASWebDAVConfig\nGET /api/v1/nas/duplicates -> handleNASDuplicates\nGET,POST /api/v1/usb/standby -> handleUSBStandby\nGET /api/v1/download/files -> handleDownloadFiles\nGET /api/v1/files -> handleFiles\nGET /api/v1/files/download -> handleFiles\nGET /api/v1/files/preview -> handleFiles"
     },
     {
       "id": "api-routes-downloader_telegram_gdrive",
@@ -177,8 +177,8 @@
         "sites",
         "config"
       ],
-      "summary": "Danh sách 23 endpoint REST API nhóm services_apps_iot_sites_config đăng ký trong source/backend/main.go.",
-      "details": "GET /api/v1/clients -> handleClients\nGET /api/v1/storage -> handleStorage\nGET,POST,PATCH,DELETE /api/v1/automation/cron -> handleAutomationCron\nPOST /api/v1/automation/run -> handleAutomationRun\nGET /api/v1/modules -> handleModules\nGET /api/v1/services -> handleServices\nGET /api/v1/services/all -> handleServicesAll\nPOST /api/v1/services/control -> handleServicesControl\nGET /api/v1/packages -> handlePackagesGet\nGET,POST,DELETE /api/v1/packages/repos -> handlePackageRepos\nGET /api/v1/packages/search -> handlePackagesSearch\nPOST /api/v1/packages/update-feeds -> handlePackagesUpdateFeeds\nPOST /api/v1/packages/install -> handlePackagesInstall\nPOST /api/v1/packages/remove -> handlePackagesRemove\nGET,POST,PUT,DELETE /api/v1/iot -> handleIoT\nPOST /api/v1/iot/ping -> handleIoTPing\nGET,POST /api/v1/plugins -> handlePlugins\nGET,POST /api/v1/sites -> handleWebSites\nPUT,PATCH,DELETE /api/v1/sites/ -> handleWebSiteItem\nGET,PUT /api/v1/config -> handleUCIConfig\nGET /api/v1/config/backups -> handleUCIConfigBackups\nPOST /api/v1/config/restore -> handleUCIConfigRestore\nGET,POST,DELETE /api/v1/logs -> handleLogs"
+      "summary": "Danh sách 25 endpoint REST API nhóm services_apps_iot_sites_config đăng ký trong source/backend/main.go.",
+      "details": "GET /api/v1/clients -> handleClients\nGET /api/v1/storage -> handleStorage\nGET /api/v1/lab/status -> handleLabStatus\nPOST /api/v1/lab/optimize -> handleLabOptimize\nGET,POST,PATCH,DELETE /api/v1/automation/cron -> handleAutomationCron\nPOST /api/v1/automation/run -> handleAutomationRun\nGET /api/v1/modules -> handleModules\nGET /api/v1/services -> handleServices\nGET /api/v1/services/all -> handleServicesAll\nPOST /api/v1/services/control -> handleServicesControl\nGET /api/v1/packages -> handlePackagesGet\nGET,POST,DELETE /api/v1/packages/repos -> handlePackageRepos\nGET /api/v1/packages/search -> handlePackagesSearch\nPOST /api/v1/packages/update-feeds -> handlePackagesUpdateFeeds\nPOST /api/v1/packages/install -> handlePackagesInstall\nPOST /api/v1/packages/remove -> handlePackagesRemove\nGET,POST,PUT,DELETE /api/v1/iot -> handleIoT\nPOST /api/v1/iot/ping -> handleIoTPing\nGET,POST /api/v1/plugins -> handlePlugins\nGET,POST /api/v1/sites -> handleWebSites\nPUT,PATCH,DELETE /api/v1/sites/ -> handleWebSiteItem\nGET,PUT /api/v1/config -> handleUCIConfig\nGET /api/v1/config/backups -> handleUCIConfigBackups\nPOST /api/v1/config/restore -> handleUCIConfigRestore\nGET,POST,DELETE /api/v1/logs -> handleLogs"
     },
     {
       "id": "backend-adblock",
@@ -209,7 +209,7 @@
         "agent"
       ],
       "summary": "Root System AI Agent (Web UI + Telegram): quản lý config/sessions/memory/blueprint trong r3p.db, dựng prompt theo ngữ cảnh, gọi LLM API (Gemini/OpenAI/Anthropic/Ollama), thực thi bộ thẻ XML công cụ root và lọc cảnh báo rác.",
-      "details": "File: source/backend/ai_agent.go (3141 dòng)\nStructs: AIConfig, AICmdLog, AIChatMessage, AIToolAction, AIMemoryEntry, AIChatSession, aiTelemetrySnapshot, uciSetDirective, xmlToolCall\nHTTP Handlers: handleAIConfig, handleAIMemory, handleAISessions, handleAIBlueprint, handleAIQuickCommands, handleAIChat\nKey Functions: isLocalAIBaseURL, newAIHTTPClient, validateAIBaseURL, cloneAISessions, invalidateAITelemetryCache, resetAIMemoryCaches, writeSystemBlueprintToStorage, isOutdatedStockBlueprint, ensureSystemBlueprintFile, isBareURLMessage, filterOutBareURLMessages, loadAIConfig, saveAIConfig, loadAIMemories, loadAIMemoriesLocked, saveAIMemoriesLocked, addAIMemoryEntry, defaultWelcomeMessages, loadAISessionsLocked, saveAISessionsLocked, getActiveSessionMessages, truncateSessionText\nPaths/Consts: aiConfigFile=/etc/r3p/ai_config.json; aiSessionsFile=/etc/r3p/ai_sessions.json; aiMemoryFile=/etc/r3p/ai_memory.json; aiQuickCommandsFile=/etc/r3p/quick_commands.json; aiBlueprintFile=/etc/r3p/SYSTEM_BLUEPRINT.md"
+      "details": "File: source/backend/ai_agent.go (3468 dòng)\nStructs: AIConfig, AIRuntimeStatus, AICmdLog, AIChatMessage, AIToolAction, AIMemoryEntry, AIChatSession, aiTelemetrySnapshot, uciSetDirective, xmlToolCall\nHTTP Handlers: handleAIConfig, handleAITestProvider, handleAIMemory, handleAISessions, handleAIBlueprint, handleAIQuickCommands, handleAIChat\nKey Functions: isLocalAIBaseURL, newAIHTTPClient, validateAIBaseURL, cloneAISessions, getAIRuntimeStatus, recordAIRuntimeCall, maskSecretKey, hasUsablePrimaryAI, hasUsableFallbackAI, hasAnyConfiguredAIProvider, invalidateAITelemetryCache, resetAIMemoryCaches, writeSystemBlueprintToStorage, isOutdatedStockBlueprint, ensureSystemBlueprintFile, isBareURLMessage, filterOutBareURLMessages, loadAIConfig, saveAIConfig, loadAIMemories, loadAIMemoriesLocked, saveAIMemoriesLocked\nPaths/Consts: aiConfigFile=/etc/r3p/ai_config.json; aiSessionsFile=/etc/r3p/ai_sessions.json; aiMemoryFile=/etc/r3p/ai_memory.json; aiQuickCommandsFile=/etc/r3p/quick_commands.json; aiBlueprintFile=/etc/r3p/SYSTEM_BLUEPRINT.md"
     },
     {
       "id": "backend-ai_knowledge",
@@ -226,6 +226,22 @@
       ],
       "summary": "Kho tri thức mã nguồn R3P (embedded + đồng bộ bbolt bucket knowledge_base trong r3p.db) và công cụ tra cứu <kb_search> + REST API /api/v1/ai/knowledge.",
       "details": "File: source/backend/ai_knowledge.go (390 dòng)\nStructs: KnowledgeEntry, KnowledgeBundle, KnowledgeSearchHit\nHTTP Handlers: handleAIKnowledge\nKey Functions: foldVietnameseText, tokenizeSearchQuery, ensureAIKnowledgeLoaded, initAIKnowledgeBase, syncKnowledgeBundleToBbolt, loadAllKnowledgeEntries, searchKnowledgeBase, formatKnowledgeSearchForTool, knowledgeBaseCategoriesSummary"
+    },
+    {
+      "id": "backend-ai_multimodal",
+      "category": "backend_module",
+      "title": "Backend Module: ai_multimodal.go",
+      "path": "source/backend/ai_multimodal.go",
+      "tags": [
+        "backend",
+        "go",
+        "ai_multimodal",
+        "ai_multimodal.go",
+        "ai",
+        "multimodal"
+      ],
+      "summary": "Module Go ai_multimodal.go trong backend r3p-api (810 dòng).",
+      "details": "File: source/backend/ai_multimodal.go (810 dòng)\nStructs: MediaTagEntry, mediaTagsStore, DuplicateFileGroup, DuplicateScanResult\nHTTP Handlers: handleAIMediaTags, handleAISummarizeURL, handleNASDuplicates\nKey Functions: mediaTagsFilePath, loadMediaTagsLocked, saveMediaTagsLocked, resetMediaTagsCache, upsertMediaTagEntry, searchMediaTagEntries, slugifyVietnamese, callVisionLLMAPI, extractReadableTextFromHTML, summarizeWebURLAndSave, downloadTelegramFileByID, processTelegramIncomingAttachment, hashFileStreamingSHA256, findStorageDuplicates, formatDuplicatesForTool, formatTopStorageDirsForTool\nPaths/Consts: root=/mnt/sda1; root=/mnt/sda1; root=/mnt/sda1"
     },
     {
       "id": "backend-ai_storage_index",
@@ -447,6 +463,22 @@
       "details": "File: source/backend/handlers_ext.go (5322 dòng)\nStructs: uciSection, ShareItem, nasDiskVolume, DownloadFileItem, CronEntry, IoTDevice, IoTBrokerConfig, PluginManifest, backupArchiveItem\nHTTP Handlers: handleNetworkDetails, handleSystemPing, handleSystemNslookup, handleWirelessFull, handleWirelessRestart, handleFirewallGet, handleFirewallRedirect, handleFirewallRule, handleNASServices, handleNASOverview, handleNASMkdir, handleNASUpload, handleNASDeleteFile, handleNASDownloadFile, handleNASShares, handleUSBStandby, handleNASUsers, handleDownloadFiles, handleDownloadFileServe, handleDownloadSettings, handleAccessGet, handleAccessSSH, handleAccessDHCP, handleAccessStaticLease\nKey Functions: isSafeTokenKey, isValidIPv4AddrOrWildcard, isAllowedInitAction, atomicWriteFile, unquoteUCIValue, parseUCIConfigMap, parseUCISections, isValidPortSpec, uciFirewallSectionType, snapshotFirewallConfig, rollbackFirewall, validateFirewallRedirectInput, factoryNASShares, loadNASShares, saveNASShares, escapeUCIQuote, sanitizeSambaShareName, getServerLanIP, syncSambaConfigFile, isMountedOrValidNASDir, validateNASPath, parseNASVolumesFromDF\nPaths/Consts: mp=/overlay; browseDir=/mnt/sda1; browseDir=/overlay/share; validDir=/overlay/share"
     },
     {
+      "id": "backend-lab_monitor",
+      "category": "backend_module",
+      "title": "Backend Module: lab_monitor.go",
+      "path": "source/backend/lab_monitor.go",
+      "tags": [
+        "backend",
+        "go",
+        "lab_monitor",
+        "lab_monitor.go",
+        "lab",
+        "monitor"
+      ],
+      "summary": "Module Go lab_monitor.go trong backend r3p-api (573 dòng).",
+      "details": "File: source/backend/lab_monitor.go (573 dòng)\nStructs: UBINandHealth, LabMonitorTarget, LabMonitorConfig\nHTTP Handlers: handleLabStatus, handleLabMonitorConfig, handleLabOptimize\nKey Functions: readSysInt, readUBINandHealth, defaultLabMonitorConfig, loadLabMonitorConfig, saveLabMonitorConfig, validateLabTarget, probeLabTarget, sendLabTelegramAlert, runLabMonitorPass, buildLabHealthDigest, startLabMonitorLoop, collectMiniLabDiagnostics\nPaths/Consts: ubiSysClassDir=/sys/class/ubi/ubi0"
+    },
+    {
       "id": "backend-main",
       "category": "backend_module",
       "title": "Backend Module: main.go",
@@ -459,7 +491,7 @@
         "main"
       ],
       "summary": "Entrypoint daemon r3p-api: khởi tạo TLS/HTTPS :8443 + HTTP :80 redirect, auth middleware, rate limiter, CORS, toàn bộ HTTP router /api/v1/*, SSE monitor stream, system/memory/network/logs/config/services handlers.",
-      "details": "File: source/backend/main.go (2387 dòng)\nStructs: cpuStat, metricsCacheState, ifaceSnapshot, loadAvg, dhcpLease, wirelessIface, storageFileEntry, spaHandler, gzipResponseWriter\nHTTP Handlers: handleHealth, handleSystem, handleMemory, handleNetwork, handleClients, handleStorage, handleFiles, handleModules, handleServices, handleLogs, handleMonitorStream, handleServiceToggle\nKey Functions: currentRevision, ouiLookup, readFile, readFileLines, parseProcStatAll, computeCPUUsage, computeNetRates, startMetricsSampler, cpuPercentAll, cpuPercentSnapshot, memInfo, availableMemory, parseIOMemSystemRAMKB, readPhysicalRAMKB, parseMemInfoData, parseNetDev, parseNetDevData, counterDelta, interfaceType, interfaceMetadata, netRates, netRatesSnapshot"
+      "details": "File: source/backend/main.go (2398 dòng)\nStructs: cpuStat, metricsCacheState, ifaceSnapshot, loadAvg, dhcpLease, wirelessIface, storageFileEntry, spaHandler, gzipResponseWriter\nHTTP Handlers: handleHealth, handleSystem, handleMemory, handleNetwork, handleClients, handleStorage, handleFiles, handleModules, handleServices, handleLogs, handleMonitorStream, handleServiceToggle\nKey Functions: currentRevision, ouiLookup, readFile, readFileLines, parseProcStatAll, computeCPUUsage, computeNetRates, startMetricsSampler, cpuPercentAll, cpuPercentSnapshot, memInfo, availableMemory, parseIOMemSystemRAMKB, readPhysicalRAMKB, parseMemInfoData, parseNetDev, parseNetDevData, counterDelta, interfaceType, interfaceMetadata, netRates, netRatesSnapshot"
     },
     {
       "id": "backend-network_config",
@@ -522,7 +554,7 @@
         "downloader"
       ],
       "summary": "Trình tải cục bộ R3P (yt-dlp, aria2, HTTP, ảnh MXH) + vòng lặp Telegram long-polling thống nhất (r3pTelegramPollerLoop), hàng đợi tải, lịch tải tự động, quản lý cookies.txt và gửi phản hồi Telegram.",
-      "details": "File: source/backend/r3p_downloader.go (2722 dòng)\nStructs: DownloadPolicySettings, DownloaderConfig, DownloadJob, ScheduledDownload, TelegramRouteLogEntry\nHTTP Handlers: handleDownloadJobs, handleDownloadJobItem, handleDownloadDebug, handleDownloadConfig, handleDownloadTelegramLog, handleDownloadTelegramTest, handleDownloadTelegramCheck, handleDownloadTelegramAnalyze, handleDownloadSchedules, handleDownloadScheduleItem, handleDownloadCookies\nKey Functions: isSda1Mounted, getDefaultDownloadOutputDir, randHex, defaultDownloaderConfig, loadOrMigrateDownloaderConfig, loadJSONWithMigration, initR3pDownloadRuntime, getRouterLanIP, resolveMountAndSubdir, syncR3pDownloaderSettings, shouldWriteTelegramFile, wakeUnifiedTelegramPoller, syncTelegramConfigToDownloader, appendTelegramRouteLog, updateTelegramRouteLogEntry, truncateLogText, saveDownloaderConfig, saveDownloaderQueue, saveDownloaderSchedules, isTerminalDownloadJob, getYtDlpVer, checkTelegramToken\nPaths/Consts: downloaderConfigFile=/etc/r3p/downloader.json; downloaderQueueFile=/etc/r3p/downloader-queue.json; downloaderSchedulesFile=/etc/r3p/downloader-schedules.json; downloaderCookiesFile=/etc/r3p/downloader-cookies.txt; legacyLocalConfigFile=/etc/r3p/local-downloader.json; legacySdaDataDir=/mnt/sda1/download-host/data; tgPath=/etc/r3p/telegram.json; bin=/usr/bin/yt-dlp; bin=/usr/bin/yt-dlp"
+      "details": "File: source/backend/r3p_downloader.go (2798 dòng)\nStructs: DownloadPolicySettings, DownloaderConfig, DownloadJob, ScheduledDownload, TelegramRouteLogEntry\nHTTP Handlers: handleDownloadJobs, handleDownloadJobItem, handleDownloadDebug, handleDownloadConfig, handleDownloadTelegramLog, handleDownloadTelegramTest, handleDownloadTelegramCheck, handleDownloadTelegramAnalyze, handleDownloadSchedules, handleDownloadScheduleItem, handleDownloadCookies\nKey Functions: isSda1Mounted, getDefaultDownloadOutputDir, randHex, defaultDownloaderConfig, loadOrMigrateDownloaderConfig, loadJSONWithMigration, initR3pDownloadRuntime, getRouterLanIP, resolveMountAndSubdir, syncR3pDownloaderSettings, shouldWriteTelegramFile, wakeUnifiedTelegramPoller, syncTelegramConfigToDownloader, appendTelegramRouteLog, updateTelegramRouteLogEntry, truncateLogText, saveDownloaderConfig, saveDownloaderQueue, saveDownloaderSchedules, isTerminalDownloadJob, getYtDlpVer, checkTelegramToken\nPaths/Consts: downloaderConfigFile=/etc/r3p/downloader.json; downloaderQueueFile=/etc/r3p/downloader-queue.json; downloaderSchedulesFile=/etc/r3p/downloader-schedules.json; downloaderCookiesFile=/etc/r3p/downloader-cookies.txt; legacyLocalConfigFile=/etc/r3p/local-downloader.json; legacySdaDataDir=/mnt/sda1/download-host/data; tgPath=/etc/r3p/telegram.json; bin=/usr/bin/yt-dlp; bin=/usr/bin/yt-dlp"
     },
     {
       "id": "backend-release_signature",
@@ -585,7 +617,7 @@
         "telegram"
       ],
       "summary": "Quản lý cấu hình Telegram Bot (/api/v1/telegram), phân tích phân luồng tin nhắn Telegram (URL thuần -> Downloader, văn bản/lệnh -> AI Agent, /start /id -> Help), chia nhỏ tin nhắn text <4096 ký tự.",
-      "details": "File: source/backend/telegram.go (585 dòng)\nStructs: TelegramMessageAnalysis, telegramConfig, telegramServiceStatus, telegramService, telegramUpdate, telegramMessage\nHTTP Handlers: handleTelegram\nKey Functions: newTelegramService, load, statusSnapshot, currentToken, setConfig, clearConfig, startLocked, syncFromDownloader, updatePollStatus, analyzeTelegramMessage, trimExtractedURL, isAllowedTelegramChat, telegramMessageMatchesChat, splitTelegramMessage, writePrivateJSON\nPaths/Consts: configPath=/etc/r3p/telegram.json"
+      "details": "File: source/backend/telegram.go (601 dòng)\nStructs: TelegramMessageAnalysis, telegramConfig, telegramServiceStatus, telegramService, telegramUpdate, telegramPhotoSize, telegramDocument, telegramMessage\nHTTP Handlers: handleTelegram\nKey Functions: newTelegramService, load, statusSnapshot, currentToken, setConfig, clearConfig, startLocked, syncFromDownloader, updatePollStatus, analyzeTelegramMessage, trimExtractedURL, isAllowedTelegramChat, telegramMessageMatchesChat, splitTelegramMessage, writePrivateJSON\nPaths/Consts: configPath=/etc/r3p/telegram.json"
     },
     {
       "id": "backend-telegram_media",
@@ -635,6 +667,22 @@
       ],
       "summary": "Host website/blog tĩnh từ /mnt/sda1/Data/sites (dùng os.OpenRoot + CSP sandbox) và reverse proxy theo domain.",
       "details": "File: source/backend/web_sites.go (640 dòng)\nStructs: WebSiteEntry\nHTTP Handlers: handleWebSites, handleWebSiteItem\nKey Functions: normalizeSiteDomain, defaultWebSitesBaseDir, initWebSites, loadWebSites, saveWebSitesLocked, normalizeSiteSlug, validateSiteRoutePrefix, validateSiteRootDir, validateProxyTargetURL, ensureStarterIndexHTML, webSitesMiddleware\nPaths/Consts: webSitesConfigFile=/etc/r3p/web-sites.json; webSitesRootBase=/mnt/sda1/Data/sites; rel=/index.html; prefixRaw=/sites/"
+    },
+    {
+      "id": "backend-webdav_server",
+      "category": "backend_module",
+      "title": "Backend Module: webdav_server.go",
+      "path": "source/backend/webdav_server.go",
+      "tags": [
+        "backend",
+        "go",
+        "webdav_server",
+        "webdav_server.go",
+        "webdav",
+        "server"
+      ],
+      "summary": "Module Go webdav_server.go trong backend r3p-api (478 dòng).",
+      "details": "File: source/backend/webdav_server.go (478 dòng)\nStructs: WebDAVConfig\nHTTP Handlers: handleWebDAV, handleNASWebDAVConfig\nKey Functions: defaultWebDAVConfig, loadWebDAVConfig, saveWebDAVConfig, isAllowedWebDAVRoot, resolveWebDAVPath, webdavCheckBasicAuth, escapeWebDAVHref, xmlEscapeString, writeWebDAVPropResponse, collectRemoteAccessStatus, getLANPrimaryIP\nPaths/Consts: root=/overlay/share"
     },
     {
       "id": "frontend-spa-structure",

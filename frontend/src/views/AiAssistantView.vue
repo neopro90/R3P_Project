@@ -14,12 +14,28 @@ interface AIConfig {
   has_api_key?: boolean
   base_url: string
   model: string
+  fallback_enabled: boolean
+  fallback_provider: string
+  fallback_api_key: string
+  fallback_api_key_masked?: string
+  has_fallback_api_key?: boolean
+  fallback_base_url: string
+  fallback_model: string
   allow_exec: boolean
   auto_execute: boolean
   telegram_ai_enabled: boolean
   auto_remember: boolean
   active_session_id: string
   system_note: string
+}
+
+interface AIRuntimeStatus {
+  last_provider: string
+  last_model: string
+  used_fallback: boolean
+  failover_count: number
+  last_failover_at?: string
+  last_failover_reason?: string
 }
 
 interface AICmdLog {
@@ -65,6 +81,14 @@ const sending = ref(false)
 const savingConfig = ref(false)
 const showConfig = ref(false)
 const showApiKey = ref(false)
+const showFallbackApiKey = ref(false)
+const testingRole = ref<'primary' | 'fallback' | null>(null)
+const runtimeStatus = ref<AIRuntimeStatus>({
+  last_provider: '',
+  last_model: '',
+  used_fallback: false,
+  failover_count: 0,
+})
 const feedback = ref('')
 const errorMsg = ref('')
 
@@ -73,6 +97,11 @@ const config = ref<AIConfig>({
   api_key: '',
   base_url: '',
   model: 'gemini-3.1-flash-lite',
+  fallback_enabled: false,
+  fallback_provider: 'deepseek',
+  fallback_api_key: '',
+  fallback_base_url: 'https://api.deepseek.com/v1',
+  fallback_model: 'deepseek-chat',
   allow_exec: false,
   auto_execute: false,
   telegram_ai_enabled: true,
@@ -167,11 +196,29 @@ const savingBlueprint = ref(false)
 const blueprintFeedback = ref('')
 const blueprintFileInput = ref<HTMLInputElement | null>(null)
 
+const providerBaseUrls: Record<string, string> = {
+  gemini: 'https://generativelanguage.googleapis.com/v1beta/openai',
+  openai: 'https://api.openai.com/v1',
+  deepseek: 'https://api.deepseek.com/v1',
+  anthropic: 'https://api.anthropic.com/v1',
+  groq: 'https://api.groq.com/openai/v1',
+  openrouter: 'https://openrouter.ai/api/v1',
+}
+
 function onProviderChange() {
   const models = providerModels[config.value.provider]
   if (models && models.length > 0) {
     config.value.model = models[0] ?? ''
   }
+  config.value.base_url = providerBaseUrls[config.value.provider] || ''
+}
+
+function onFallbackProviderChange() {
+  const models = providerModels[config.value.fallback_provider]
+  if (models && models.length > 0) {
+    config.value.fallback_model = models[0] ?? ''
+  }
+  config.value.fallback_base_url = providerBaseUrls[config.value.fallback_provider] || ''
 }
 
 async function scrollToBottom() {
@@ -186,6 +233,7 @@ async function loadState() {
   try {
     const res = await apiRequest<{
       config: AIConfig
+      runtime_status?: AIRuntimeStatus
       sessions: AIChatSession[]
       history: AIChatMessage[]
       memories: AIMemoryEntry[]
@@ -193,9 +241,14 @@ async function loadState() {
     }>('/ai/config')
     if (res.config) {
       config.value = {
+        ...config.value,
         ...res.config,
         api_key: '',
+        fallback_api_key: '',
       }
+    }
+    if (res.runtime_status) {
+      runtimeStatus.value = res.runtime_status
     }
     sessions.value = res.sessions || []
     activeSessionId.value = res.active_session_id || 'default'
@@ -518,11 +571,17 @@ async function deleteMemory(id: string) {
   }
 }
 
-async function saveConfiguration(clearKey = false) {
+async function saveConfiguration(clearKey = false, clearFallbackKey = false) {
   if (clearKey && !(await confirmAction({
-    title: 'Xóa API Key đã lưu',
-    message: 'Xóa API Key đã lưu của Trợ lý AI? Các tính năng AI sẽ ngừng hoạt động cho đến khi bạn nhập key mới.',
-    confirmLabel: 'Xóa API Key',
+    title: 'Xóa API Key chính đã lưu',
+    message: 'Xóa API Key chính của Trợ lý AI? Hệ thống sẽ chỉ còn chạy qua API phụ nếu đã bật.',
+    confirmLabel: 'Xóa Key chính',
+    danger: true,
+  }))) return
+  if (clearFallbackKey && !(await confirmAction({
+    title: 'Xóa API Key phụ đã lưu',
+    message: 'Xóa API Key dự phòng (DeepSeek/OpenAI…)?',
+    confirmLabel: 'Xóa Key phụ',
     danger: true,
   }))) return
   savingConfig.value = true
@@ -534,16 +593,51 @@ async function saveConfiguration(clearKey = false) {
       body: JSON.stringify({
         ...config.value,
         clear_key: clearKey,
+        clear_fallback_key: clearFallbackKey,
       }),
     })
-    feedback.value = 'Đã lưu cấu hình AI thành công!'
+    feedback.value = 'Đã lưu cấu hình AI chính & dự phòng thành công!'
     config.value.has_api_key = !clearKey && (config.value.api_key.trim() !== '' || config.value.has_api_key)
+    config.value.has_fallback_api_key = !clearFallbackKey && (config.value.fallback_api_key.trim() !== '' || config.value.has_fallback_api_key)
     setTimeout(() => { feedback.value = '' }, 4000)
     await loadState()
   } catch (e) {
     errorMsg.value = (e as Error).message
   } finally {
     savingConfig.value = false
+  }
+}
+
+async function testProviderConnection(role: 'primary' | 'fallback') {
+  testingRole.value = role
+  feedback.value = ''
+  errorMsg.value = ''
+  try {
+    const body = role === 'fallback'
+      ? {
+          role: 'fallback',
+          provider: config.value.fallback_provider,
+          api_key: config.value.fallback_api_key,
+          base_url: config.value.fallback_base_url,
+          model: config.value.fallback_model,
+        }
+      : {
+          role: 'primary',
+          provider: config.value.provider,
+          api_key: config.value.api_key,
+          base_url: config.value.base_url,
+          model: config.value.model,
+        }
+    const res = await apiRequest<{ provider: string; model: string; latency_ms: number; reply: string }>('/ai/test', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+    feedback.value = `API ${role === 'fallback' ? 'phụ' : 'chính'} (${res.provider} / ${res.model}) hoạt động tốt — ${res.latency_ms}ms!`
+    setTimeout(() => { feedback.value = '' }, 5000)
+  } catch (e) {
+    errorMsg.value = (e as Error).message
+  } finally {
+    testingRole.value = null
   }
 }
 
@@ -739,6 +833,15 @@ onMounted(async () => {
                 {{ config.has_api_key ? t('ai_key_ready') : t('ai_key_missing') }}
               </span>
               <span class="badge badge-blue text-[9.5px]">MÔ HÌNH: {{ config.model }}</span>
+              <span
+                v-if="config.fallback_enabled"
+                class="badge text-[9.5px]"
+                :class="runtimeStatus.used_fallback ? 'badge-orange' : (config.has_fallback_api_key ? 'badge-green' : 'badge-gray')"
+                :title="runtimeStatus.last_failover_reason || 'Tự động chuyển sang API phụ khi API chính hết quota hoặc lỗi'"
+              >
+                {{ runtimeStatus.used_fallback ? `⚡ ĐANG CHẠY PHỤ: ${config.fallback_provider.toUpperCase()}` : `🛡️ PHỤ: ${config.fallback_provider.toUpperCase()} (${config.has_fallback_api_key ? 'SẴN SÀNG' : 'CHƯA CÓ KEY'})` }}
+                <template v-if="runtimeStatus.failover_count > 0"> · {{ runtimeStatus.failover_count }}x</template>
+              </span>
             </div>
             <div class="text-[10.5px] text-gray-500 truncate hidden sm:block">
               {{ t('ai_subtitle') }}
@@ -846,14 +949,14 @@ onMounted(async () => {
 
           <div class="md:col-span-2">
             <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">
-              API Key (Nhập key để lưu vào hệ thống)
+              API Key chính (Nhập key để lưu vào hệ thống)
             </label>
             <div class="flex items-center gap-1.5">
               <input
                 v-model="config.api_key"
                 :type="showApiKey ? 'text' : 'password'"
                 class="w-full pro-input mono text-xs"
-                :placeholder="config.has_api_key ? 'Đã lưu API Key (nhập key mới để thay đổi)' : 'Dán API Key tại đây...'" aria-label="API Key (Nhập key để lưu vào hệ thống)" />
+                :placeholder="config.has_api_key ? `Đã lưu (${config.api_key_masked || '••••'}) — nhập mới để thay đổi` : 'Dán API Key chính (Gemini)...'" aria-label="API Key chính" />
               <button
                 type="button"
                 class="btn-secondary py-1.5 px-2 min-w-[46px] text-xs shrink-0"
@@ -861,8 +964,124 @@ onMounted(async () => {
                :aria-expanded="showApiKey">
                 {{ showApiKey ? 'Ẩn' : 'Hiện' }}
               </button>
+              <button
+                type="button"
+                class="btn-secondary py-1.5 px-2.5 text-xs shrink-0"
+                :disabled="testingRole !== null"
+                @click="testProviderConnection('primary')"
+              >
+                {{ testingRole === 'primary' ? '…' : '🧪 Test' }}
+              </button>
             </div>
           </div>
+        </div>
+
+        <!-- Secondary / Backup AI Provider (DeepSeek Auto-Failover) -->
+        <div class="rounded-xl border p-3 space-y-2.5" style="background: var(--bg-surface); border-color: var(--border-subtle)">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label class="flex items-center gap-2 text-xs font-bold cursor-pointer select-none">
+              <input v-model="config.fallback_enabled" type="checkbox" class="rounded accent-emerald-500" />
+              <span>🛡️ API Phụ Dự Phòng (Auto-Failover — Khuyên dùng DeepSeek khi Gemini hết quota)</span>
+            </label>
+            <div class="flex items-center gap-2 text-[11px]">
+              <span class="badge text-[10px]" :class="config.has_fallback_api_key ? 'badge-green' : 'badge-gray'">
+                {{ config.has_fallback_api_key ? `Đã lưu (${config.fallback_api_key_masked || '••••'})` : 'Chưa có key phụ' }}
+              </span>
+              <span v-if="runtimeStatus.failover_count > 0" class="mono text-amber-400">
+                Failover: {{ runtimeStatus.failover_count }} lần ({{ runtimeStatus.last_failover_at }})
+              </span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+            <div class="md:col-span-3">
+              <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">Provider phụ</label>
+              <select v-model="config.fallback_provider" class="w-full pro-input text-xs" @change="onFallbackProviderChange" aria-label="Provider phụ">
+                <option value="deepseek">DeepSeek (Nạp trước · Giá siêu rẻ)</option>
+                <option value="openai">OpenAI (GPT-4o-mini / GPT-4o)</option>
+                <option value="openrouter">OpenRouter (Tổng hợp)</option>
+                <option value="groq">Groq (Llama 3.3)</option>
+                <option value="gemini">Google Gemini (Key dự phòng #2)</option>
+                <option value="anthropic">Anthropic (Claude)</option>
+              </select>
+            </div>
+
+            <div class="md:col-span-3">
+              <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">Model phụ</label>
+              <input
+                v-model="config.fallback_model"
+                type="text"
+                list="ai-fallback-models-list"
+                class="w-full pro-input mono text-xs"
+                placeholder="deepseek-chat"
+                aria-label="Model phụ"
+              />
+              <datalist id="ai-fallback-models-list">
+                <option v-for="m in (providerModels[config.fallback_provider] || [])" :key="m" :value="m">{{ m }}</option>
+              </datalist>
+              <div v-if="config.fallback_provider === 'deepseek'" class="flex flex-wrap gap-1 mt-1 text-[9.5px]">
+                <button
+                  type="button"
+                  class="px-1.5 py-0.5 rounded cursor-pointer transition-colors"
+                  :class="config.fallback_model === 'deepseek-chat' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold' : 'bg-white/5 text-gray-400 hover:text-white'"
+                  @click="config.fallback_model = 'deepseek-chat'"
+                >
+                  ⭐ deepseek-chat (V3)
+                </button>
+                <button
+                  type="button"
+                  class="px-1.5 py-0.5 rounded cursor-pointer transition-colors"
+                  :class="config.fallback_model === 'deepseek-reasoner' ? 'bg-violet-500/20 text-violet-300 border border-violet-500/40 font-bold' : 'bg-white/5 text-gray-400 hover:text-white'"
+                  @click="config.fallback_model = 'deepseek-reasoner'"
+                >
+                  deepseek-reasoner (R1)
+                </button>
+              </div>
+            </div>
+
+            <div class="md:col-span-2">
+              <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">Base URL phụ</label>
+              <input
+                v-model="config.fallback_base_url"
+                type="text"
+                class="w-full pro-input mono text-xs"
+                placeholder="https://api.deepseek.com/v1"
+                aria-label="Base URL phụ"
+              />
+            </div>
+
+            <div class="md:col-span-4">
+              <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">API Key phụ ({{ config.fallback_provider }})</label>
+              <div class="flex items-center gap-1.5">
+                <input
+                  v-model="config.fallback_api_key"
+                  :type="showFallbackApiKey ? 'text' : 'password'"
+                  class="w-full pro-input mono text-xs"
+                  :placeholder="config.has_fallback_api_key ? 'Đã lưu key phụ (nhập mới để đổi)' : 'Dán DeepSeek API Key (sk-...)'"
+                  aria-label="API Key phụ"
+                />
+                <button
+                  type="button"
+                  class="btn-secondary py-1.5 px-2 min-w-[46px] text-xs shrink-0"
+                  @click="showFallbackApiKey = !showFallbackApiKey"
+                  :aria-expanded="showFallbackApiKey"
+                >
+                  {{ showFallbackApiKey ? 'Ẩn' : 'Hiện' }}
+                </button>
+                <button
+                  type="button"
+                  class="btn-secondary py-1.5 px-2.5 text-xs shrink-0"
+                  :disabled="testingRole !== null"
+                  @click="testProviderConnection('fallback')"
+                >
+                  {{ testingRole === 'fallback' ? '…' : '🧪 Test' }}
+                </button>
+              </div>
+            </div>
+          </div>
+          <p class="text-[11px]" style="color: var(--text-muted)">
+            Khi API chính gặp giới hạn quota (HTTP 429), lỗi máy chủ (503) hoặc mất kết nối, R3P tự động chuyển mượt sang API phụ (DeepSeek) mà không gián đoạn cuộc trò chuyện trên Web hay Telegram.
+          </p>
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/5">
@@ -890,21 +1109,30 @@ onMounted(async () => {
             </label>
           </div>
 
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <button
               v-if="config.has_api_key"
               type="button"
               class="btn-danger py-1 px-2.5 text-xs"
               :disabled="savingConfig"
-              @click="saveConfiguration(true)"
+              @click="saveConfiguration(true, false)"
             >
-              Xóa Key Đã Lưu
+              Xóa Key Chính
+            </button>
+            <button
+              v-if="config.has_fallback_api_key"
+              type="button"
+              class="btn-danger py-1 px-2.5 text-xs"
+              :disabled="savingConfig"
+              @click="saveConfiguration(false, true)"
+            >
+              Xóa Key Phụ
             </button>
             <button
               type="button"
               class="btn-primary py-1 px-3 min-w-[138px] text-xs"
               :disabled="savingConfig"
-              @click="saveConfiguration(false)"
+              @click="saveConfiguration(false, false)"
             >
               {{ savingConfig ? 'Đang lưu...' : 'Lưu Cấu Hình API' }}
             </button>

@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { apiRequest } from '@/services/api'
 import { useUiPreferences } from '@/composables/useUiPreferences'
 import { confirmAction } from '@/composables/useConfirm'
+import MiniLabMonitorPanel from '@/components/automation/MiniLabMonitorPanel.vue'
 
 const { t } = useUiPreferences()
 
@@ -374,6 +375,9 @@ onMounted(() => {
         </div>
       </div>
     </div>
+
+    <!-- Mini Lab Optimizer, UBI NAND Health & Uptime Watchdog -->
+    <MiniLabMonitorPanel />
 
     <!-- Task Execution Output Terminal -->
     <div class="pro-card">

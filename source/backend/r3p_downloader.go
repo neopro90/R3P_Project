@@ -1875,9 +1875,10 @@ func r3pTelegramPollerLoop() {
 			}
 
 			chatStr := strings.TrimSpace(msg.Chat.ID.String())
+			hasAttachment := len(msg.Photo) > 0 || (msg.Document != nil && msg.Document.FileID != "")
 			text := strings.TrimSpace(strings.TrimSpace(msg.Text) + "\n" + strings.TrimSpace(msg.Caption))
 			analysis := analyzeTelegramMessage(text)
-			if analysis.Route == TelegramRouteIgnore {
+			if analysis.Route == TelegramRouteIgnore && !hasAttachment {
 				continue
 			}
 
@@ -1892,7 +1893,7 @@ func r3pTelegramPollerLoop() {
 					JobStatus: "REPLIED",
 				})
 				_ = sendR3pTelegramMsg(chatStr, fmt.Sprintf(
-					"🤖 R3P Local Downloader & Root AI Bot sẵn sàng!\nChat ID của bạn: %s\n• Gửi CHỈ URL (TikTok, YouTube, Facebook...) -> Tự động tải cục bộ trên R3P qua yt-dlp.\n• Gửi tin nhắn văn bản, câu hỏi hoặc !<lệnh> -> Chuyển trực tiếp sang Trợ Lý AI Root R3P!",
+					"🤖 R3P Mini Lab & Root AI Bot sẵn sàng!\nChat ID của bạn: %s\n• Gửi URL (1 hoặc nhiều link) -> Tự động tải về /mnt/sda1 qua yt-dlp.\n• Gửi ảnh hoặc tệp tài liệu -> Gemini tự gắn thẻ, tóm tắt & lưu vào /mnt/sda1/Share/Inbox.\n• Gửi `/sum <url>` -> Tóm tắt bài viết & lưu ghi chú Markdown vào /mnt/sda1/Share/Notes.\n• Gửi câu hỏi bất kỳ hoặc `!<lệnh>` -> Trợ lý AI Root R3P (tự dự phòng sang DeepSeek khi Gemini hết quota).",
 					chatStr,
 				))
 				continue
@@ -1915,11 +1916,86 @@ func r3pTelegramPollerLoop() {
 				continue
 			}
 
+			// Handle incoming Telegram Photo / Document attachments -> save to /mnt/sda1/Share/Inbox + Gemini auto-tagging
+			if hasAttachment {
+				var fileID, fileName, mimeType string
+				isPhoto := false
+				if len(msg.Photo) > 0 {
+					best := msg.Photo[len(msg.Photo)-1]
+					fileID = best.FileID
+					fileName = "telegram_photo.jpg"
+					mimeType = "image/jpeg"
+					isPhoto = true
+				} else if msg.Document != nil {
+					fileID = msg.Document.FileID
+					fileName = msg.Document.FileName
+					mimeType = msg.Document.MimeType
+				}
+				logID := fmt.Sprintf("media_%d_%d", upd.UpdateID, time.Now().UnixNano()%10000)
+				appendTelegramRouteLog(TelegramRouteLogEntry{
+					ID:        logID,
+					UpdateID:  upd.UpdateID,
+					ChatID:    chatStr,
+					URL:       truncateLogText(fileName, 120),
+					Decision:  "MEDIA_INBOX",
+					Reason:    "Nhận ảnh/tệp đính kèm -> Lưu /mnt/sda1/Share/Inbox & gắn thẻ AI",
+					JobStatus: "PROCESSING",
+				})
+				select {
+				case dlTgAISem <- struct{}{}:
+					go func(lid, botTok, cid, fid, fname, mime, capText string, photo bool) {
+						defer func() { <-dlTgAISem }()
+						sendR3pTelegramChatAction(cid, "typing")
+						reply := processTelegramIncomingAttachment(botTok, cid, fid, fname, mime, capText, photo)
+						_ = sendR3pTelegramMsg(cid, reply)
+						updateTelegramRouteLogEntry(lid, "REPLIED", "Đã lưu & lập chỉ mục tệp đính kèm", 0)
+					}(logID, tok, chatStr, fileID, fileName, mimeType, strings.TrimSpace(msg.Caption), isPhoto)
+				default:
+					_ = sendR3pTelegramMsg(chatStr, "⏳ Bot đang bận xử lý tệp trước, bạn gửi lại sau ít giây nhé.")
+				}
+				continue
+			}
+
+			// Quick web article summarizer: /sum <url> or /tomtat <url>
+			lowerTrim := strings.ToLower(strings.TrimSpace(text))
+			if strings.HasPrefix(lowerTrim, "/sum ") || strings.HasPrefix(lowerTrim, "/tomtat ") {
+				targetURL := strings.TrimSpace(text[strings.IndexByte(text, ' ')+1:])
+				logID := fmt.Sprintf("sum_%d_%d", upd.UpdateID, time.Now().UnixNano()%10000)
+				appendTelegramRouteLog(TelegramRouteLogEntry{
+					ID:        logID,
+					UpdateID:  upd.UpdateID,
+					ChatID:    chatStr,
+					URL:       truncateLogText(targetURL, 120),
+					Decision:  "AI_SUMMARIZE",
+					Reason:    "Lệnh tóm tắt bài viết /sum -> lưu Markdown vào /mnt/sda1/Share/Notes",
+					JobStatus: "PROCESSING",
+				})
+				select {
+				case dlTgAISem <- struct{}{}:
+					go func(lid, cid, u string) {
+						defer func() { <-dlTgAISem }()
+						sendR3pTelegramChatAction(cid, "typing")
+						entry, summary, sErr := summarizeWebURLAndSave(u)
+						if sErr != nil {
+							_ = sendR3pTelegramMsg(cid, "❌ Không tóm tắt được URL: "+sErr.Error())
+							updateTelegramRouteLogEntry(lid, "ERROR", sErr.Error(), 0)
+							return
+						}
+						msgOut := fmt.Sprintf("📝 **%s**\n\n%s\n\n💾 Đã lưu ghi chú: `/mnt/sda1/%s`", entry.Title, summary, entry.RelPath)
+						_ = sendR3pTelegramMsg(cid, msgOut)
+						updateTelegramRouteLogEntry(lid, "REPLIED", "Đã tóm tắt & lưu Markdown", 0)
+					}(logID, chatStr, targetURL)
+				default:
+					_ = sendR3pTelegramMsg(chatStr, "⏳ AI đang bận, bạn thử lại lệnh /sum sau ít giây nhé.")
+				}
+				continue
+			}
+
 			switch analysis.Route {
 			case TelegramRouteDownloader:
 				urls := analysis.URLs
-				if len(urls) > 5 {
-					urls = urls[:5]
+				if len(urls) > 10 {
+					urls = urls[:10]
 				}
 				for _, u := range urls {
 					job, dup, qErr := enqueueR3pJob(u, "telegram", chatStr, "", false)

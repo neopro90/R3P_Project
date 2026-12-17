@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -127,20 +128,36 @@ func validateAIBaseURL(raw string) error {
 }
 
 type AIConfig struct {
-	Provider          string `json:"provider"`
-	APIKey            string `json:"api_key"`
-	APIKeyMasked      string `json:"api_key_masked,omitempty"`
-	HasAPIKey         bool   `json:"has_api_key"`
-	APIKeyConfigured  bool   `json:"api_key_configured"`
-	BaseURL           string `json:"base_url"`
-	Model             string `json:"model"`
-	AutoExecute       bool   `json:"auto_execute"`
-	AllowExec         bool   `json:"allow_exec"`
-	TelegramAIEnabled bool   `json:"telegram_ai_enabled"`
-	AutoRemember      bool   `json:"auto_remember"`
-	ActiveSessionID   string `json:"active_session_id"`
-	SystemPromptExtra string `json:"system_prompt_extra"`
-	SystemNote        string `json:"system_note"`
+	Provider             string `json:"provider"`
+	APIKey               string `json:"api_key"`
+	APIKeyMasked         string `json:"api_key_masked,omitempty"`
+	HasAPIKey            bool   `json:"has_api_key"`
+	APIKeyConfigured     bool   `json:"api_key_configured"`
+	BaseURL              string `json:"base_url"`
+	Model                string `json:"model"`
+	FallbackEnabled      bool   `json:"fallback_enabled"`
+	FallbackProvider     string `json:"fallback_provider"`
+	FallbackAPIKey       string `json:"fallback_api_key"`
+	FallbackAPIKeyMasked string `json:"fallback_api_key_masked,omitempty"`
+	HasFallbackAPIKey    bool   `json:"has_fallback_api_key"`
+	FallbackBaseURL      string `json:"fallback_base_url"`
+	FallbackModel        string `json:"fallback_model"`
+	AutoExecute          bool   `json:"auto_execute"`
+	AllowExec            bool   `json:"allow_exec"`
+	TelegramAIEnabled    bool   `json:"telegram_ai_enabled"`
+	AutoRemember         bool   `json:"auto_remember"`
+	ActiveSessionID      string `json:"active_session_id"`
+	SystemPromptExtra    string `json:"system_prompt_extra"`
+	SystemNote           string `json:"system_note"`
+}
+
+type AIRuntimeStatus struct {
+	LastProvider       string `json:"last_provider"`
+	LastModel          string `json:"last_model"`
+	UsedFallback       bool   `json:"used_fallback"`
+	FailoverCount      int    `json:"failover_count"`
+	LastFailoverAt     string `json:"last_failover_at,omitempty"`
+	LastFailoverReason string `json:"last_failover_reason,omitempty"`
 }
 
 type AICmdLog struct {
@@ -227,7 +244,62 @@ var (
 
 	aiModelCooldownMu    sync.Mutex
 	aiModelCooldownUntil = map[string]time.Time{}
+
+	aiRuntimeMu     sync.Mutex
+	aiRuntimeStatus = AIRuntimeStatus{}
 )
+
+func getAIRuntimeStatus() AIRuntimeStatus {
+	aiRuntimeMu.Lock()
+	defer aiRuntimeMu.Unlock()
+	return aiRuntimeStatus
+}
+
+func recordAIRuntimeCall(provider, model string, usedFallback bool, failoverReason string) {
+	aiRuntimeMu.Lock()
+	defer aiRuntimeMu.Unlock()
+	aiRuntimeStatus.LastProvider = provider
+	aiRuntimeStatus.LastModel = model
+	aiRuntimeStatus.UsedFallback = usedFallback
+	if usedFallback {
+		aiRuntimeStatus.FailoverCount++
+		aiRuntimeStatus.LastFailoverAt = time.Now().Format("2006-01-02 15:04:05")
+		if len(failoverReason) > 180 {
+			failoverReason = failoverReason[:180] + "..."
+		}
+		aiRuntimeStatus.LastFailoverReason = failoverReason
+	}
+}
+
+func maskSecretKey(k string) string {
+	k = strings.TrimSpace(k)
+	if len(k) > 8 {
+		return k[:4] + "••••••••" + k[len(k)-4:]
+	}
+	if k != "" {
+		return "••••••••"
+	}
+	return ""
+}
+
+func hasUsablePrimaryAI(cfg AIConfig) bool {
+	return strings.TrimSpace(cfg.APIKey) != "" || isLocalAIBaseURL(cfg.BaseURL)
+}
+
+func hasUsableFallbackAI(cfg AIConfig) bool {
+	if !cfg.FallbackEnabled {
+		return false
+	}
+	fbURL := strings.TrimSpace(cfg.FallbackBaseURL)
+	if fbURL == "" {
+		fbURL = defaultBaseURLForProvider(cfg.FallbackProvider)
+	}
+	return strings.TrimSpace(cfg.FallbackAPIKey) != "" || isLocalAIBaseURL(fbURL)
+}
+
+func hasAnyConfiguredAIProvider(cfg AIConfig) bool {
+	return hasUsablePrimaryAI(cfg) || hasUsableFallbackAI(cfg)
+}
 
 type aiTelemetrySnapshot struct {
 	osDesc      string
@@ -448,6 +520,11 @@ func loadAIConfig() AIConfig {
 		APIKey:            "",
 		BaseURL:           "https://generativelanguage.googleapis.com/v1beta/openai",
 		Model:             "gemini-3.1-flash-lite",
+		FallbackEnabled:   false,
+		FallbackProvider:  "deepseek",
+		FallbackAPIKey:    "",
+		FallbackBaseURL:   "https://api.deepseek.com/v1",
+		FallbackModel:     "deepseek-chat",
 		AutoExecute:       false,
 		AllowExec:         false,
 		TelegramAIEnabled: false,
@@ -461,6 +538,15 @@ func loadAIConfig() AIConfig {
 	if strings.TrimSpace(def.Model) == "" {
 		def.Model = defaultModelForProvider(def.Provider)
 	}
+	if strings.TrimSpace(def.FallbackProvider) == "" {
+		def.FallbackProvider = "deepseek"
+	}
+	if strings.TrimSpace(def.FallbackBaseURL) == "" {
+		def.FallbackBaseURL = defaultBaseURLForProvider(def.FallbackProvider)
+	}
+	if strings.TrimSpace(def.FallbackModel) == "" {
+		def.FallbackModel = defaultModelForProvider(def.FallbackProvider)
+	}
 	if def.SystemNote != "" && def.SystemPromptExtra == "" {
 		def.SystemPromptExtra = def.SystemNote
 	} else if def.SystemPromptExtra != "" && def.SystemNote == "" {
@@ -471,11 +557,9 @@ func loadAIConfig() AIConfig {
 	}
 	def.HasAPIKey = def.APIKey != ""
 	def.APIKeyConfigured = def.APIKey != ""
-	if len(def.APIKey) > 8 {
-		def.APIKeyMasked = def.APIKey[:4] + "••••••••" + def.APIKey[len(def.APIKey)-4:]
-	} else if def.APIKey != "" {
-		def.APIKeyMasked = "••••••••"
-	}
+	def.APIKeyMasked = maskSecretKey(def.APIKey)
+	def.HasFallbackAPIKey = def.FallbackAPIKey != ""
+	def.FallbackAPIKeyMasked = maskSecretKey(def.FallbackAPIKey)
 	return def
 }
 
@@ -484,6 +568,7 @@ func saveAIConfig(cfg AIConfig) {
 	defer aiCfgMu.Unlock()
 	cfg.HasAPIKey = cfg.APIKey != ""
 	cfg.APIKeyConfigured = cfg.APIKey != ""
+	cfg.HasFallbackAPIKey = cfg.FallbackAPIKey != ""
 	_ = settingsDBSaveJSON(bucketSettings, "ai_config", aiConfigFile, 0600, cfg)
 }
 
@@ -1040,6 +1125,9 @@ func buildSystemArchitecturePromptForQuery(extra, userQuery string) string {
 2. Duyệt & tìm kiếm /mnt/sda1 (KHÔNG dùng shuf/sort -R):
    <storage_list path="/mnt/sda1/Share/Downloads" type="all|image|video|audio|archive|document" sort="newest|oldest|largest|smallest|name|random" limit="20" />
    <storage_search query="từ khóa" path="/mnt/sda1" type="all" sort="newest" limit="20" />
+   - Tìm ảnh/tài liệu đã gắn thẻ thông minh bằng AI: <media_tag_search query="hóa đơn" limit="10" />
+   - Tóm tắt bài viết web và lưu Markdown về /mnt/sda1/Share/Notes: <summarize_url url="https://..." />
+   - Quét tệp trùng lặp (chỉ đọc, KHÔNG tự xóa) & top thư mục nặng nhất: <storage_duplicates path="/mnt/sda1" min_kb="10" /> | <storage_top_dirs limit="10" />
 3. Gửi file/ảnh/video/album/file nén qua Telegram (BẮT BUỘC dùng thay cho curl):
    - Gửi 1 file: <telegram_send path="/mnt/sda1/..." caption="..." />
    - Gửi N ảnh/video ngẫu nhiên hoặc mới nhất từ thư mục (tự gửi album): <telegram_send path="/mnt/sda1/Share/Gallery/Summer" type="image" random="5" />
@@ -1161,6 +1249,10 @@ var (
 	telegramSendAlbumRegex   = regexp.MustCompile(`(?s)<telegram_send_album(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</telegram_send_album>)`)
 	telegramSendArchiveRegex = regexp.MustCompile(`(?s)<telegram_send_archive(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</telegram_send_archive>)`)
 	telegramSplitSendRegex   = regexp.MustCompile(`(?s)<telegram_split_send(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</telegram_split_send>)`)
+	mediaTagSearchRegex      = regexp.MustCompile(`(?s)<media_tag_search(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</media_tag_search>)`)
+	summarizeUrlRegex        = regexp.MustCompile(`(?s)<summarize_url(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</summarize_url>)`)
+	storageDuplicatesRegex   = regexp.MustCompile(`(?s)<storage_duplicates(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</storage_duplicates>)`)
+	storageTopDirsRegex      = regexp.MustCompile(`(?s)<storage_top_dirs(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</storage_top_dirs>)`)
 )
 
 type xmlToolCall struct {
@@ -1211,6 +1303,10 @@ func stripAllAIToolTags(text string) string {
 	cleaned = telegramSendAlbumRegex.ReplaceAllString(cleaned, "")
 	cleaned = telegramSendArchiveRegex.ReplaceAllString(cleaned, "")
 	cleaned = telegramSplitSendRegex.ReplaceAllString(cleaned, "")
+	cleaned = mediaTagSearchRegex.ReplaceAllString(cleaned, "")
+	cleaned = summarizeUrlRegex.ReplaceAllString(cleaned, "")
+	cleaned = storageDuplicatesRegex.ReplaceAllString(cleaned, "")
+	cleaned = storageTopDirsRegex.ReplaceAllString(cleaned, "")
 	return strings.TrimSpace(cleaned)
 }
 
@@ -1563,6 +1659,71 @@ func executeAIToolBlocksForChat(respText string, allowExec bool, telegramChatID 
 			DurationMs: durMs,
 		})
 		cmdOutputs = append(cmdOutputs, fmt.Sprintf("[STORAGE_SEARCH %q]\n%s", q, out))
+	}
+
+	// 0h. Process <media_tag_search> blocks (search Gemini-tagged photos/notes on /mnt/sda1)
+	for _, call := range parseXMLToolCalls(mediaTagSearchRegex, respText) {
+		q := defaultIfEmpty(call.Attrs["query"], defaultIfEmpty(call.Attrs["q"], call.Body))
+		limit := parsePositiveIntAttr(call.Attrs, "limit", "count")
+		t0 := time.Now()
+		hits := searchMediaTagEntries(q, limit)
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "Kết quả tìm thẻ media/ghi chú (%d mục khớp %q):\n", len(hits), q)
+		for i, h := range hits {
+			fmt.Fprintf(&sb, "%d. %s [%s] — %s (Tags: %s)\n   Tóm tắt: %s\n", i+1, h.FullPath, h.Category, h.Title, strings.Join(h.Tags, ", "), h.Summary)
+		}
+		if len(hits) == 0 {
+			sb.WriteString("Chưa có ảnh/tài liệu nào khớp thẻ tìm kiếm này.")
+		}
+		out := strings.TrimSpace(sb.String())
+		allToolEvents = append(allToolEvents, AIToolAction{Tool: "media_tag_search", Command: "media_tag_search " + q, Output: out, Success: true})
+		allCmdLogs = append(allCmdLogs, AICmdLog{Command: "media_tag_search " + q, Output: out, ExitCode: 0, DurationMs: time.Since(t0).Milliseconds()})
+		cmdOutputs = append(cmdOutputs, "[MEDIA_TAG_SEARCH]\n"+out)
+	}
+
+	// 0i. Process <summarize_url> blocks (fetch public article, summarize via LLM, save Markdown to /mnt/sda1/Share/Notes)
+	for _, call := range parseXMLToolCalls(summarizeUrlRegex, respText) {
+		u := defaultIfEmpty(call.Attrs["url"], call.Body)
+		t0 := time.Now()
+		entry, summary, err := summarizeWebURLAndSave(u)
+		durMs := time.Since(t0).Milliseconds()
+		out := ""
+		exitCode := 0
+		if err != nil {
+			exitCode = 1
+			out = "Lỗi tóm tắt URL: " + err.Error()
+		} else {
+			out = fmt.Sprintf("OK: Đã tóm tắt %q và lưu tại /mnt/sda1/%s\n%s", entry.Title, entry.RelPath, summary)
+		}
+		allToolEvents = append(allToolEvents, AIToolAction{Tool: "summarize_url", Command: "summarize_url " + u, Output: out, Success: err == nil})
+		allCmdLogs = append(allCmdLogs, AICmdLog{Command: "summarize_url " + u, Output: out, ExitCode: exitCode, DurationMs: durMs})
+		cmdOutputs = append(cmdOutputs, "[SUMMARIZE_URL]\n"+out)
+	}
+
+	// 0j. Process <storage_duplicates> blocks (read-only 2-phase Size->SHA256 duplicate report)
+	for _, call := range parseXMLToolCalls(storageDuplicatesRegex, respText) {
+		p := defaultIfEmpty(call.Attrs["path"], call.Body)
+		minKB := parsePositiveIntAttr(call.Attrs, "min_kb")
+		if minKB <= 0 {
+			minKB = 10
+		}
+		limit := parsePositiveIntAttr(call.Attrs, "limit")
+		t0 := time.Now()
+		res := findStorageDuplicates(p, int64(minKB)*1024, limit)
+		out := formatDuplicatesForTool(res)
+		allToolEvents = append(allToolEvents, AIToolAction{Tool: "storage_duplicates", Command: "storage_duplicates " + p, Output: out, Success: true})
+		allCmdLogs = append(allCmdLogs, AICmdLog{Command: "storage_duplicates " + p, Output: out, ExitCode: 0, DurationMs: time.Since(t0).Milliseconds()})
+		cmdOutputs = append(cmdOutputs, "[STORAGE_DUPLICATES]\n"+out)
+	}
+
+	// 0k. Process <storage_top_dirs> blocks (instant largest folders report from RAM storage index)
+	for _, call := range parseXMLToolCalls(storageTopDirsRegex, respText) {
+		limit := parsePositiveIntAttr(call.Attrs, "limit", "count")
+		t0 := time.Now()
+		out := formatTopStorageDirsForTool(limit)
+		allToolEvents = append(allToolEvents, AIToolAction{Tool: "storage_top_dirs", Command: "storage_top_dirs", Output: out, Success: true})
+		allCmdLogs = append(allCmdLogs, AICmdLog{Command: "storage_top_dirs", Output: out, ExitCode: 0, DurationMs: time.Since(t0).Milliseconds()})
+		cmdOutputs = append(cmdOutputs, "[STORAGE_TOP_DIRS]\n"+out)
 	}
 
 	// 0d. Process <telegram_send> blocks (single file or directory random/latest batch)
@@ -2114,30 +2275,30 @@ func clearModelCooldown(model string) {
 	aiModelCooldownMu.Unlock()
 }
 
-func callLLMAPI(cfg AIConfig, messages []map[string]string) (string, error) {
-	baseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+func callSingleProviderLLM(provider, apiKey, rawBaseURL, rawModel string, messages []map[string]string, persist404 bool) (string, string, error) {
+	baseURL := strings.TrimRight(strings.TrimSpace(rawBaseURL), "/")
 	if baseURL == "" {
-		baseURL = defaultBaseURLForProvider(cfg.Provider)
+		baseURL = defaultBaseURLForProvider(provider)
 	}
 	if err := validateAIBaseURL(baseURL); err != nil {
-		return "", err
+		return "", "", err
 	}
-	model := strings.TrimSpace(cfg.Model)
+	model := strings.TrimSpace(rawModel)
 	if model == "" {
-		model = defaultModelForProvider(cfg.Provider)
+		model = defaultModelForProvider(provider)
 	}
 
 	const maxLLMRespBytes = 2 << 20
 	client := newAIHTTPClient(baseURL, 45*time.Second)
 
 	redactAPIKey := func(s string) string {
-		if strings.TrimSpace(cfg.APIKey) != "" {
-			return strings.ReplaceAll(s, strings.TrimSpace(cfg.APIKey), "[REDACTED]")
+		if strings.TrimSpace(apiKey) != "" {
+			return strings.ReplaceAll(s, strings.TrimSpace(apiKey), "[REDACTED]")
 		}
 		return s
 	}
 
-	if strings.ToLower(cfg.Provider) == "anthropic" && !strings.Contains(baseURL, "/openai") {
+	if strings.ToLower(provider) == "anthropic" && !strings.Contains(baseURL, "/openai") {
 		sysPrompt := ""
 		var anthMsgs []map[string]string
 		for _, m := range messages {
@@ -2156,19 +2317,19 @@ func callLLMAPI(cfg AIConfig, messages []map[string]string) (string, error) {
 		b, _ := json.Marshal(payload)
 		req, err := http.NewRequest(http.MethodPost, baseURL+"/messages", bytes.NewReader(b))
 		if err != nil {
-			return "", errors.New(redactAPIKey(err.Error()))
+			return "", model, errors.New(redactAPIKey(err.Error()))
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("x-api-key", cfg.APIKey)
+		req.Header.Set("x-api-key", apiKey)
 		req.Header.Set("anthropic-version", "2023-06-01")
 		resp, err := client.Do(req)
 		if err != nil {
-			return "", errors.New(redactAPIKey(err.Error()))
+			return "", model, errors.New(redactAPIKey(err.Error()))
 		}
 		defer resp.Body.Close()
 		respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, maxLLMRespBytes))
 		if resp.StatusCode >= 300 {
-			return "", fmt.Errorf("Anthropic HTTP %d: %s", resp.StatusCode, redactAPIKey(string(respBytes)))
+			return "", model, fmt.Errorf("Anthropic HTTP %d: %s", resp.StatusCode, redactAPIKey(string(respBytes)))
 		}
 		var parsed struct {
 			Content []struct {
@@ -2176,9 +2337,9 @@ func callLLMAPI(cfg AIConfig, messages []map[string]string) (string, error) {
 			} `json:"content"`
 		}
 		if err := json.Unmarshal(respBytes, &parsed); err != nil || len(parsed.Content) == 0 {
-			return "", fmt.Errorf("invalid Anthropic response")
+			return "", model, fmt.Errorf("invalid Anthropic response")
 		}
-		return parsed.Content[0].Text, nil
+		return parsed.Content[0].Text, model, nil
 	}
 
 	endpoint := baseURL
@@ -2187,7 +2348,7 @@ func callLLMAPI(cfg AIConfig, messages []map[string]string) (string, error) {
 	}
 
 	modelsToTry := []string{model}
-	if strings.ToLower(cfg.Provider) == "gemini" {
+	if strings.ToLower(provider) == "gemini" {
 		geminiCandidates := []string{
 			"gemini-3.1-flash-lite",
 			"gemini-3.1-flash-lite-preview",
@@ -2198,6 +2359,10 @@ func callLLMAPI(cfg AIConfig, messages []map[string]string) (string, error) {
 			if fb != model {
 				modelsToTry = append(modelsToTry, fb)
 			}
+		}
+	} else if strings.ToLower(provider) == "deepseek" {
+		if model != "deepseek-chat" {
+			modelsToTry = append(modelsToTry, "deepseek-chat")
 		}
 	}
 
@@ -2214,15 +2379,16 @@ func callLLMAPI(cfg AIConfig, messages []map[string]string) (string, error) {
 		b, _ := json.Marshal(payload)
 		req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(b))
 		if err != nil {
-			return "", errors.New(redactAPIKey(err.Error()))
+			return "", tryModel, errors.New(redactAPIKey(err.Error()))
 		}
 		req.Header.Set("Content-Type", "application/json")
-		if cfg.APIKey != "" {
-			req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+		if apiKey != "" {
+			req.Header.Set("Authorization", "Bearer "+apiKey)
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			return "", errors.New(redactAPIKey(err.Error()))
+			lastErr = errors.New(redactAPIKey(err.Error()))
+			return "", tryModel, lastErr
 		}
 		respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, maxLLMRespBytes))
 		resp.Body.Close()
@@ -2235,7 +2401,7 @@ func callLLMAPI(cfg AIConfig, messages []map[string]string) (string, error) {
 				recordModelCooldown(tryModel, resp.StatusCode, string(respBytes), time.Now())
 				continue
 			}
-			return "", lastErr
+			return "", tryModel, lastErr
 		}
 		var parsed struct {
 			Choices []struct {
@@ -2245,21 +2411,54 @@ func callLLMAPI(cfg AIConfig, messages []map[string]string) (string, error) {
 			} `json:"choices"`
 		}
 		if err := json.Unmarshal(respBytes, &parsed); err != nil || len(parsed.Choices) == 0 {
-			return "", fmt.Errorf("invalid API response: %s", redactAPIKey(string(respBytes)))
+			return "", tryModel, fmt.Errorf("invalid API response: %s", redactAPIKey(string(respBytes)))
 		}
 		clearModelCooldown(tryModel)
 		// Only persist fallback model permanently when the configured model itself returned 404;
 		// transient 429/503 rate limits rely on in-memory cooldown so user preference stays intact.
-		if preferredGot404 && tryModel != model && strings.ToLower(cfg.Provider) == "gemini" {
+		if persist404 && preferredGot404 && tryModel != model && strings.ToLower(provider) == "gemini" {
 			aiConfigUpdateMu.Lock()
 			latest := loadAIConfig()
 			latest.Model = tryModel
 			saveAIConfig(latest)
 			aiConfigUpdateMu.Unlock()
 		}
-		return parsed.Choices[0].Message.Content, nil
+		return parsed.Choices[0].Message.Content, tryModel, nil
 	}
-	return "", lastErr
+	if lastErr == nil {
+		lastErr = errors.New("no AI model candidates available")
+	}
+	return "", model, lastErr
+}
+
+func callLLMAPI(cfg AIConfig, messages []map[string]string) (string, error) {
+	var primaryErr error
+	if hasUsablePrimaryAI(cfg) {
+		reply, usedModel, err := callSingleProviderLLM(cfg.Provider, cfg.APIKey, cfg.BaseURL, cfg.Model, messages, true)
+		if err == nil {
+			recordAIRuntimeCall(cfg.Provider, usedModel, false, "")
+			return reply, nil
+		}
+		primaryErr = err
+	} else {
+		primaryErr = errors.New("chưa cấu hình API Key chính")
+	}
+
+	if hasUsableFallbackAI(cfg) {
+		fbProvider := strings.TrimSpace(cfg.FallbackProvider)
+		if fbProvider == "" {
+			fbProvider = "deepseek"
+		}
+		reply, usedModel, fbErr := callSingleProviderLLM(fbProvider, cfg.FallbackAPIKey, cfg.FallbackBaseURL, cfg.FallbackModel, messages, false)
+		if fbErr == nil {
+			reason := primaryErr.Error()
+			log.Printf("[AI] Primary (%s) failed -> auto-failover succeeded on %s (%s): %s", cfg.Provider, fbProvider, usedModel, reason)
+			recordAIRuntimeCall(fbProvider, usedModel, true, reason)
+			return reply, nil
+		}
+		return "", fmt.Errorf("API chính (%s) lỗi: %v | API phụ (%s) lỗi: %v", cfg.Provider, primaryErr, fbProvider, fbErr)
+	}
+	return "", primaryErr
 }
 
 // Process a text message coming from Telegram Bot (when not a bare URL)
@@ -2336,7 +2535,7 @@ func processTelegramAIChat(text, chatID string) string {
 		Source:    "telegram",
 	})
 
-	if cfg.APIKey == "" {
+	if !hasAnyConfiguredAIProvider(cfg) {
 		reply := "🤖 R3P AI Agent: Chưa cấu hình API Key trong tab Trợ Lý AI trên Router. Bạn vẫn có thể gửi `!<lệnh>` (ví dụ: `!df -h`, `!uptime`, `!ip -br addr`) qua Telegram để chạy lệnh root trực tiếp, hoặc gửi URL để tải video!"
 		appendMessageToSession(activeSessID, AIChatMessage{
 			Role:      "assistant",
@@ -2432,30 +2631,38 @@ func handleAIConfig(w http.ResponseWriter, r *http.Request) {
 		cfg := loadAIConfig()
 		safeCfg := cfg
 		safeCfg.APIKey = ""
+		safeCfg.FallbackAPIKey = ""
 		aiMu.Lock()
 		sessions := cloneAISessions(loadAISessionsLocked())
 		aiMu.Unlock()
 		activeID, hist := getActiveSessionMessages(cfg.ActiveSessionID)
 		writeJSON(w, http.StatusOK, true, map[string]interface{}{
-			"config":              safeCfg,
-			"provider":            cfg.Provider,
-			"api_key_configured":  cfg.HasAPIKey,
-			"has_api_key":         cfg.HasAPIKey,
-			"api_key_masked":      cfg.APIKeyMasked,
-			"base_url":            cfg.BaseURL,
-			"model":               cfg.Model,
-			"auto_execute":        cfg.AutoExecute,
-			"allow_exec":          cfg.AllowExec,
-			"telegram_ai_enabled": cfg.TelegramAIEnabled,
-			"auto_remember":       cfg.AutoRemember,
-			"active_session_id":   activeID,
-			"system_prompt_extra": cfg.SystemPromptExtra,
-			"system_note":         cfg.SystemNote,
-			"system_context":      buildLightweightSystemContext(cfg.SystemPromptExtra),
-			"blueprint_path":      aiBlueprintFile,
-			"memories":            loadAIMemories(),
-			"sessions":            sessions,
-			"history":             hist,
+			"config":                  safeCfg,
+			"provider":                cfg.Provider,
+			"api_key_configured":      cfg.HasAPIKey,
+			"has_api_key":             cfg.HasAPIKey,
+			"api_key_masked":          cfg.APIKeyMasked,
+			"base_url":                cfg.BaseURL,
+			"model":                   cfg.Model,
+			"fallback_enabled":        cfg.FallbackEnabled,
+			"fallback_provider":       cfg.FallbackProvider,
+			"has_fallback_api_key":    cfg.HasFallbackAPIKey,
+			"fallback_api_key_masked": cfg.FallbackAPIKeyMasked,
+			"fallback_base_url":       cfg.FallbackBaseURL,
+			"fallback_model":          cfg.FallbackModel,
+			"runtime_status":          getAIRuntimeStatus(),
+			"auto_execute":            cfg.AutoExecute,
+			"allow_exec":              cfg.AllowExec,
+			"telegram_ai_enabled":     cfg.TelegramAIEnabled,
+			"auto_remember":           cfg.AutoRemember,
+			"active_session_id":       activeID,
+			"system_prompt_extra":     cfg.SystemPromptExtra,
+			"system_note":             cfg.SystemNote,
+			"system_context":          buildLightweightSystemContext(cfg.SystemPromptExtra),
+			"blueprint_path":          aiBlueprintFile,
+			"memories":                loadAIMemories(),
+			"sessions":                sessions,
+			"history":                 hist,
 		})
 
 	case http.MethodPut:
@@ -2468,6 +2675,12 @@ func handleAIConfig(w http.ResponseWriter, r *http.Request) {
 			ClearKey          bool   `json:"clear_key"`
 			BaseURL           string `json:"base_url"`
 			Model             string `json:"model"`
+			FallbackEnabled   *bool  `json:"fallback_enabled"`
+			FallbackProvider  string `json:"fallback_provider"`
+			FallbackAPIKey    string `json:"fallback_api_key"`
+			ClearFallbackKey  bool   `json:"clear_fallback_key"`
+			FallbackBaseURL   string `json:"fallback_base_url"`
+			FallbackModel     string `json:"fallback_model"`
 			AutoExecute       *bool  `json:"auto_execute"`
 			AllowExec         *bool  `json:"allow_exec"`
 			TelegramAIEnabled *bool  `json:"telegram_ai_enabled"`
@@ -2483,6 +2696,12 @@ func handleAIConfig(w http.ResponseWriter, r *http.Request) {
 		if strings.TrimSpace(body.BaseURL) != "" {
 			if err := validateAIBaseURL(body.BaseURL); err != nil {
 				writeJSON(w, http.StatusBadRequest, false, err.Error())
+				return
+			}
+		}
+		if strings.TrimSpace(body.FallbackBaseURL) != "" {
+			if err := validateAIBaseURL(body.FallbackBaseURL); err != nil {
+				writeJSON(w, http.StatusBadRequest, false, "fallback "+err.Error())
 				return
 			}
 		}
@@ -2508,6 +2727,31 @@ func handleAIConfig(w http.ResponseWriter, r *http.Request) {
 		} else {
 			cfg.Model = defaultModelForProvider(cfg.Provider)
 		}
+		// Secondary / Backup AI provider (e.g. DeepSeek)
+		if body.FallbackEnabled != nil {
+			cfg.FallbackEnabled = *body.FallbackEnabled
+		}
+		prevFbProvider := cfg.FallbackProvider
+		if strings.TrimSpace(body.FallbackProvider) != "" {
+			cfg.FallbackProvider = strings.TrimSpace(body.FallbackProvider)
+		}
+		if body.ClearFallbackKey {
+			cfg.FallbackAPIKey = ""
+		} else if strings.TrimSpace(body.FallbackAPIKey) != "" && !strings.Contains(body.FallbackAPIKey, "••••") {
+			cfg.FallbackAPIKey = strings.TrimSpace(body.FallbackAPIKey)
+		}
+		if strings.TrimSpace(body.FallbackBaseURL) != "" && cfg.FallbackProvider == prevFbProvider {
+			cfg.FallbackBaseURL = strings.TrimSpace(body.FallbackBaseURL)
+		} else if strings.TrimSpace(body.FallbackBaseURL) != "" && body.FallbackBaseURL != defaultBaseURLForProvider(prevFbProvider) {
+			cfg.FallbackBaseURL = strings.TrimSpace(body.FallbackBaseURL)
+		} else {
+			cfg.FallbackBaseURL = defaultBaseURLForProvider(cfg.FallbackProvider)
+		}
+		if strings.TrimSpace(body.FallbackModel) != "" {
+			cfg.FallbackModel = strings.TrimSpace(body.FallbackModel)
+		} else {
+			cfg.FallbackModel = defaultModelForProvider(cfg.FallbackProvider)
+		}
 		// AllowExec (direct !/sh commands) and AutoExecute (LLM-emitted tool
 		// blocks) are independent server-side gates.
 		applyAIExecutionSettings(&cfg, body.AutoExecute, body.AllowExec)
@@ -2529,25 +2773,108 @@ func handleAIConfig(w http.ResponseWriter, r *http.Request) {
 		saveAIConfig(cfg)
 		updated := loadAIConfig()
 		updated.APIKey = ""
+		updated.FallbackAPIKey = ""
 		writeJSON(w, http.StatusOK, true, map[string]interface{}{
-			"saved":               true,
-			"config":              updated,
-			"provider":            updated.Provider,
-			"api_key_configured":  updated.HasAPIKey,
-			"has_api_key":         updated.HasAPIKey,
-			"api_key_masked":      updated.APIKeyMasked,
-			"base_url":            updated.BaseURL,
-			"model":               updated.Model,
-			"auto_execute":        updated.AutoExecute,
-			"allow_exec":          updated.AllowExec,
-			"telegram_ai_enabled": updated.TelegramAIEnabled,
-			"auto_remember":       updated.AutoRemember,
-			"active_session_id":   updated.ActiveSessionID,
+			"saved":                   true,
+			"config":                  updated,
+			"provider":                updated.Provider,
+			"api_key_configured":      updated.HasAPIKey,
+			"has_api_key":             updated.HasAPIKey,
+			"api_key_masked":          updated.APIKeyMasked,
+			"base_url":                updated.BaseURL,
+			"model":                   updated.Model,
+			"fallback_enabled":        updated.FallbackEnabled,
+			"fallback_provider":       updated.FallbackProvider,
+			"has_fallback_api_key":    updated.HasFallbackAPIKey,
+			"fallback_api_key_masked": updated.FallbackAPIKeyMasked,
+			"fallback_base_url":       updated.FallbackBaseURL,
+			"fallback_model":          updated.FallbackModel,
+			"runtime_status":          getAIRuntimeStatus(),
+			"auto_execute":            updated.AutoExecute,
+			"allow_exec":              updated.AllowExec,
+			"telegram_ai_enabled":     updated.TelegramAIEnabled,
+			"auto_remember":           updated.AutoRemember,
+			"active_session_id":       updated.ActiveSessionID,
 		})
 
 	default:
 		writeJSON(w, http.StatusMethodNotAllowed, false, "method not allowed")
 	}
+}
+
+// POST /api/v1/ai/test — test primary or fallback AI provider connection cleanly
+func handleAITestProvider(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, false, "method not allowed")
+		return
+	}
+	var body struct {
+		Role     string `json:"role"` // "primary" or "fallback"
+		Provider string `json:"provider"`
+		APIKey   string `json:"api_key"`
+		BaseURL  string `json:"base_url"`
+		Model    string `json:"model"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, false, "invalid JSON")
+		return
+	}
+	cfg := loadAIConfig()
+	role := strings.ToLower(strings.TrimSpace(body.Role))
+	if role != "fallback" {
+		role = "primary"
+	}
+	provider := strings.TrimSpace(body.Provider)
+	apiKey := strings.TrimSpace(body.APIKey)
+	baseURL := strings.TrimSpace(body.BaseURL)
+	model := strings.TrimSpace(body.Model)
+	if role == "fallback" {
+		if provider == "" {
+			provider = cfg.FallbackProvider
+		}
+		if apiKey == "" || strings.Contains(apiKey, "••••") {
+			apiKey = cfg.FallbackAPIKey
+		}
+		if baseURL == "" {
+			baseURL = cfg.FallbackBaseURL
+		}
+		if model == "" {
+			model = cfg.FallbackModel
+		}
+	} else {
+		if provider == "" {
+			provider = cfg.Provider
+		}
+		if apiKey == "" || strings.Contains(apiKey, "••••") {
+			apiKey = cfg.APIKey
+		}
+		if baseURL == "" {
+			baseURL = cfg.BaseURL
+		}
+		if model == "" {
+			model = cfg.Model
+		}
+	}
+	if apiKey == "" && !isLocalAIBaseURL(baseURL) {
+		writeJSON(w, http.StatusBadRequest, false, fmt.Sprintf("chưa có API Key cho API %s (%s)", role, provider))
+		return
+	}
+	t0 := time.Now()
+	reply, usedModel, err := callSingleProviderLLM(provider, apiKey, baseURL, model, []map[string]string{
+		{"role": "user", "content": "Reply with exactly: OK"},
+	}, false)
+	ms := time.Since(t0).Milliseconds()
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, false, fmt.Sprintf("Kết nối %s (%s) thất bại (%dms): %v", provider, model, ms, err))
+		return
+	}
+	writeJSON(w, http.StatusOK, true, map[string]interface{}{
+		"role":       role,
+		"provider":   provider,
+		"model":      usedModel,
+		"latency_ms": ms,
+		"reply":      strings.TrimSpace(reply),
+	})
 }
 
 // GET / POST / DELETE /api/v1/ai/memory
@@ -3019,7 +3346,7 @@ func handleAIChat(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if cfg.APIKey == "" && !isLocalAIBaseURL(cfg.BaseURL) {
+	if !hasAnyConfiguredAIProvider(cfg) {
 		t0 := time.Now()
 		out, _ := runCmd(5, "sh", "-c", "uptime; df -h /overlay /mnt/sda1 2>/dev/null; ip -br addr")
 		durMs := time.Since(t0).Milliseconds()
