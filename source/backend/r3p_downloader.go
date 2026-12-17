@@ -1030,11 +1030,22 @@ func startDownloadJob(job *DownloadJob) {
 		_ = os.MkdirAll(tempDir, 0755)
 		defer os.RemoveAll(tempDir)
 
-		// Fast path: direct image URLs (e.g. .jpg/.png/.webp/.gif) skip Python yt-dlp startup completely.
+		// Fast path 1: direct image URLs (e.g. .jpg/.png/.webp/.gif) skip Python yt-dlp startup completely.
 		if isDirectImageURLLikely(job.URL) {
 			if _, allImg, imgErr := tryDownloadDirectImageURL(ctx, job.URL, tempDir, job); imgErr == nil && len(allImg) > 0 {
 				mainOut, finalPaths := classifyAndOrganizeDownloadOutputs(outDir, structure, settings.ExistingFilePolicy, job.URL, allImg)
 				finishDownloadJob(job, true, false, mainOut, finalPaths, "")
+				return
+			}
+		}
+		// Fast path 2: TikTok Photo / Slideshow URLs (/photo/<id>) are unsupported by yt-dlp; download all slides directly in Go.
+		if isTikTokPhotoURLLikely(job.URL) {
+			if _, allTT, ttErr := tryDownloadTikTokPhotoPost(ctx, job.URL, tempDir, job); ttErr == nil && len(allTT) > 0 {
+				mainOut, finalPaths := classifyAndOrganizeDownloadOutputs(outDir, structure, settings.ExistingFilePolicy, job.URL, allTT)
+				finishDownloadJob(job, true, false, mainOut, finalPaths, "")
+				return
+			} else if ttErr != nil {
+				finishDownloadJob(job, false, false, "", nil, "Không tải được album ảnh TikTok: "+ttErr.Error())
 				return
 			}
 		}
@@ -1215,7 +1226,15 @@ func startDownloadJob(job *DownloadJob) {
 				finishDownloadJob(job, true, false, mainOut, finalPaths, "")
 				return
 			}
-			// Fallback 2: Check if this URL is an image/photo share post that yt-dlp cannot parse (e.g. Facebook photo / post)
+			// Fallback 2: Shortened TikTok links (vt.tiktok.com / vm.tiktok.com) redirecting to /photo/<id> slideshow
+			if isTikTokDomain(job.URL) {
+				if _, allTT, ttErr := tryDownloadTikTokPhotoPost(ctx, job.URL, tempDir, job); ttErr == nil && len(allTT) > 0 {
+					mainOut, finalPaths := classifyAndOrganizeDownloadOutputs(outDir, structure, settings.ExistingFilePolicy, job.URL, allTT)
+					finishDownloadJob(job, true, false, mainOut, finalPaths, "")
+					return
+				}
+			}
+			// Fallback 3: Check if this URL is an image/photo share post that yt-dlp cannot parse (e.g. Facebook photo / post)
 			if _, allP, fbErr := tryDownloadSocialImagePost(ctx, job.URL, tempDir, tempDir, job); fbErr == nil && len(allP) > 0 {
 				mainOut, finalPaths := classifyAndOrganizeDownloadOutputs(outDir, structure, settings.ExistingFilePolicy, job.URL, allP)
 				finishDownloadJob(job, true, false, mainOut, finalPaths, "")
@@ -1300,7 +1319,7 @@ func finishDownloadJob(job *DownloadJob, success, cancelled bool, outPath string
 				cleanErr = cleanErr[:350] + "..."
 			}
 			if strings.Contains(errMsg, "Unsupported URL") && strings.Contains(errMsg, "/photo/") {
-				cleanErr = "Link này là Album/Trình chiếu ảnh (TikTok Photo), yt-dlp hiện chỉ hỗ trợ tải định dạng video/âm thanh."
+				cleanErr = "Không trích xuất được ảnh từ bài TikTok Photo này (bài có thể ở chế độ riêng tư hoặc đã bị xóa)."
 			} else if strings.Contains(errMsg, "Cannot parse data") || strings.Contains(errMsg, "login.php") {
 				cleanErr = "Nội dung này ở chế độ riêng tư (bạn bè/nhóm kín) hoặc Facebook yêu cầu đăng nhập."
 			}
@@ -1502,6 +1521,308 @@ func tryDownloadSocialImagePost(ctx context.Context, rawURL, targetDir, tempDir 
 	dlMu.Unlock()
 
 	return downloadedPaths[0], downloadedPaths, nil
+}
+
+var (
+	tikwmAPIEndpoint         = "https://www.tikwm.com/api/"
+	reTikTokUniversalDataTag = regexp.MustCompile(`(?s)<script[^>]+id=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>(.*?)</script>`)
+)
+
+func isTikTokDomain(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "tiktok.com" || strings.HasSuffix(h, ".tiktok.com")
+}
+
+func isTikTokPhotoURLLikely(rawURL string) bool {
+	if !isTikTokDomain(rawURL) {
+		return false
+	}
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(u.Path), "/photo/")
+}
+
+func extractTikTokSSRImages(htmlBody string) (title string, author string, imgURLs []string) {
+	m := reTikTokUniversalDataTag.FindStringSubmatch(htmlBody)
+	if len(m) < 2 {
+		return "", "", nil
+	}
+	var root map[string]interface{}
+	if err := json.Unmarshal([]byte(m[1]), &root); err != nil {
+		return "", "", nil
+	}
+	seen := map[string]bool{}
+	var walk func(v interface{})
+	walk = func(v interface{}) {
+		switch node := v.(type) {
+		case map[string]interface{}:
+			if desc, ok := node["desc"].(string); ok && title == "" && strings.TrimSpace(desc) != "" {
+				title = strings.TrimSpace(desc)
+			}
+			if authMap, ok := node["author"].(map[string]interface{}); ok && author == "" {
+				if uid, ok2 := authMap["uniqueId"].(string); ok2 && strings.TrimSpace(uid) != "" {
+					author = strings.TrimSpace(uid)
+				}
+			}
+			if ip, ok := node["imagePost"].(map[string]interface{}); ok {
+				if imgs, ok2 := ip["images"].([]interface{}); ok2 {
+					for _, rawImg := range imgs {
+						im, ok3 := rawImg.(map[string]interface{})
+						if !ok3 {
+							continue
+						}
+						iu, ok4 := im["imageURL"].(map[string]interface{})
+						if !ok4 {
+							continue
+						}
+						ul, ok5 := iu["urlList"].([]interface{})
+						if !ok5 {
+							continue
+						}
+						for _, rawU := range ul {
+							s, _ := rawU.(string)
+							s = strings.TrimSpace(s)
+							if s != "" && (strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://")) && !seen[s] {
+								seen[s] = true
+								imgURLs = append(imgURLs, s)
+								break
+							}
+						}
+					}
+				}
+			}
+			for _, child := range node {
+				walk(child)
+			}
+		case []interface{}:
+			for _, child := range node {
+				walk(child)
+			}
+		}
+	}
+	walk(root)
+	return title, author, imgURLs
+}
+
+func fetchTikWMPhotoAlbum(ctx context.Context, client *http.Client, rawURL string) (title string, author string, imgURLs []string, err error) {
+	ep := strings.TrimSpace(tikwmAPIEndpoint)
+	if ep == "" {
+		return "", "", nil, errors.New("tikwm endpoint disabled")
+	}
+	sep := "?"
+	if strings.Contains(ep, "?") {
+		sep = "&"
+	}
+	reqURL := ep + sep + "url=" + url.QueryEscape(rawURL) + "&hd=1"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return "", "", nil, err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", "", nil, fmt.Errorf("tikwm HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+	if err != nil {
+		return "", "", nil, err
+	}
+	var parsed struct {
+		Code int    `json:"code"`
+		Msg  string `json:"msg"`
+		Data struct {
+			ID     string   `json:"id"`
+			Title  string   `json:"title"`
+			Images []string `json:"images"`
+			Author struct {
+				UniqueID string `json:"unique_id"`
+				Nickname string `json:"nickname"`
+			} `json:"author"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return "", "", nil, err
+	}
+	if parsed.Code != 0 {
+		return "", "", nil, fmt.Errorf("tikwm code %d: %s", parsed.Code, parsed.Msg)
+	}
+	seen := map[string]bool{}
+	for _, uStr := range parsed.Data.Images {
+		uStr = strings.TrimSpace(uStr)
+		if uStr != "" && (strings.HasPrefix(uStr, "https://") || strings.HasPrefix(uStr, "http://")) && !seen[uStr] {
+			seen[uStr] = true
+			imgURLs = append(imgURLs, uStr)
+		}
+	}
+	return strings.TrimSpace(parsed.Data.Title), strings.TrimSpace(parsed.Data.Author.UniqueID), imgURLs, nil
+}
+
+// tryDownloadTikTokPhotoPost extracts and downloads all slides from a TikTok Photo / Slideshow post
+// (direct SSR HTML first, then TikWM JSON fallback), saving into stagingDir for Videos/Images classification.
+func tryDownloadTikTokPhotoPost(ctx context.Context, rawURL, stagingDir string, job *DownloadJob) (string, []string, error) {
+	if !isTikTokDomain(rawURL) {
+		return "", nil, errors.New("not a TikTok URL")
+	}
+	client := &http.Client{
+		Timeout: 25 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("too many redirects")
+			}
+			return validatePublicDownloadHost(req.Context(), req.URL.String())
+		},
+	}
+
+	var title, author string
+	var imgURLs []string
+
+	// 1. Direct TikTok SSR HTML extraction (with optional user cookies)
+	dlMu.Lock()
+	cookiesEnabled := dlConfig.CookiesEnabled
+	dlMu.Unlock()
+	if req, rErr := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil); rErr == nil {
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+		req.Header.Set("Accept-Language", "vi,en;q=0.9")
+		if cookiesEnabled {
+			for _, ck := range parseCookiesForURL(rawURL) {
+				req.AddCookie(ck)
+			}
+		}
+		if resp, dErr := client.Do(req); dErr == nil {
+			htmlBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+			resp.Body.Close()
+			title, author, imgURLs = extractTikTokSSRImages(string(htmlBytes))
+		}
+	}
+
+	// 2. Fallback to TikWM lightweight JSON extractor when TikTok serves JS-only shell HTML
+	if len(imgURLs) == 0 {
+		t2, a2, imgs2, fErr := fetchTikWMPhotoAlbum(ctx, client, rawURL)
+		if fErr == nil && len(imgs2) > 0 {
+			if title == "" {
+				title = t2
+			}
+			if author == "" {
+				author = a2
+			}
+			imgURLs = imgs2
+		}
+	}
+
+	if len(imgURLs) == 0 {
+		return "", nil, errors.New("không tìm thấy ảnh nào trong bài TikTok này (bài có thể riêng tư hoặc là video)")
+	}
+	if len(imgURLs) > 35 {
+		imgURLs = imgURLs[:35]
+	}
+
+	// Build clean readable base filename
+	nameParts := []string{}
+	if author != "" {
+		nameParts = append(nameParts, author)
+	}
+	if title != "" {
+		tClean := title
+		if len(tClean) > 60 {
+			tClean = tClean[:60]
+		}
+		nameParts = append(nameParts, tClean)
+	}
+	baseLabel := sanitizeDownloadFilename(strings.Join(nameParts, "_"))
+	if baseLabel == "" {
+		baseLabel = "TikTok_Photo"
+	}
+
+	if err := os.MkdirAll(stagingDir, 0755); err != nil {
+		return "", nil, err
+	}
+
+	var downloaded []string
+	var totalBytes int64
+	const maxSlideBytes = 30 * 1024 * 1024
+
+	for idx, imgU := range imgURLs {
+		if ctx.Err() != nil {
+			return "", nil, ctx.Err()
+		}
+		if !strings.HasPrefix(tikwmAPIEndpoint, "http://127.0.0.1") {
+			if err := validatePublicDownloadHost(ctx, imgU); err != nil {
+				continue
+			}
+		}
+		iReq, iErr := http.NewRequestWithContext(ctx, http.MethodGet, imgU, nil)
+		if iErr != nil {
+			continue
+		}
+		iReq.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+		iReq.Header.Set("Referer", "https://www.tiktok.com/")
+		iResp, gErr := client.Do(iReq)
+		if gErr != nil {
+			continue
+		}
+		if iResp.StatusCode < 200 || iResp.StatusCode >= 300 {
+			iResp.Body.Close()
+			continue
+		}
+		ext := ".jpg"
+		ctype := strings.ToLower(iResp.Header.Get("Content-Type"))
+		switch {
+		case strings.Contains(ctype, "png"):
+			ext = ".png"
+		case strings.Contains(ctype, "webp"):
+			ext = ".webp"
+		case strings.Contains(ctype, "gif"):
+			ext = ".gif"
+		case strings.Contains(ctype, "heic"):
+			ext = ".heic"
+		}
+		var filename string
+		if len(imgURLs) == 1 {
+			filename = fmt.Sprintf("%s [%s]%s", baseLabel, job.ID, ext)
+		} else {
+			filename = fmt.Sprintf("%s_%02d [%s]%s", baseLabel, idx+1, job.ID, ext)
+		}
+		outPath := filepath.Join(stagingDir, filename)
+		f, cErr := os.Create(outPath)
+		if cErr != nil {
+			iResp.Body.Close()
+			continue
+		}
+		n, cpErr := io.Copy(f, io.LimitReader(iResp.Body, maxSlideBytes+1))
+		clErr := f.Close()
+		iResp.Body.Close()
+		if cpErr == nil && clErr == nil && n > 0 && n <= maxSlideBytes {
+			downloaded = append(downloaded, outPath)
+			totalBytes += n
+		} else {
+			_ = os.Remove(outPath)
+		}
+	}
+
+	if len(downloaded) == 0 {
+		return "", nil, errors.New("không tải được tệp ảnh từ TikTok CDN")
+	}
+
+	dlMu.Lock()
+	job.Progress = 100
+	job.Speed = ""
+	job.ETA = "00:00"
+	job.OutputBytes = totalBytes
+	job.OutputBytesMeasured = true
+	dlMu.Unlock()
+
+	return downloaded[0], downloaded, nil
 }
 
 // normalizeDownloadOutputStructure ensures OutputStructure always resolves to a valid policy,

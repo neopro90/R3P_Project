@@ -666,3 +666,66 @@ func TestAgentModelIdentityLabels(t *testing.T) {
 		t.Fatalf("openai header = %q", got)
 	}
 }
+
+func TestTikTokPhotoSlideshowDownloader(t *testing.T) {
+	if !isTikTokPhotoURLLikely("https://www.tiktok.com/@creator/photo/7707964126550691079?is_from_webapp=1") {
+		t.Fatalf("expected TikTok /photo/ URL to be detected")
+	}
+	if isTikTokPhotoURLLikely("https://www.tiktok.com/@creator/video/7707964126550691079") {
+		t.Fatalf("expected TikTok /video/ URL not to trigger /photo/ fast path")
+	}
+	if !isTikTokDomain("https://vt.tiktok.com/ZSY12345/") || isTikTokDomain("https://evil-tiktok.com/photo/1") {
+		t.Fatalf("unexpected isTikTokDomain results")
+	}
+
+	// 1. Direct SSR JSON parser extracts title, author & all slide URLs
+	ssrHTML := `<html><head></head><body><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">` +
+		`{"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{"desc":"Summer Trip","author":{"uniqueId":"demo_user"},` +
+		`"imagePost":{"images":[{"imageURL":{"urlList":["https://cdn.example.com/s1.jpg"]}},{"imageURL":{"urlList":["https://cdn.example.com/s2.webp"]}}]}}}}}}</script></body></html>`
+	title, author, imgs := extractTikTokSSRImages(ssrHTML)
+	if title != "Summer Trip" || author != "demo_user" || len(imgs) != 2 {
+		t.Fatalf("SSR parse mismatch: title=%q author=%q imgs=%v", title, author, imgs)
+	}
+
+	// 2. Fallback TikWM JSON extractor + multi-slide download -> organized into Images/
+	var srvURL string
+	mockSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":0,"msg":"success","data":{"id":"123","title":"Beach Album","author":{"unique_id":"traveler"},"images":["` + srvURL + `/slide1","` + srvURL + `/slide2"]}}`))
+		case "/slide1":
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write([]byte("\xff\xd8\xffFAKEJPG1"))
+		case "/slide2":
+			w.Header().Set("Content-Type", "image/webp")
+			_, _ = w.Write([]byte("RIFFFAKEWEBP2"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockSrv.Close()
+	srvURL = mockSrv.URL
+
+	origEp := tikwmAPIEndpoint
+	tikwmAPIEndpoint = mockSrv.URL + "/api/"
+	defer func() { tikwmAPIEndpoint = origEp }()
+
+	t2, a2, imgs2, err := fetchTikWMPhotoAlbum(context.Background(), mockSrv.Client(), "https://www.tiktok.com/@traveler/photo/123")
+	if err != nil || t2 != "Beach Album" || a2 != "traveler" || len(imgs2) != 2 {
+		t.Fatalf("fetchTikWMPhotoAlbum failed: t=%q a=%q imgs=%v err=%v", t2, a2, imgs2, err)
+	}
+
+	outDir := t.TempDir()
+	stage := filepath.Join(outDir, ".tmp-tt1")
+	job := &DownloadJob{ID: "ttjob1"}
+	// Disable SSR request delay by passing synthetic URL; client will hit mock TikWM fallback
+	mainP, allP, dlErr := tryDownloadTikTokPhotoPost(context.Background(), "https://www.tiktok.com/@traveler/photo/123", stage, job)
+	if dlErr != nil || len(allP) != 2 || mainP == "" {
+		t.Fatalf("tryDownloadTikTokPhotoPost failed: main=%q all=%v err=%v", mainP, allP, dlErr)
+	}
+	finalMain, finalAll := classifyAndOrganizeDownloadOutputs(outDir, "media_type", "skip", "https://www.tiktok.com/@traveler/photo/123", allP)
+	if len(finalAll) != 2 || filepath.Dir(finalMain) != filepath.Join(outDir, "Images") {
+		t.Fatalf("expected 2 slides inside Images/, got main=%q all=%v", finalMain, finalAll)
+	}
+}
