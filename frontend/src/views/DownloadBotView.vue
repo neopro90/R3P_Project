@@ -48,8 +48,27 @@ const downloadedFiles = ref<DownloadFileItem[]>([])
 const activeTab = ref<'all' | 'running' | 'completed' | 'failed'>('all')
 
 const outputDir = ref('/mnt/sda1/downloads')
+const outputStructure = ref('media_type')
 const savingOutputDir = ref(false)
 const showEditOutputDir = ref(false)
+
+const outputStructureLabels: Record<string, string> = {
+  media_type: 'Videos / Images / Audio (Gọn nhất)',
+  media_type_extractor: 'Videos & Images / Theo Nguồn',
+  media_type_date: 'Videos & Images / Theo Ngày',
+  extractor: 'Theo Nguồn (YouTube, TikTok…)',
+  date: 'Theo Ngày (YYYY-MM-DD)',
+  extractor_date: 'Theo Nguồn / Ngày',
+  flat: 'Lưu phẳng (không tạo thư mục con)',
+}
+
+function fileIcon(name: string): string {
+  const ext = (name.split('.').pop() || '').toLowerCase()
+  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic', 'avif', 'svg'].includes(ext)) return '🖼️'
+  if (['mp3', 'm4a', 'flac', 'wav', 'ogg', 'opus', 'aac'].includes(ext)) return '🎵'
+  if (['mp4', 'mkv', 'webm', 'mov', 'avi', 'm4v', 'ts'].includes(ext)) return '🎬'
+  return '📄'
+}
 
 const newUrl = ref('')
 const selectedQuality = ref('best')
@@ -116,9 +135,12 @@ async function fetchJobs() {
 
 async function fetchDownloadSettings() {
   try {
-    const res = await apiRequest<{ output_directory: string }>('/download/settings')
+    const res = await apiRequest<{ output_directory: string; output_structure?: string }>('/download/settings')
     if (res?.output_directory) {
       outputDir.value = res.output_directory
+    }
+    if (res?.output_structure) {
+      outputStructure.value = res.output_structure
     }
   } catch (err: any) {
     if (!loadError.value) loadError.value = 'Không tải được cấu hình thư mục tải xuống: ' + (err?.message || err)
@@ -237,11 +259,12 @@ async function saveOutputDir() {
   if (!p) return
   savingOutputDir.value = true
   try {
-    const res = await apiRequest<{ message: string; output_directory: string }>('/download/settings', {
+    const res = await apiRequest<{ message: string; output_directory: string; output_structure?: string }>('/download/settings', {
       method: 'POST',
-      body: JSON.stringify({ output_dir: p }),
+      body: JSON.stringify({ output_dir: p, output_structure: outputStructure.value }),
     })
-    notice.value = res?.message || `Đã đổi thư mục lưu trữ thành: ${p}`
+    if (res?.output_structure) outputStructure.value = res.output_structure
+    notice.value = res?.message || `Đã lưu thư mục lưu trữ: ${p}`
     showEditOutputDir.value = false
     await fetchDownloadedFiles()
     setTimeout(() => { notice.value = null }, 3500)
@@ -1033,38 +1056,53 @@ onUnmounted(() => {
       </div>
 
       <!-- Output Directory Settings Panel -->
-      <div v-if="showEditOutputDir" class="p-3 rounded-lg bg-[var(--bg-surface)] border border-sky-500/30 space-y-2 text-xs">
+      <div v-if="showEditOutputDir" class="p-3 rounded-lg bg-[var(--bg-surface)] border border-sky-500/30 space-y-2.5 text-xs">
         <div class="font-bold text-sky-300 flex items-center justify-between">
-          <span>⚙️ Cấu Hình Thư Mục Lưu Trữ Video Tải Về</span>
+          <span>⚙️ Cấu Hình Thư Mục &amp; Phân Loại Video / Ảnh Tải Về</span>
           <span class="text-gray-400 font-mono text-[11px]">Đường dẫn tuyệt đối trên R3P</span>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
           <input
             v-model="outputDir"
             type="text"
-            class="pro-input mono flex-1 min-w-[280px]"
-            placeholder="/mnt/sda1/downloads" aria-label="Thư mục lưu trữ tải xuống" />
+            class="pro-input mono md:col-span-6"
+            placeholder="/mnt/sda1/Share/Downloads" aria-label="Thư mục lưu trữ tải xuống" />
+          <select
+            v-model="outputStructure"
+            class="pro-input md:col-span-4 text-xs"
+            aria-label="Cách phân loại thư mục con"
+          >
+            <option value="media_type">📁 Videos / Images / Audio (Gọn nhất)</option>
+            <option value="media_type_extractor">📁 Videos &amp; Images / Theo Nguồn</option>
+            <option value="media_type_date">📁 Videos &amp; Images / Theo Ngày</option>
+            <option value="extractor">Theo Nguồn (YouTube, TikTok…)</option>
+            <option value="date">Theo Ngày (YYYY-MM-DD)</option>
+            <option value="extractor_date">Theo Nguồn / Ngày</option>
+            <option value="flat">Lưu phẳng (không phân thư mục)</option>
+          </select>
           <button
             type="button"
-            class="btn-primary text-xs py-1.5 px-3 font-bold"
+            class="btn-primary text-xs py-1.5 px-3 font-bold md:col-span-2"
             :disabled="savingOutputDir"
             @click="saveOutputDir"
           >
-            {{ savingOutputDir ? 'Đang lưu…' : '✓ Lưu Thư Mục Mới' }}
+            {{ savingOutputDir ? 'Đang lưu…' : '✓ Lưu Cài Đặt' }}
           </button>
         </div>
         <p class="text-[11px] text-gray-400">
-          Khuyên dùng các đường dẫn nằm trên ổ cứng USB 3.0 (ví dụ: <code class="mono text-sky-300">/mnt/sda1/downloads</code> hoặc <code class="mono text-sky-300">/mnt/sda1/videos</code>) để tránh đầy bộ nhớ Flash nội bộ NAND.
+          Mặc định tự phân loại tức thời vào <code class="mono text-emerald-300">{{ outputDir }}/Videos/</code> và <code class="mono text-violet-300">{{ outputDir }}/Images/</code> (hỗ trợ cả video mạng xã hội lẫn link ảnh trực tiếp).
         </p>
       </div>
 
       <!-- Current Directory Indicator -->
-      <div class="flex items-center justify-between text-xs text-gray-400 bg-black/30 px-3 py-1.5 rounded border border-white/5 mono">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-400 bg-black/30 px-3 py-1.5 rounded border border-white/5 mono">
         <div class="truncate">
           <span>Thư mục hiện tại: </span>
           <span class="text-emerald-400 font-bold select-all">{{ outputDir }}</span>
         </div>
-        <span class="shrink-0 text-gray-500">Đã quét cả thư mục con (Youtube, TikTok, Facebook)</span>
+        <span class="shrink-0 text-sky-300 font-sans text-[11.5px]">
+          📂 Phân loại: <b>{{ outputStructureLabels[outputStructure] || outputStructure }}</b>
+        </span>
       </div>
 
       <div class="overflow-x-auto">
@@ -1089,14 +1127,14 @@ onUnmounted(() => {
               <td>
                 <span
                   class="badge text-[10.5px] font-bold"
-                  :class="f.category === 'YouTube' ? 'badge-red' : (f.category === 'TikTok' ? 'badge-blue' : (f.category === 'Facebook' ? 'badge-purple' : 'badge-gray'))"
+                  :class="f.category === 'Video' ? 'badge-green' : (f.category === 'Ảnh' ? 'badge-purple' : (f.category === 'Âm thanh' ? 'badge-blue' : (f.category === 'YouTube' ? 'badge-red' : (f.category === 'TikTok' ? 'badge-blue' : (f.category === 'Facebook' ? 'badge-purple' : 'badge-gray')))))"
                 >
                   {{ f.category }}
                 </span>
               </td>
               <td class="font-bold text-gray-100">
                 <div class="flex items-center gap-1.5">
-                  <span>{{ f.name.endsWith('.mp3') ? '🎵' : '🎬' }}</span>
+                  <span>{{ fileIcon(f.name) }}</span>
                   <span class="truncate max-w-sm xl:max-w-2xl text-xs" :title="f.name">{{ f.name }}</span>
                 </div>
                 <div v-if="f.sub_path && f.sub_path !== f.name" class="text-[10.5px] text-gray-500 mono font-normal truncate mt-0.5">

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "project_version": "v1.2.0",
-  "content_hash": "5d5a59938dd57077",
+  "project_version": "v1.3.0",
+  "content_hash": "c2456f87e7156c47",
   "entry_count": 49,
   "entries": [
     {
@@ -19,8 +19,8 @@
         "vue",
         "mipsle"
       ],
-      "summary": "R3P Home Server OS (v1.2.0 / Rev 39) chạy trên Xiaomi Mi Router 3 Pro (mir3p, MT7621AT, 512MB RAM, 256MB NAND, USB 3.0 /mnt/sda1), gồm backend Go tĩnh /usr/bin/r3p-api và frontend Vue 3 SPA tại /www/.",
-      "details": "- Phiên bản: v1.2.0 (Rev 39), OpenWrt 25.12.5, Linux Kernel 6.12.94, kiến trúc mipsle_24kc.\n- Backend daemon: /usr/bin/r3p-api (Go modular monolith, HTTP :80 redirect -> HTTPS :8443, service /etc/init.d/r3p-api).\n- Frontend SPA: Vue 3.5 + TypeScript + Pinia + Tailwind CSS v4 tại /www/, giao tiếp /api/v1/* + SSE /api/v1/monitor/stream.\n- Kho cấu hình ACID: /etc/r3p/r3p.db (bbolt, mode 0600). Không mở trực tiếp bằng cat/sed.\n- Lưu trữ ngoài USB 3.0: /mnt/sda1 (~458GB). Thư mục tải xuống thường dùng /mnt/sda1/Share/Downloads hoặc /mnt/sda1/downloads.\n- Công cụ hệ thống OpenWrt trên router: BusyBox ash (/bin/sh), apk (KHÔNG dùng opkg), fw4/nftables, dnsmasq, dropbear, curl, yt-dlp, tar, gzip, find, stat, du, python3.\n- Công cụ KHÔNG cài sẵn trên router: shuf, zip, unzip, split, ffmpeg, ffprobe, aria2c, sort -R, sort -h. Phải dùng thẻ công cụ Go native thay vì shell!"
+      "summary": "R3P Home Server OS (v1.3.0 / Rev 40) chạy trên Xiaomi Mi Router 3 Pro (mir3p, MT7621AT, 512MB RAM, 256MB NAND, USB 3.0 /mnt/sda1), gồm backend Go tĩnh /usr/bin/r3p-api và frontend Vue 3 SPA tại /www/.",
+      "details": "- Phiên bản: v1.3.0 (Rev 40), OpenWrt 25.12.5, Linux Kernel 6.12.94, kiến trúc mipsle_24kc.\n- Backend daemon: /usr/bin/r3p-api (Go modular monolith, HTTP :80 redirect -> HTTPS :8443, service /etc/init.d/r3p-api).\n- Frontend SPA: Vue 3.5 + TypeScript + Pinia + Tailwind CSS v4 tại /www/, giao tiếp /api/v1/* + SSE /api/v1/monitor/stream.\n- Kho cấu hình ACID: /etc/r3p/r3p.db (bbolt, mode 0600). Không mở trực tiếp bằng cat/sed.\n- Lưu trữ ngoài USB 3.0: /mnt/sda1 (~458GB). Thư mục tải xuống thường dùng /mnt/sda1/Share/Downloads hoặc /mnt/sda1/downloads.\n- Công cụ hệ thống OpenWrt trên router: BusyBox ash (/bin/sh), apk (KHÔNG dùng opkg), fw4/nftables, dnsmasq, dropbear, curl, yt-dlp, tar, gzip, find, stat, du, python3.\n- Công cụ KHÔNG cài sẵn trên router: shuf, zip, unzip, split, ffmpeg, ffprobe, aria2c, sort -R, sort -h. Phải dùng thẻ công cụ Go native thay vì shell!"
     },
     {
       "id": "hardware-flash-layout",
@@ -460,7 +460,7 @@
         "ext"
       ],
       "summary": "Các handler mở rộng: quản lý Wi-Fi MT7615, tường lửa fw4/port-forward, NAS Samba4/ksmbd/FTP, IoT/MQTT, Plugins allowlist, Automation cron, Access/SSH/DHCP, kiểm thử Telegram.",
-      "details": "File: source/backend/handlers_ext.go (5322 dòng)\nStructs: uciSection, ShareItem, nasDiskVolume, DownloadFileItem, CronEntry, IoTDevice, IoTBrokerConfig, PluginManifest, backupArchiveItem\nHTTP Handlers: handleNetworkDetails, handleSystemPing, handleSystemNslookup, handleWirelessFull, handleWirelessRestart, handleFirewallGet, handleFirewallRedirect, handleFirewallRule, handleNASServices, handleNASOverview, handleNASMkdir, handleNASUpload, handleNASDeleteFile, handleNASDownloadFile, handleNASShares, handleUSBStandby, handleNASUsers, handleDownloadFiles, handleDownloadFileServe, handleDownloadSettings, handleAccessGet, handleAccessSSH, handleAccessDHCP, handleAccessStaticLease\nKey Functions: isSafeTokenKey, isValidIPv4AddrOrWildcard, isAllowedInitAction, atomicWriteFile, unquoteUCIValue, parseUCIConfigMap, parseUCISections, isValidPortSpec, uciFirewallSectionType, snapshotFirewallConfig, rollbackFirewall, validateFirewallRedirectInput, factoryNASShares, loadNASShares, saveNASShares, escapeUCIQuote, sanitizeSambaShareName, getServerLanIP, syncSambaConfigFile, isMountedOrValidNASDir, validateNASPath, parseNASVolumesFromDF\nPaths/Consts: mp=/overlay; browseDir=/mnt/sda1; browseDir=/overlay/share; validDir=/overlay/share"
+      "details": "File: source/backend/handlers_ext.go (5355 dòng)\nStructs: uciSection, ShareItem, nasDiskVolume, DownloadFileItem, CronEntry, IoTDevice, IoTBrokerConfig, PluginManifest, backupArchiveItem\nHTTP Handlers: handleNetworkDetails, handleSystemPing, handleSystemNslookup, handleWirelessFull, handleWirelessRestart, handleFirewallGet, handleFirewallRedirect, handleFirewallRule, handleNASServices, handleNASOverview, handleNASMkdir, handleNASUpload, handleNASDeleteFile, handleNASDownloadFile, handleNASShares, handleUSBStandby, handleNASUsers, handleDownloadFiles, handleDownloadFileServe, handleDownloadSettings, handleAccessGet, handleAccessSSH, handleAccessDHCP, handleAccessStaticLease\nKey Functions: isSafeTokenKey, isValidIPv4AddrOrWildcard, isAllowedInitAction, atomicWriteFile, unquoteUCIValue, parseUCIConfigMap, parseUCISections, isValidPortSpec, uciFirewallSectionType, snapshotFirewallConfig, rollbackFirewall, validateFirewallRedirectInput, factoryNASShares, loadNASShares, saveNASShares, escapeUCIQuote, sanitizeSambaShareName, getServerLanIP, syncSambaConfigFile, isMountedOrValidNASDir, validateNASPath, parseNASVolumesFromDF\nPaths/Consts: mp=/overlay; browseDir=/mnt/sda1; browseDir=/overlay/share; validDir=/overlay/share"
     },
     {
       "id": "backend-lab_monitor",
@@ -475,8 +475,8 @@
         "lab",
         "monitor"
       ],
-      "summary": "Module Go lab_monitor.go trong backend r3p-api (573 dòng).",
-      "details": "File: source/backend/lab_monitor.go (573 dòng)\nStructs: UBINandHealth, LabMonitorTarget, LabMonitorConfig\nHTTP Handlers: handleLabStatus, handleLabMonitorConfig, handleLabOptimize\nKey Functions: readSysInt, readUBINandHealth, defaultLabMonitorConfig, loadLabMonitorConfig, saveLabMonitorConfig, validateLabTarget, probeLabTarget, sendLabTelegramAlert, runLabMonitorPass, buildLabHealthDigest, startLabMonitorLoop, collectMiniLabDiagnostics\nPaths/Consts: ubiSysClassDir=/sys/class/ubi/ubi0"
+      "summary": "Module Go lab_monitor.go trong backend r3p-api (577 dòng).",
+      "details": "File: source/backend/lab_monitor.go (577 dòng)\nStructs: UBINandHealth, LabMonitorTarget, LabMonitorConfig\nHTTP Handlers: handleLabStatus, handleLabMonitorConfig, handleLabOptimize\nKey Functions: readSysInt, readUBINandHealth, defaultLabMonitorConfig, loadLabMonitorConfig, saveLabMonitorConfig, validateLabTarget, probeLabTarget, sendLabTelegramAlert, runLabMonitorPass, buildLabHealthDigest, startLabMonitorLoop, collectMiniLabDiagnostics\nPaths/Consts: ubiSysClassDir=/sys/class/ubi/ubi0"
     },
     {
       "id": "backend-main",
@@ -554,7 +554,7 @@
         "downloader"
       ],
       "summary": "Trình tải cục bộ R3P (yt-dlp, aria2, HTTP, ảnh MXH) + vòng lặp Telegram long-polling thống nhất (r3pTelegramPollerLoop), hàng đợi tải, lịch tải tự động, quản lý cookies.txt và gửi phản hồi Telegram.",
-      "details": "File: source/backend/r3p_downloader.go (2798 dòng)\nStructs: DownloadPolicySettings, DownloaderConfig, DownloadJob, ScheduledDownload, TelegramRouteLogEntry\nHTTP Handlers: handleDownloadJobs, handleDownloadJobItem, handleDownloadDebug, handleDownloadConfig, handleDownloadTelegramLog, handleDownloadTelegramTest, handleDownloadTelegramCheck, handleDownloadTelegramAnalyze, handleDownloadSchedules, handleDownloadScheduleItem, handleDownloadCookies\nKey Functions: isSda1Mounted, getDefaultDownloadOutputDir, randHex, defaultDownloaderConfig, loadOrMigrateDownloaderConfig, loadJSONWithMigration, initR3pDownloadRuntime, getRouterLanIP, resolveMountAndSubdir, syncR3pDownloaderSettings, shouldWriteTelegramFile, wakeUnifiedTelegramPoller, syncTelegramConfigToDownloader, appendTelegramRouteLog, updateTelegramRouteLogEntry, truncateLogText, saveDownloaderConfig, saveDownloaderQueue, saveDownloaderSchedules, isTerminalDownloadJob, getYtDlpVer, checkTelegramToken\nPaths/Consts: downloaderConfigFile=/etc/r3p/downloader.json; downloaderQueueFile=/etc/r3p/downloader-queue.json; downloaderSchedulesFile=/etc/r3p/downloader-schedules.json; downloaderCookiesFile=/etc/r3p/downloader-cookies.txt; legacyLocalConfigFile=/etc/r3p/local-downloader.json; legacySdaDataDir=/mnt/sda1/download-host/data; tgPath=/etc/r3p/telegram.json; bin=/usr/bin/yt-dlp; bin=/usr/bin/yt-dlp"
+      "details": "File: source/backend/r3p_downloader.go (3158 dòng)\nStructs: DownloadPolicySettings, DownloaderConfig, DownloadJob, ScheduledDownload, TelegramRouteLogEntry\nHTTP Handlers: handleDownloadJobs, handleDownloadJobItem, handleDownloadDebug, handleDownloadConfig, handleDownloadTelegramLog, handleDownloadTelegramTest, handleDownloadTelegramCheck, handleDownloadTelegramAnalyze, handleDownloadSchedules, handleDownloadScheduleItem, handleDownloadCookies\nKey Functions: isSda1Mounted, getDefaultDownloadOutputDir, randHex, defaultDownloaderConfig, loadOrMigrateDownloaderConfig, loadJSONWithMigration, initR3pDownloadRuntime, getRouterLanIP, resolveMountAndSubdir, syncR3pDownloaderSettings, shouldWriteTelegramFile, wakeUnifiedTelegramPoller, syncTelegramConfigToDownloader, appendTelegramRouteLog, updateTelegramRouteLogEntry, truncateLogText, saveDownloaderConfig, saveDownloaderQueue, saveDownloaderSchedules, isTerminalDownloadJob, getYtDlpVer, checkTelegramToken\nPaths/Consts: downloaderConfigFile=/etc/r3p/downloader.json; downloaderQueueFile=/etc/r3p/downloader-queue.json; downloaderSchedulesFile=/etc/r3p/downloader-schedules.json; downloaderCookiesFile=/etc/r3p/downloader-cookies.txt; legacyLocalConfigFile=/etc/r3p/local-downloader.json; legacySdaDataDir=/mnt/sda1/download-host/data; tgPath=/etc/r3p/telegram.json; bin=/usr/bin/yt-dlp; bin=/usr/bin/yt-dlp"
     },
     {
       "id": "backend-release_signature",
@@ -721,7 +721,7 @@
         "service"
       ],
       "summary": "Các file cấu hình mặc định trong image OpenWrt: /etc/init.d/r3p-api, /etc/init.d/r3p-aria2, 99-r3p-setup, 98-r3p-aria2, cấu hình ksmbd/samba4/uhttpd.",
-      "details": "Overlay files:\n- build/files/etc/config/ksmbd (289 bytes)\n- build/files/etc/config/samba4 (315 bytes)\n- build/files/etc/config/uhttpd (37 bytes)\n- build/files/etc/init.d/r3p-api (1823 bytes)\n- build/files/etc/init.d/r3p-aria2 (497 bytes)\n- build/files/etc/r3p/shares.json (3 bytes)\n- build/files/etc/r3p/version.json (583 bytes)\n- build/files/etc/uci-defaults/98-r3p-aria2 (863 bytes)\n- build/files/etc/uci-defaults/99-r3p-setup (4565 bytes)\n\nQuản lý dịch vụ trên router: /etc/init.d/r3p-api restart|status, /etc/init.d/dnsmasq reload, /etc/init.d/firewall reload, wifi reload."
+      "details": "Overlay files:\n- build/files/etc/config/ksmbd (289 bytes)\n- build/files/etc/config/samba4 (315 bytes)\n- build/files/etc/config/uhttpd (37 bytes)\n- build/files/etc/init.d/r3p-api (1823 bytes)\n- build/files/etc/init.d/r3p-aria2 (497 bytes)\n- build/files/etc/r3p/shares.json (3 bytes)\n- build/files/etc/r3p/version.json (751 bytes)\n- build/files/etc/uci-defaults/98-r3p-aria2 (863 bytes)\n- build/files/etc/uci-defaults/99-r3p-setup (4565 bytes)\n\nQuản lý dịch vụ trên router: /etc/init.d/r3p-api restart|status, /etc/init.d/dnsmasq reload, /etc/init.d/firewall reload, wifi reload."
     },
     {
       "id": "build-deploy-scripts",

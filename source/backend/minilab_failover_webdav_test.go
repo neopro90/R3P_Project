@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -446,5 +447,116 @@ func TestMiniLabMonitorUBIHealthAndDebounce(t *testing.T) {
 	pass4 := runLabMonitorPass(cfg)
 	if pass4[0].ConsecutiveFails != 3 || pass4[0].LastAlertAt != firstAlertTs {
 		t.Fatalf("pass 4 expected cooldown suppression, got %+v", pass4[0])
+	}
+}
+
+func TestDownloadMediaClassificationAndDirectImage(t *testing.T) {
+	// 1. Default normalization -> media_type
+	if got := normalizeDownloadOutputStructure(""); got != "media_type" {
+		t.Fatalf("empty structure = %q, want media_type", got)
+	}
+	if got := normalizeDownloadOutputStructure("unknown_mode"); got != "media_type" {
+		t.Fatalf("unknown structure = %q, want media_type", got)
+	}
+	if got := normalizeDownloadOutputStructure("media_type_extractor"); got != "media_type_extractor" {
+		t.Fatalf("media_type_extractor = %q", got)
+	}
+
+	// 2. Extension classification & direct image URL detection
+	cases := map[string]string{
+		"clip.mp4":   "Videos",
+		"movie.MKV":  "Videos",
+		"photo.jpg":  "Images",
+		"shot.webp":  "Images",
+		"pic.heic":   "Images",
+		"song.mp3":   "Audio",
+		"track.flac": "Audio",
+		"doc.zip":    "Files",
+	}
+	for name, want := range cases {
+		if got := classifyMediaDownloadFolder(name); got != want {
+			t.Fatalf("classifyMediaDownloadFolder(%q) = %q, want %q", name, got, want)
+		}
+	}
+	if !isDirectImageURLLikely("https://cdn.example.com/gallery/photo_01.jpg?width=1920") {
+		t.Fatalf("expected direct .jpg URL to be detected")
+	}
+	if isDirectImageURLLikely("https://www.youtube.com/watch?v=dQw4w9WgXcQ") {
+		t.Fatalf("expected YouTube video URL not to be treated as direct image")
+	}
+
+	// 3. media_type classification moves video -> Videos/, image -> Images/, audio -> Audio/ + collision dedup
+	outDir := t.TempDir()
+	tmpDir := filepath.Join(outDir, ".tmp-job1")
+	_ = os.MkdirAll(tmpDir, 0755)
+
+	vidSrc := filepath.Join(tmpDir, "demo.mp4")
+	imgSrc := filepath.Join(tmpDir, "poster.png")
+	audSrc := filepath.Join(tmpDir, "music.mp3")
+	_ = os.WriteFile(vidSrc, []byte("MP4DATA"), 0644)
+	_ = os.WriteFile(imgSrc, []byte("PNGDATA"), 0644)
+	_ = os.WriteFile(audSrc, []byte("MP3DATA"), 0644)
+
+	mainOut, allOut := classifyAndOrganizeDownloadOutputs(outDir, "media_type", "skip", "https://example.com/post", []string{vidSrc, imgSrc, audSrc})
+	if len(allOut) != 3 {
+		t.Fatalf("expected 3 organized outputs, got %v", allOut)
+	}
+	wantVid := filepath.Join(outDir, "Videos", "demo.mp4")
+	wantImg := filepath.Join(outDir, "Images", "poster.png")
+	wantAud := filepath.Join(outDir, "Audio", "music.mp3")
+	if mainOut != wantVid || allOut[1] != wantImg || allOut[2] != wantAud {
+		t.Fatalf("unexpected media_type layout: main=%q all=%v", mainOut, allOut)
+	}
+	// Collision dedup when overwrite is false
+	dupVidSrc := filepath.Join(tmpDir, "demo.mp4")
+	_ = os.WriteFile(dupVidSrc, []byte("MP4DATA_V2"), 0644)
+	dedupMain, _ := classifyAndOrganizeDownloadOutputs(outDir, "media_type", "skip", "https://example.com/post", []string{dupVidSrc})
+	if filepath.Base(dedupMain) != "demo (2).mp4" {
+		t.Fatalf("expected collision dedup 'demo (2).mp4', got %q", dedupMain)
+	}
+
+	// 4. media_type_extractor preserves yt-dlp extractor subfolder & infers Facebook for social photos
+	extStage := filepath.Join(outDir, ".tmp-job2", "TikTok")
+	_ = os.MkdirAll(extStage, 0755)
+	ttVid := filepath.Join(extStage, "dance.mp4")
+	_ = os.WriteFile(ttVid, []byte("TIKTOK"), 0644)
+	ttOut, _ := classifyAndOrganizeDownloadOutputs(outDir, "media_type_extractor", "skip", "https://www.tiktok.com/@u/video/123", []string{ttVid})
+	if ttOut != filepath.Join(outDir, "Videos", "TikTok", "dance.mp4") {
+		t.Fatalf("expected Videos/TikTok/dance.mp4, got %q", ttOut)
+	}
+	fbStage := filepath.Join(outDir, ".tmp-job3")
+	_ = os.MkdirAll(fbStage, 0755)
+	fbImg := filepath.Join(fbStage, "photo.jpg")
+	_ = os.WriteFile(fbImg, []byte("JPG"), 0644)
+	fbOut, _ := classifyAndOrganizeDownloadOutputs(outDir, "media_type_extractor", "skip", "https://www.facebook.com/share/p/abc", []string{fbImg})
+	if fbOut != filepath.Join(outDir, "Images", "Facebook", "photo.jpg") {
+		t.Fatalf("expected Images/Facebook/photo.jpg, got %q", fbOut)
+	}
+
+	// 5. tryDownloadDirectImageURL streams Content-Type: image/png and rejects text/html
+	imgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/page") {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte("<html>not an image</html>"))
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte("\x89PNG\r\n\x1a\nFAKEPNGPAYLOAD"))
+	}))
+	defer imgSrv.Close()
+
+	dlStage := filepath.Join(outDir, ".tmp-directimg")
+	job := &DownloadJob{ID: "imgtest1"}
+	gotMain, gotAll, err := tryDownloadDirectImageURL(context.Background(), imgSrv.URL+"/pic/sample", dlStage, job)
+	if err != nil || len(gotAll) != 1 || !strings.HasSuffix(gotMain, ".png") {
+		t.Fatalf("tryDownloadDirectImageURL failed: main=%q all=%v err=%v", gotMain, gotAll, err)
+	}
+	finalImg, _ := classifyAndOrganizeDownloadOutputs(outDir, "media_type", "skip", imgSrv.URL+"/pic/sample", gotAll)
+	if filepath.Dir(finalImg) != filepath.Join(outDir, "Images") {
+		t.Fatalf("expected downloaded direct image inside Images/, got %q", finalImg)
+	}
+
+	if _, _, htmlErr := tryDownloadDirectImageURL(context.Background(), imgSrv.URL+"/page", dlStage, job); htmlErr == nil {
+		t.Fatalf("expected text/html URL to be rejected by tryDownloadDirectImageURL")
 	}
 }

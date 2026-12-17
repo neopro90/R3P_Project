@@ -2436,13 +2436,31 @@ func handleDownloadFiles(w http.ResponseWriter, r *http.Request) {
 			return filepath.SkipAll
 		}
 		rel, _ := filepath.Rel(baseDir, path)
-		cat := "Khác"
-		if strings.HasPrefix(rel, "Youtube") || strings.Contains(strings.ToLower(rel), "youtube") {
+		relSlash := filepath.ToSlash(rel)
+		relLower := strings.ToLower(relSlash)
+		cat := "Tệp"
+		switch {
+		case strings.HasPrefix(relLower, "videos/"):
+			cat = "Video"
+		case strings.HasPrefix(relLower, "images/"):
+			cat = "Ảnh"
+		case strings.HasPrefix(relLower, "audio/"):
+			cat = "Âm thanh"
+		case strings.HasPrefix(relLower, "youtube") || strings.Contains(relLower, "youtube"):
 			cat = "YouTube"
-		} else if strings.HasPrefix(rel, "TikTok") || strings.Contains(strings.ToLower(rel), "tiktok") {
+		case strings.HasPrefix(relLower, "tiktok") || strings.Contains(relLower, "tiktok"):
 			cat = "TikTok"
-		} else if strings.HasPrefix(rel, "Facebook") || strings.Contains(strings.ToLower(rel), "facebook") {
+		case strings.HasPrefix(relLower, "facebook") || strings.Contains(relLower, "facebook"):
 			cat = "Facebook"
+		default:
+			switch classifyMediaDownloadFolder(path) {
+			case "Videos":
+				cat = "Video"
+			case "Images":
+				cat = "Ảnh"
+			case "Audio":
+				cat = "Âm thanh"
+			}
 		}
 		files = append(files, DownloadFileItem{
 			Name:     info.Name(),
@@ -2526,18 +2544,26 @@ func handleDownloadSettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		dlMu.Lock()
 		outDir := dlConfig.OutputDirectory
+		outStruct := normalizeDownloadOutputStructure(dlConfig.DownloadSettings.OutputStructure)
 		dlMu.Unlock()
 		writeJSON(w, http.StatusOK, true, map[string]interface{}{
 			"output_directory": outDir,
+			"output_structure": outStruct,
 		})
 		return
 	}
 	if r.Method == http.MethodPost || r.Method == http.MethodPut {
 		var body struct {
-			OutputDir string `json:"output_dir"`
+			OutputDir       string `json:"output_dir"`
+			OutputStructure string `json:"output_structure"`
 		}
-		_ = json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&body)
+		_ = json.NewDecoder(io.LimitReader(r.Body, 2048)).Decode(&body)
 		target := strings.TrimSpace(body.OutputDir)
+		if target == "" {
+			dlMu.Lock()
+			target = dlConfig.OutputDirectory
+			dlMu.Unlock()
+		}
 		if target == "" {
 			writeJSON(w, http.StatusBadRequest, false, "Đường dẫn thư mục không được để trống")
 			return
@@ -2553,6 +2579,12 @@ func handleDownloadSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		dlMu.Lock()
 		dlConfig.OutputDirectory = cleanDir
+		if strings.TrimSpace(body.OutputStructure) != "" {
+			dlConfig.DownloadSettings.OutputStructure = normalizeDownloadOutputStructure(body.OutputStructure)
+		} else {
+			dlConfig.DownloadSettings.OutputStructure = normalizeDownloadOutputStructure(dlConfig.DownloadSettings.OutputStructure)
+		}
+		outStruct := dlConfig.DownloadSettings.OutputStructure
 		saveDownloaderConfig()
 		dlMu.Unlock()
 		syncR3pDownloaderSettings()
@@ -2560,7 +2592,8 @@ func handleDownloadSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, true, map[string]interface{}{
 			"saved":            true,
 			"output_directory": cleanDir,
-			"message":          fmt.Sprintf("Đã thay đổi thư mục lưu trữ thành '%s'!", cleanDir),
+			"output_structure": outStruct,
+			"message":          fmt.Sprintf("Đã lưu cấu hình tải về: '%s' (phân loại: %s)!", cleanDir, outStruct),
 		})
 		return
 	}

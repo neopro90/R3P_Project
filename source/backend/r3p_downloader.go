@@ -207,7 +207,7 @@ func defaultDownloaderConfig() DownloaderConfig {
 		DownloadSettings: DownloadPolicySettings{
 			VideoQuality:         "best",
 			ThumbnailFormat:      "off",
-			OutputStructure:      "extractor",
+			OutputStructure:      "media_type",
 			FilenameTemplate:     "%(title).180B [%(id)s].%(ext)s",
 			MergeAudioVideo:      true,
 			MergeOutputFormat:    "mp4",
@@ -270,6 +270,7 @@ func loadOrMigrateDownloaderConfig(cfgPath string, legacyPaths []string) Downloa
 	if strings.TrimSpace(cfg.SystemID) == "" || cfg.SystemID == "local-host-r3p-linux" {
 		cfg.SystemID = "r3p-local-downloader"
 	}
+	cfg.DownloadSettings.OutputStructure = normalizeDownloadOutputStructure(cfg.DownloadSettings.OutputStructure)
 	return cfg
 }
 
@@ -1024,8 +1025,28 @@ func startDownloadJob(job *DownloadJob) {
 		}
 
 		_ = os.MkdirAll(outDir, 0755)
+		structure := normalizeDownloadOutputStructure(settings.OutputStructure)
+		tempDir := filepath.Join(outDir, ".tmp-"+job.ID)
+		_ = os.MkdirAll(tempDir, 0755)
+		defer os.RemoveAll(tempDir)
+
+		// Fast path: direct image URLs (e.g. .jpg/.png/.webp/.gif) skip Python yt-dlp startup completely.
+		if isDirectImageURLLikely(job.URL) {
+			if _, allImg, imgErr := tryDownloadDirectImageURL(ctx, job.URL, tempDir, job); imgErr == nil && len(allImg) > 0 {
+				mainOut, finalPaths := classifyAndOrganizeDownloadOutputs(outDir, structure, settings.ExistingFilePolicy, job.URL, allImg)
+				finishDownloadJob(job, true, false, mainOut, finalPaths, "")
+				return
+			}
+		}
+
 		subFolder := ""
-		switch settings.OutputStructure {
+		useTempHome := false
+		switch structure {
+		case "media_type", "media_type_date":
+			useTempHome = true
+		case "media_type_extractor":
+			useTempHome = true
+			subFolder = "%(extractor_key)s"
 		case "date":
 			subFolder = "%(upload_date>%Y-%m-%d)s"
 		case "extractor":
@@ -1039,11 +1060,16 @@ func startDownloadJob(job *DownloadJob) {
 		if tmpl == "" {
 			tmpl = "%(title).180B [%(id)s].%(ext)s"
 		}
-		targetDir := filepath.Join(outDir, subFolder)
-		tempDir := filepath.Join(outDir, ".tmp-"+job.ID)
-		_ = os.MkdirAll(targetDir, 0755)
-		_ = os.MkdirAll(tempDir, 0755)
-		defer os.RemoveAll(tempDir)
+		homeBase := outDir
+		if useTempHome {
+			homeBase = tempDir
+		}
+		targetDir := homeBase
+		if subFolder != "" {
+			targetDir = filepath.Join(homeBase, subFolder)
+		} else {
+			_ = os.MkdirAll(targetDir, 0755)
+		}
 
 		args := []string{
 			"--newline", "--no-warnings", "--progress",
@@ -1183,9 +1209,16 @@ func startDownloadJob(job *DownloadJob) {
 			return
 		}
 		if err != nil {
-			// Fallback: Check if this URL is an image/photo share post that yt-dlp cannot parse (e.g. Facebook photo / post)
-			if mainP, allP, fbErr := tryDownloadSocialImagePost(ctx, job.URL, targetDir, tempDir, job); fbErr == nil && len(allP) > 0 {
-				finishDownloadJob(job, true, false, mainP, allP, "")
+			// Fallback 1: Direct image URL (Content-Type: image/*) without image file extension in URL
+			if _, allImg, imgErr := tryDownloadDirectImageURL(ctx, job.URL, tempDir, job); imgErr == nil && len(allImg) > 0 {
+				mainOut, finalPaths := classifyAndOrganizeDownloadOutputs(outDir, structure, settings.ExistingFilePolicy, job.URL, allImg)
+				finishDownloadJob(job, true, false, mainOut, finalPaths, "")
+				return
+			}
+			// Fallback 2: Check if this URL is an image/photo share post that yt-dlp cannot parse (e.g. Facebook photo / post)
+			if _, allP, fbErr := tryDownloadSocialImagePost(ctx, job.URL, tempDir, tempDir, job); fbErr == nil && len(allP) > 0 {
+				mainOut, finalPaths := classifyAndOrganizeDownloadOutputs(outDir, structure, settings.ExistingFilePolicy, job.URL, allP)
+				finishDownloadJob(job, true, false, mainOut, finalPaths, "")
 				return
 			}
 			errMsg := strings.Join(lastErrLines, " | ")
@@ -1196,11 +1229,8 @@ func startDownloadJob(job *DownloadJob) {
 			return
 		}
 
-		mainOut := ""
-		if len(outPaths) > 0 {
-			mainOut = outPaths[0]
-		}
-		finishDownloadJob(job, true, false, mainOut, outPaths, "")
+		mainOut, finalPaths := classifyAndOrganizeDownloadOutputs(outDir, structure, settings.ExistingFilePolicy, job.URL, outPaths)
+		finishDownloadJob(job, true, false, mainOut, finalPaths, "")
 	}()
 }
 
@@ -1258,7 +1288,12 @@ func finishDownloadJob(job *DownloadJob, success, cancelled bool, outPath string
 			if name == "" || name == "." {
 				name = "media file"
 			}
-			msg = fmt.Sprintf("✅ Tải hoàn tất (#%s)!\nFile: %s (%s)\nLưu tại: %s", job.ID, name, fmtBytesHuman(totalBytes), filepath.Dir(outPath))
+			icon, label := mediaFolderLabel(classifyMediaDownloadFolder(outPath))
+			fileLine := fmt.Sprintf("%s (%s)", name, fmtBytesHuman(totalBytes))
+			if len(outPaths) > 1 {
+				fileLine = fmt.Sprintf("%d tệp — %s (%s)", len(outPaths), name, fmtBytesHuman(totalBytes))
+			}
+			msg = fmt.Sprintf("✅ Tải hoàn tất (#%s)!\n%s Phân loại: %s\nFile: %s\nLưu tại: %s", job.ID, icon, label, fileLine, filepath.ToSlash(filepath.Dir(outPath)))
 		} else {
 			cleanErr := errMsg
 			if len(cleanErr) > 350 {
@@ -1467,6 +1502,330 @@ func tryDownloadSocialImagePost(ctx context.Context, rawURL, targetDir, tempDir 
 	dlMu.Unlock()
 
 	return downloadedPaths[0], downloadedPaths, nil
+}
+
+// normalizeDownloadOutputStructure ensures OutputStructure always resolves to a valid policy,
+// defaulting to "media_type" (Videos / Images / Audio / Files) for clean organization.
+func normalizeDownloadOutputStructure(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "media_type", "media_type_extractor", "media_type_date", "extractor", "date", "extractor_date", "flat":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return "media_type"
+	}
+}
+
+// classifyMediaDownloadFolder maps a downloaded file path to Videos, Images, Audio, or Files.
+func classifyMediaDownloadFolder(filePath string) string {
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(filePath))) {
+	case ".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".flv", ".ts", ".wmv", ".3gp", ".mpeg", ".mpg":
+		return "Videos"
+	case ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".heif", ".avif", ".tiff", ".tif", ".svg":
+		return "Images"
+	case ".mp3", ".m4a", ".flac", ".wav", ".ogg", ".opus", ".aac", ".wma":
+		return "Audio"
+	default:
+		return "Files"
+	}
+}
+
+func mediaFolderLabel(folder string) (icon string, label string) {
+	switch folder {
+	case "Videos":
+		return "🎬", "Video"
+	case "Images":
+		return "🖼️", "Ảnh"
+	case "Audio":
+		return "🎵", "Âm thanh"
+	default:
+		return "📄", "Tệp"
+	}
+}
+
+func isDirectImageURLLikely(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	ext := strings.ToLower(filepath.Ext(u.Path))
+	switch ext {
+	case ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".heif", ".avif", ".tiff", ".tif", ".svg":
+		return true
+	default:
+		return false
+	}
+}
+
+func inferDownloadExtractorFolder(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return "Direct"
+	}
+	h := strings.ToLower(u.Hostname())
+	switch {
+	case strings.Contains(h, "youtube.com") || strings.Contains(h, "youtu.be"):
+		return "YouTube"
+	case strings.Contains(h, "tiktok.com"):
+		return "TikTok"
+	case strings.Contains(h, "facebook.com") || strings.Contains(h, "fb.watch") || strings.Contains(h, "fb.com") || strings.Contains(h, "fbcdn.net"):
+		return "Facebook"
+	case strings.Contains(h, "instagram.com") || strings.Contains(h, "cdninstagram.com"):
+		return "Instagram"
+	case strings.Contains(h, "twitter.com") || strings.Contains(h, "x.com") || strings.Contains(h, "twimg.com"):
+		return "X"
+	case strings.Contains(h, "threads.net"):
+		return "Threads"
+	case strings.Contains(h, "pinterest.com") || strings.Contains(h, "pinimg.com"):
+		return "Pinterest"
+	case strings.Contains(h, "reddit.com") || strings.Contains(h, "redd.it"):
+		return "Reddit"
+	default:
+		return "Direct"
+	}
+}
+
+func sanitizeDownloadFilename(name string) string {
+	name = strings.TrimSpace(filepath.Base(name))
+	name = strings.Map(func(r rune) rune {
+		if r < 32 || strings.ContainsRune(`\/:*?"<>|`, r) {
+			return '_'
+		}
+		return r
+	}, name)
+	name = strings.Trim(name, ". _")
+	if len(name) > 120 {
+		ext := filepath.Ext(name)
+		base := strings.TrimSuffix(name, ext)
+		if len(base) > 100 {
+			base = base[:100]
+		}
+		name = base + ext
+	}
+	return name
+}
+
+// tryDownloadDirectImageURL streams direct image URLs (Content-Type: image/*) cleanly into stagingDir.
+func tryDownloadDirectImageURL(ctx context.Context, rawURL, stagingDir string, job *DownloadJob) (string, []string, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", nil, errors.New("invalid image URL")
+	}
+	client := &http.Client{
+		Timeout: 30 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 8 {
+				return errors.New("too many redirects")
+			}
+			return validatePublicDownloadHost(req.Context(), req.URL.String())
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", nil, err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+	req.Header.Set("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	ctype := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
+	if !strings.HasPrefix(ctype, "image/") {
+		return "", nil, fmt.Errorf("not an image content-type: %s", ctype)
+	}
+
+	ext := ""
+	switch {
+	case strings.Contains(ctype, "jpeg") || strings.Contains(ctype, "jpg"):
+		ext = ".jpg"
+	case strings.Contains(ctype, "png"):
+		ext = ".png"
+	case strings.Contains(ctype, "webp"):
+		ext = ".webp"
+	case strings.Contains(ctype, "gif"):
+		ext = ".gif"
+	case strings.Contains(ctype, "avif"):
+		ext = ".avif"
+	case strings.Contains(ctype, "heic") || strings.Contains(ctype, "heif"):
+		ext = ".heic"
+	case strings.Contains(ctype, "bmp"):
+		ext = ".bmp"
+	case strings.Contains(ctype, "svg"):
+		ext = ".svg"
+	default:
+		if uExt := strings.ToLower(filepath.Ext(u.Path)); uExt != "" && len(uExt) <= 6 {
+			ext = uExt
+		} else {
+			ext = ".jpg"
+		}
+	}
+
+	baseName := sanitizeDownloadFilename(filepath.Base(u.Path))
+	if baseName == "" || baseName == "/" || baseName == "." {
+		baseName = fmt.Sprintf("image_%s%s", job.ID, ext)
+	} else {
+		curExt := strings.ToLower(filepath.Ext(baseName))
+		if classifyMediaDownloadFolder(baseName) != "Images" || curExt == "" {
+			baseName = strings.TrimSuffix(baseName, curExt) + ext
+		}
+	}
+	if err := os.MkdirAll(stagingDir, 0755); err != nil {
+		return "", nil, err
+	}
+	outPath := filepath.Join(stagingDir, baseName)
+	f, err := os.Create(outPath)
+	if err != nil {
+		return "", nil, err
+	}
+	const maxDirectImageBytes = 100 * 1024 * 1024
+	written, cpErr := io.Copy(f, io.LimitReader(resp.Body, maxDirectImageBytes+1))
+	clErr := f.Close()
+	if cpErr != nil || clErr != nil || written == 0 || written > maxDirectImageBytes {
+		_ = os.Remove(outPath)
+		return "", nil, errors.New("direct image download failed or exceeded 100MB limit")
+	}
+
+	dlMu.Lock()
+	job.Progress = 100
+	job.Speed = ""
+	job.ETA = "00:00"
+	job.OutputBytes = written
+	job.OutputBytesMeasured = true
+	dlMu.Unlock()
+
+	return outPath, []string{outPath}, nil
+}
+
+func moveFileSafe(src, dst string, overwrite bool) (string, error) {
+	if filepath.Clean(src) == filepath.Clean(dst) {
+		return dst, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+		return src, err
+	}
+	finalDst := dst
+	if !overwrite {
+		if _, err := os.Stat(finalDst); err == nil {
+			ext := filepath.Ext(dst)
+			base := strings.TrimSuffix(dst, ext)
+			for i := 2; i <= 999; i++ {
+				cand := fmt.Sprintf("%s (%d)%s", base, i, ext)
+				if _, sErr := os.Stat(cand); os.IsNotExist(sErr) {
+					finalDst = cand
+					break
+				}
+			}
+		}
+	} else {
+		_ = os.Remove(finalDst)
+	}
+	if err := os.Rename(src, finalDst); err == nil {
+		return finalDst, nil
+	}
+	// Cross-filesystem fallback
+	in, err := os.Open(src)
+	if err != nil {
+		return src, err
+	}
+	out, err := os.Create(finalDst)
+	if err != nil {
+		in.Close()
+		return src, err
+	}
+	_, cpErr := io.Copy(out, in)
+	in.Close()
+	clErr := out.Close()
+	if cpErr != nil || clErr != nil {
+		_ = os.Remove(finalDst)
+		return src, fmt.Errorf("move copy failed: %v", cpErr)
+	}
+	_ = os.Remove(src)
+	return finalDst, nil
+}
+
+// classifyAndOrganizeDownloadOutputs moves completed download artifacts into the configured folder structure
+// (default "media_type": <outDir>/Videos/, <outDir>/Images/, <outDir>/Audio/, <outDir>/Files/) via atomic os.Rename.
+func classifyAndOrganizeDownloadOutputs(outDir, rawStructure, existingPolicy, rawURL string, paths []string) (string, []string) {
+	structure := normalizeDownloadOutputStructure(rawStructure)
+	overwrite := strings.EqualFold(strings.TrimSpace(existingPolicy), "overwrite")
+	cleanOut := filepath.Clean(outDir)
+	today := time.Now().Format("2006-01-02")
+
+	var finalPaths []string
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		st, err := os.Stat(p)
+		if err != nil || st.IsDir() {
+			continue
+		}
+
+		mediaFolder := classifyMediaDownloadFolder(p)
+		parentName := filepath.Base(filepath.Dir(p))
+		extractorName := ""
+		// Preserve yt-dlp's real %(extractor_key)s folder when staged under .tmp-<id>/<Extractor>/
+		if parentName != "" && parentName != "." && !strings.HasPrefix(parentName, ".tmp-") &&
+			filepath.Clean(filepath.Dir(p)) != cleanOut &&
+			parentName != "Videos" && parentName != "Images" && parentName != "Audio" && parentName != "Files" {
+			extractorName = parentName
+		}
+		if extractorName == "" {
+			extractorName = inferDownloadExtractorFolder(rawURL)
+		}
+
+		inTmpDir := strings.Contains(filepath.ToSlash(p), "/.tmp-")
+		var destDir string
+		switch structure {
+		case "media_type":
+			destDir = filepath.Join(cleanOut, mediaFolder)
+		case "media_type_extractor":
+			destDir = filepath.Join(cleanOut, mediaFolder, extractorName)
+		case "media_type_date":
+			destDir = filepath.Join(cleanOut, mediaFolder, today)
+		case "extractor":
+			if !inTmpDir {
+				finalPaths = append(finalPaths, p)
+				continue
+			}
+			destDir = filepath.Join(cleanOut, extractorName)
+		case "date":
+			if !inTmpDir {
+				finalPaths = append(finalPaths, p)
+				continue
+			}
+			destDir = filepath.Join(cleanOut, today)
+		case "extractor_date":
+			if !inTmpDir {
+				finalPaths = append(finalPaths, p)
+				continue
+			}
+			destDir = filepath.Join(cleanOut, extractorName, today)
+		case "flat":
+			destDir = cleanOut
+		default:
+			destDir = filepath.Join(cleanOut, mediaFolder)
+		}
+
+		destPath := filepath.Join(destDir, filepath.Base(p))
+		moved, mErr := moveFileSafe(p, destPath, overwrite)
+		if mErr != nil {
+			finalPaths = append(finalPaths, p)
+		} else {
+			finalPaths = append(finalPaths, moved)
+		}
+	}
+
+	mainOut := ""
+	if len(finalPaths) > 0 {
+		mainOut = finalPaths[0]
+	}
+	return mainOut, finalPaths
 }
 
 func fmtBytesHuman(b int64) string {
@@ -2361,6 +2720,7 @@ func handleDownloadConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.DownloadSettings != nil {
 			s := *body.DownloadSettings
+			s.OutputStructure = normalizeDownloadOutputStructure(s.OutputStructure)
 			if strings.Contains(s.FilenameTemplate, "..") {
 				s.FilenameTemplate = strings.ReplaceAll(s.FilenameTemplate, "..", "")
 			}
