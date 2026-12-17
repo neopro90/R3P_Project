@@ -2573,7 +2573,7 @@ func r3pTelegramPollerLoop() {
 					JobStatus: "REPLIED",
 				})
 				_ = sendR3pTelegramMsg(chatStr, fmt.Sprintf(
-					"🤖 R3P Mini Lab & Root AI Bot sẵn sàng!\nChat ID của bạn: %s\n• Gửi URL (1 hoặc nhiều link) -> Tự động tải về /mnt/sda1 qua yt-dlp.\n• Gửi ảnh hoặc tệp tài liệu -> Gemini tự gắn thẻ, tóm tắt & lưu vào /mnt/sda1/Share/Inbox.\n• Gửi `/sum <url>` -> Tóm tắt bài viết & lưu ghi chú Markdown vào /mnt/sda1/Share/Notes.\n• Gửi câu hỏi bất kỳ hoặc `!<lệnh>` -> Trợ lý AI Root R3P (tự dự phòng sang DeepSeek khi Gemini hết quota).",
+					"🤖 R3P Mini Lab & Root AI Bot sẵn sàng!\nChat ID của bạn: %s\n• Gửi URL (Video/TikTok Photo/Facebook Photo/Ảnh trực tiếp) -> Tự tải & phân loại vào /mnt/sda1/Share/Downloads/{Videos,Images}.\n• Gửi ảnh kèm yêu cầu sửa (vd: \"xóa nền\", \"làm nét\", \"/edit ...\") -> 🍌 Nano Banana AI sửa & gửi trả ảnh ngay!\n• Gửi `/draw <mô tả>` (hoặc `/ve`) -> Tạo ảnh AI mới; `/edit <mô tả>` (hoặc `/sua`) -> Sửa tấm ảnh mới nhất.\n• Gửi ảnh/tài liệu không kèm lệnh sửa -> Tự lưu & gắn thẻ vào /mnt/sda1/Share/Inbox.\n• Gửi `/sum <url>` -> Tóm tắt bài viết & lưu Markdown vào /mnt/sda1/Share/Notes.\n• Gửi câu hỏi bất kỳ hoặc `!<lệnh>` -> Trợ lý AI Root (Gemini chính + DeepSeek dự phòng).",
 					chatStr,
 				))
 				continue
@@ -2627,8 +2627,10 @@ func r3pTelegramPollerLoop() {
 						defer func() { <-dlTgAISem }()
 						sendR3pTelegramChatAction(cid, "typing")
 						reply := processTelegramIncomingAttachment(botTok, cid, fid, fname, mime, capText, photo)
-						_ = sendR3pTelegramMsg(cid, reply)
-						updateTelegramRouteLogEntry(lid, "REPLIED", "Đã lưu & lập chỉ mục tệp đính kèm", 0)
+						if strings.TrimSpace(reply) != "" {
+							_ = sendR3pTelegramMsg(cid, reply)
+						}
+						updateTelegramRouteLogEntry(lid, "REPLIED", "Đã xử lý tệp đính kèm", 0)
 					}(logID, tok, chatStr, fileID, fileName, mimeType, strings.TrimSpace(msg.Caption), isPhoto)
 				default:
 					_ = sendR3pTelegramMsg(chatStr, "⏳ Bot đang bận xử lý tệp trước, bạn gửi lại sau ít giây nhé.")
@@ -2636,8 +2638,54 @@ func r3pTelegramPollerLoop() {
 				continue
 			}
 
-			// Quick web article summarizer: /sum <url> or /tomtat <url>
+			// Quick AI Image Generate (/draw, /ve) & Edit latest photo (/edit, /sua) via Nano Banana
 			lowerTrim := strings.ToLower(strings.TrimSpace(text))
+			if strings.HasPrefix(lowerTrim, "/draw ") || strings.HasPrefix(lowerTrim, "/ve ") ||
+				strings.HasPrefix(lowerTrim, "/edit ") || strings.HasPrefix(lowerTrim, "/sua ") {
+				isEditCmd := strings.HasPrefix(lowerTrim, "/edit ") || strings.HasPrefix(lowerTrim, "/sua ")
+				promptText := strings.TrimSpace(text[strings.IndexByte(text, ' ')+1:])
+				logID := fmt.Sprintf("img_%d_%d", upd.UpdateID, time.Now().UnixNano()%10000)
+				appendTelegramRouteLog(TelegramRouteLogEntry{
+					ID:        logID,
+					UpdateID:  upd.UpdateID,
+					ChatID:    chatStr,
+					URL:       truncateLogText(promptText, 120),
+					Decision:  "AI_IMAGE",
+					Reason:    "Nano Banana AI sửa/tạo ảnh -> /mnt/sda1/Share/Downloads/Images/AI_Edited",
+					JobStatus: "PROCESSING",
+				})
+				select {
+				case dlTgAISem <- struct{}{}:
+					go func(lid, cid, pr string, editMode bool) {
+						defer func() { <-dlTgAISem }()
+						cfg := loadAIConfig()
+						actionWord := "tạo ảnh"
+						var inputs []string
+						if editMode {
+							actionWord = "chỉnh sửa ảnh gần nhất"
+							inputs = []string{"latest"}
+						}
+						_ = sendR3pTelegramMsg(cid, fmt.Sprintf("🍌 Đang %s bằng %s...", actionWord, formatImageModelLabel(cfg.ImageModel)))
+						sendR3pTelegramChatAction(cid, "upload_photo")
+						res, iErr := editOrGenerateImageAndSave(pr, inputs, "")
+						if iErr != nil {
+							_ = sendR3pTelegramMsg(cid, "❌ Lỗi xử lý ảnh AI: "+iErr.Error())
+							updateTelegramRouteLogEntry(lid, "ERROR", iErr.Error(), 0)
+							return
+						}
+						tgCap := fmt.Sprintf("%s\n✨ %s\n💾 /mnt/sda1/%s (%s)", res.ModelLabel, pr, res.RelPath, fmtBytesHuman(res.SizeBytes))
+						if _, sErr := sendTelegramSingleFile(cid, res.SavedPath, "photo", tgCap, false, 0); sErr != nil {
+							_ = sendR3pTelegramMsg(cid, fmt.Sprintf("✅ Đã lưu tại `/mnt/sda1/%s`, lỗi gửi Telegram: %v", res.RelPath, sErr))
+						}
+						updateTelegramRouteLogEntry(lid, "REPLIED", "Đã tạo/sửa ảnh & gửi Telegram", 0)
+					}(logID, chatStr, promptText, isEditCmd)
+				default:
+					_ = sendR3pTelegramMsg(chatStr, "⏳ AI đang xử lý ảnh khác, bạn thử lại sau ít giây nhé.")
+				}
+				continue
+			}
+
+			// Quick web article summarizer: /sum <url> or /tomtat <url>
 			if strings.HasPrefix(lowerTrim, "/sum ") || strings.HasPrefix(lowerTrim, "/tomtat ") {
 				targetURL := strings.TrimSpace(text[strings.IndexByte(text, ' ')+1:])
 				logID := fmt.Sprintf("sum_%d_%d", upd.UpdateID, time.Now().UnixNano()%10000)

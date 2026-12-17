@@ -2204,6 +2204,7 @@ func main() {
 	mux.HandleFunc("/api/v1/ai/storage-index", cors(handleAIStorageIndex, "GET"))
 	mux.HandleFunc("/api/v1/ai/media-tags", cors(handleAIMediaTags, "GET"))
 	mux.HandleFunc("/api/v1/ai/summarize-url", cors(handleAISummarizeURL, "POST"))
+	mux.HandleFunc("/api/v1/ai/image-edit", cors(handleAIImageEdit, "POST"))
 	mux.HandleFunc("/api/v1/adblock/streams", cors(handleAdblockStreams, "GET", "POST", "DELETE"))
 	mux.HandleFunc("/api/v1/explorer/list", cors(handleExplorerList, "GET"))
 	mux.HandleFunc("/api/v1/explorer/read", cors(handleExplorerRead, "GET"))

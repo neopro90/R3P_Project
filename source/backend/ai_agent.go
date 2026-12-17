@@ -135,6 +135,7 @@ type AIConfig struct {
 	APIKeyConfigured     bool   `json:"api_key_configured"`
 	BaseURL              string `json:"base_url"`
 	Model                string `json:"model"`
+	ImageModel           string `json:"image_model"`
 	FallbackEnabled      bool   `json:"fallback_enabled"`
 	FallbackProvider     string `json:"fallback_provider"`
 	FallbackAPIKey       string `json:"fallback_api_key"`
@@ -524,6 +525,7 @@ func loadAIConfig() AIConfig {
 		APIKey:            "",
 		BaseURL:           "https://generativelanguage.googleapis.com/v1beta/openai",
 		Model:             "gemini-3.1-flash-lite",
+		ImageModel:        defaultGeminiImageModel,
 		FallbackEnabled:   false,
 		FallbackProvider:  "deepseek",
 		FallbackAPIKey:    "",
@@ -541,6 +543,9 @@ func loadAIConfig() AIConfig {
 	}
 	if strings.TrimSpace(def.Model) == "" {
 		def.Model = defaultModelForProvider(def.Provider)
+	}
+	if strings.TrimSpace(def.ImageModel) == "" {
+		def.ImageModel = defaultGeminiImageModel
 	}
 	if strings.TrimSpace(def.FallbackProvider) == "" {
 		def.FallbackProvider = "deepseek"
@@ -1151,6 +1156,10 @@ func buildSystemArchitecturePromptForQuery(extra, userQuery string) string {
    - Tìm ảnh/tài liệu đã gắn thẻ thông minh bằng AI: <media_tag_search query="hóa đơn" limit="10" />
    - Tóm tắt bài viết web và lưu Markdown về /mnt/sda1/Share/Notes: <summarize_url url="https://..." />
    - Quét tệp trùng lặp (chỉ đọc, KHÔNG tự xóa) & top thư mục nặng nhất: <storage_duplicates path="/mnt/sda1" min_kb="10" /> | <storage_top_dirs limit="10" />
+   - Chỉnh sửa & Tạo ảnh AI (Nano Banana — lưu vào /mnt/sda1/Share/Downloads/Images/AI_Edited & tự gửi lại Telegram):
+     <image_edit path="/mnt/sda1/... (hoặc latest)" prompt="mô tả chỉnh sửa chi tiết" aspect="1:1|16:9|9:16|4:3|3:4" />
+     <image_generate prompt="mô tả ảnh cần vẽ mới" aspect="1:1" />
+   - Xử lý ảnh cơ bản offline thuần Go (0 tốn API): <image_transform path="/mnt/sda1/..." op="rotate:90|flip:h|resize:1280|compress:80|format:jpg" />
 3. Gửi file/ảnh/video/album/file nén qua Telegram (BẮT BUỘC dùng thay cho curl):
    - Gửi 1 file: <telegram_send path="/mnt/sda1/..." caption="..." />
    - Gửi N ảnh/video ngẫu nhiên hoặc mới nhất từ thư mục (tự gửi album): <telegram_send path="/mnt/sda1/Share/Gallery/Summer" type="image" random="5" />
@@ -1281,6 +1290,9 @@ var (
 	r3pStatusRegex           = regexp.MustCompile(`(?s)<r3p_status(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</r3p_status>)`)
 	r3pSetRegex              = regexp.MustCompile(`(?s)<r3p_set(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</r3p_set>)`)
 	gdriveSetDirectionRegex  = regexp.MustCompile(`(?s)<gdrive_set_direction(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</gdrive_set_direction>)`)
+	imageEditRegex           = regexp.MustCompile(`(?s)<image_edit(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</image_edit>)`)
+	imageGenerateRegex       = regexp.MustCompile(`(?s)<image_generate(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</image_generate>)`)
+	imageTransformRegex      = regexp.MustCompile(`(?s)<image_transform(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</image_transform>)`)
 )
 
 type xmlToolCall struct {
@@ -1338,6 +1350,9 @@ func stripAllAIToolTags(text string) string {
 	cleaned = r3pStatusRegex.ReplaceAllString(cleaned, "")
 	cleaned = r3pSetRegex.ReplaceAllString(cleaned, "")
 	cleaned = gdriveSetDirectionRegex.ReplaceAllString(cleaned, "")
+	cleaned = imageEditRegex.ReplaceAllString(cleaned, "")
+	cleaned = imageGenerateRegex.ReplaceAllString(cleaned, "")
+	cleaned = imageTransformRegex.ReplaceAllString(cleaned, "")
 	return strings.TrimSpace(cleaned)
 }
 
@@ -1803,6 +1818,102 @@ func executeAIToolBlocksForChat(respText string, allowExec bool, telegramChatID 
 		allToolEvents = append(allToolEvents, AIToolAction{Tool: "r3p_set", Command: "r3p_set", Output: out, Success: err == nil})
 		allCmdLogs = append(allCmdLogs, AICmdLog{Command: "r3p_set", Output: out, ExitCode: exitCode, DurationMs: time.Since(t0).Milliseconds()})
 		cmdOutputs = append(cmdOutputs, "[R3P_SET]\n"+out)
+	}
+
+	// 0o. Process <image_edit> blocks (Nano Banana AI image editing; supports 1..4 input paths or "latest")
+	for _, call := range parseXMLToolCalls(imageEditRegex, respText) {
+		rawPath := defaultIfEmpty(call.Attrs["path"], call.Attrs["paths"])
+		prompt := defaultIfEmpty(call.Attrs["prompt"], call.Body)
+		aspect := call.Attrs["aspect"]
+		sendTG := !strings.EqualFold(strings.TrimSpace(call.Attrs["send"]), "false")
+		var inputs []string
+		for _, p := range strings.Split(rawPath, ",") {
+			if tp := strings.TrimSpace(p); tp != "" {
+				inputs = append(inputs, tp)
+			}
+		}
+		t0 := time.Now()
+		if telegramChatID != "" {
+			sendR3pTelegramChatAction(telegramChatID, "upload_photo")
+		}
+		res, err := editOrGenerateImageAndSave(prompt, inputs, aspect)
+		var out string
+		exitCode := 0
+		if err != nil {
+			out = "ERROR: " + err.Error()
+			exitCode = 1
+		} else {
+			out = fmt.Sprintf("OK: Đã chỉnh sửa ảnh bằng %s (%s)\nLưu tại: %s", res.ModelLabel, fmtBytesHuman(res.SizeBytes), res.SavedPath)
+			if res.Caption != "" {
+				out += "\nGhi chú AI: " + res.Caption
+			}
+			if telegramChatID != "" && sendTG {
+				tgCap := fmt.Sprintf("%s\n💾 %s", res.ModelLabel, res.RelPath)
+				if _, sErr := sendTelegramSingleFile(telegramChatID, res.SavedPath, "photo", tgCap, false, 0); sErr == nil {
+					out += "\nĐã gửi ảnh kết quả trực tiếp vào Telegram."
+				} else {
+					out += "\nLưu ý gửi Telegram: " + sErr.Error()
+				}
+			}
+		}
+		allToolEvents = append(allToolEvents, AIToolAction{Tool: "image_edit", Command: "image_edit " + rawPath, Output: out, Success: err == nil})
+		allCmdLogs = append(allCmdLogs, AICmdLog{Command: "image_edit " + rawPath, Output: out, ExitCode: exitCode, DurationMs: time.Since(t0).Milliseconds()})
+		cmdOutputs = append(cmdOutputs, "[IMAGE_EDIT]\n"+out)
+	}
+
+	// 0p. Process <image_generate> blocks (Nano Banana text-to-image generation)
+	for _, call := range parseXMLToolCalls(imageGenerateRegex, respText) {
+		prompt := defaultIfEmpty(call.Attrs["prompt"], call.Body)
+		aspect := call.Attrs["aspect"]
+		sendTG := !strings.EqualFold(strings.TrimSpace(call.Attrs["send"]), "false")
+		t0 := time.Now()
+		if telegramChatID != "" {
+			sendR3pTelegramChatAction(telegramChatID, "upload_photo")
+		}
+		res, err := editOrGenerateImageAndSave(prompt, nil, aspect)
+		var out string
+		exitCode := 0
+		if err != nil {
+			out = "ERROR: " + err.Error()
+			exitCode = 1
+		} else {
+			out = fmt.Sprintf("OK: Đã tạo ảnh mới bằng %s (%s)\nLưu tại: %s", res.ModelLabel, fmtBytesHuman(res.SizeBytes), res.SavedPath)
+			if telegramChatID != "" && sendTG {
+				tgCap := fmt.Sprintf("%s\n💾 %s", res.ModelLabel, res.RelPath)
+				if _, sErr := sendTelegramSingleFile(telegramChatID, res.SavedPath, "photo", tgCap, false, 0); sErr == nil {
+					out += "\nĐã gửi ảnh kết quả trực tiếp vào Telegram."
+				}
+			}
+		}
+		allToolEvents = append(allToolEvents, AIToolAction{Tool: "image_generate", Command: "image_generate", Output: out, Success: err == nil})
+		allCmdLogs = append(allCmdLogs, AICmdLog{Command: "image_generate", Output: out, ExitCode: exitCode, DurationMs: time.Since(t0).Milliseconds()})
+		cmdOutputs = append(cmdOutputs, "[IMAGE_GENERATE]\n"+out)
+	}
+
+	// 0q. Process <image_transform> blocks (100% offline pure-Go rotate/flip/resize/compress)
+	for _, call := range parseXMLToolCalls(imageTransformRegex, respText) {
+		rawPath := defaultIfEmpty(call.Attrs["path"], "latest")
+		op := defaultIfEmpty(call.Attrs["op"], call.Body)
+		sendTG := !strings.EqualFold(strings.TrimSpace(call.Attrs["send"]), "false")
+		t0 := time.Now()
+		res, err := transformImageOfflinePureGo(rawPath, op)
+		var out string
+		exitCode := 0
+		if err != nil {
+			out = "ERROR: " + err.Error()
+			exitCode = 1
+		} else {
+			out = fmt.Sprintf("OK: %s (%s)\nLưu tại: %s", res.Caption, fmtBytesHuman(res.SizeBytes), res.SavedPath)
+			if telegramChatID != "" && sendTG {
+				tgCap := fmt.Sprintf("%s\n💾 %s", res.Caption, res.RelPath)
+				if _, sErr := sendTelegramSingleFile(telegramChatID, res.SavedPath, "photo", tgCap, false, 0); sErr == nil {
+					out += "\nĐã gửi ảnh kết quả trực tiếp vào Telegram."
+				}
+			}
+		}
+		allToolEvents = append(allToolEvents, AIToolAction{Tool: "image_transform", Command: "image_transform " + op, Output: out, Success: err == nil})
+		allCmdLogs = append(allCmdLogs, AICmdLog{Command: "image_transform " + op, Output: out, ExitCode: exitCode, DurationMs: time.Since(t0).Milliseconds()})
+		cmdOutputs = append(cmdOutputs, "[IMAGE_TRANSFORM]\n"+out)
 	}
 
 	// 0d. Process <telegram_send> blocks (single file or directory random/latest batch)
@@ -2837,6 +2948,7 @@ func handleAIConfig(w http.ResponseWriter, r *http.Request) {
 			"api_key_masked":          cfg.APIKeyMasked,
 			"base_url":                cfg.BaseURL,
 			"model":                   cfg.Model,
+			"image_model":             cfg.ImageModel,
 			"fallback_enabled":        cfg.FallbackEnabled,
 			"fallback_provider":       cfg.FallbackProvider,
 			"has_fallback_api_key":    cfg.HasFallbackAPIKey,
@@ -2868,6 +2980,7 @@ func handleAIConfig(w http.ResponseWriter, r *http.Request) {
 			ClearKey          bool   `json:"clear_key"`
 			BaseURL           string `json:"base_url"`
 			Model             string `json:"model"`
+			ImageModel        string `json:"image_model"`
 			FallbackEnabled   *bool  `json:"fallback_enabled"`
 			FallbackProvider  string `json:"fallback_provider"`
 			FallbackAPIKey    string `json:"fallback_api_key"`
@@ -2919,6 +3032,11 @@ func handleAIConfig(w http.ResponseWriter, r *http.Request) {
 			cfg.Model = strings.TrimSpace(body.Model)
 		} else {
 			cfg.Model = defaultModelForProvider(cfg.Provider)
+		}
+		if strings.TrimSpace(body.ImageModel) != "" {
+			cfg.ImageModel = strings.TrimSpace(body.ImageModel)
+		} else if strings.TrimSpace(cfg.ImageModel) == "" {
+			cfg.ImageModel = defaultGeminiImageModel
 		}
 		// Secondary / Backup AI provider (e.g. DeepSeek)
 		if body.FallbackEnabled != nil {
@@ -2976,6 +3094,7 @@ func handleAIConfig(w http.ResponseWriter, r *http.Request) {
 			"api_key_masked":          updated.APIKeyMasked,
 			"base_url":                updated.BaseURL,
 			"model":                   updated.Model,
+			"image_model":             updated.ImageModel,
 			"fallback_enabled":        updated.FallbackEnabled,
 			"fallback_provider":       updated.FallbackProvider,
 			"has_fallback_api_key":    updated.HasFallbackAPIKey,

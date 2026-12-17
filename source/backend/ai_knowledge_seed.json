@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "project_version": "v1.3.0",
-  "content_hash": "f1ea912d9bd7d872",
-  "entry_count": 50,
+  "content_hash": "0f68602202066d1e",
+  "entry_count": 51,
   "entries": [
     {
       "id": "project-overview",
@@ -139,8 +139,8 @@
         "nas",
         "usb"
       ],
-      "summary": "Danh sách 42 endpoint REST API nhóm ai_explorer_nas_usb đăng ký trong source/backend/main.go.",
-      "details": "GET /api/v1/usb/status -> handleUSBStatus\nGET /api/v1/usb/disks -> handleUSBStatus\nPOST /api/v1/usb/mount -> handleUSBMount\nPOST /api/v1/usb/format -> handleUSBFormat\nPOST /api/v1/usb/benchmark -> handleUSBBenchmark\nGET,PUT /api/v1/ai/config -> handleAIConfig\nPOST /api/v1/ai/test -> handleAITestProvider\nPOST,DELETE /api/v1/ai/chat -> handleAIChat\nGET,POST,PUT,DELETE /api/v1/ai/sessions -> handleAISessions\nGET,PUT /api/v1/ai/blueprint -> handleAIBlueprint\nGET,PUT,POST,DELETE /api/v1/ai/quick-commands -> handleAIQuickCommands\nGET /api/v1/ai/knowledge -> handleAIKnowledge\nGET /api/v1/ai/storage-index -> handleAIStorageIndex\nGET /api/v1/ai/media-tags -> handleAIMediaTags\nPOST /api/v1/ai/summarize-url -> handleAISummarizeURL\nGET /api/v1/explorer/list -> handleExplorerList\nGET /api/v1/explorer/read -> handleExplorerRead\nGET /api/v1/explorer/raw -> handleExplorerRaw\nPOST /api/v1/explorer/write -> handleExplorerWrite\nPOST /api/v1/explorer/create -> handleExplorerCreate\nDELETE /api/v1/explorer/delete -> handleExplorerDelete\nGET /api/v1/nas -> handleNASOverview\nPOST /api/v1/nas/mkdir -> handleNASMkdir\nPOST /api/v1/nas/upload -> handleNASUpload\nDELETE /api/v1/nas/file -> handleNASDeleteFile\nGET /api/v1/nas/download -> handleNASDownloadFile\nPOST,PUT,DELETE /api/v1/nas/shares -> handleNASShares\nGET,PUT /api/v1/nas/services -> handleNASServices\nPUT /api/v1/nas/services/samba -> handleNASServices\nPUT /api/v1/nas/services/ftp -> handleNASServices\nGET,POST,DELETE /api/v1/nas/users -> handleNASUsers\nGET,POST,PUT /api/v1/nas/gdrive-sync -> handleGDriveSync\nPOST /api/v1/nas/gdrive-sync/run -> handleGDriveSyncRun\nPOST /api/v1/nas/gdrive-sync/refresh -> handleGDriveSyncRefresh\nPOST /api/v1/nas/gdrive-sync/clear-log -> handleGDriveSyncClearLog\nGET,PUT /api/v1/nas/webdav -> handleNASWebDAVConfig\nGET /api/v1/nas/duplicates -> handleNASDuplicates\nGET,POST /api/v1/usb/standby -> handleUSBStandby\nGET /api/v1/download/files -> handleDownloadFiles\nGET /api/v1/files -> handleFiles\nGET /api/v1/files/download -> handleFiles\nGET /api/v1/files/preview -> handleFiles"
+      "summary": "Danh sách 43 endpoint REST API nhóm ai_explorer_nas_usb đăng ký trong source/backend/main.go.",
+      "details": "GET /api/v1/usb/status -> handleUSBStatus\nGET /api/v1/usb/disks -> handleUSBStatus\nPOST /api/v1/usb/mount -> handleUSBMount\nPOST /api/v1/usb/format -> handleUSBFormat\nPOST /api/v1/usb/benchmark -> handleUSBBenchmark\nGET,PUT /api/v1/ai/config -> handleAIConfig\nPOST /api/v1/ai/test -> handleAITestProvider\nPOST,DELETE /api/v1/ai/chat -> handleAIChat\nGET,POST,PUT,DELETE /api/v1/ai/sessions -> handleAISessions\nGET,PUT /api/v1/ai/blueprint -> handleAIBlueprint\nGET,PUT,POST,DELETE /api/v1/ai/quick-commands -> handleAIQuickCommands\nGET /api/v1/ai/knowledge -> handleAIKnowledge\nGET /api/v1/ai/storage-index -> handleAIStorageIndex\nGET /api/v1/ai/media-tags -> handleAIMediaTags\nPOST /api/v1/ai/summarize-url -> handleAISummarizeURL\nPOST /api/v1/ai/image-edit -> handleAIImageEdit\nGET /api/v1/explorer/list -> handleExplorerList\nGET /api/v1/explorer/read -> handleExplorerRead\nGET /api/v1/explorer/raw -> handleExplorerRaw\nPOST /api/v1/explorer/write -> handleExplorerWrite\nPOST /api/v1/explorer/create -> handleExplorerCreate\nDELETE /api/v1/explorer/delete -> handleExplorerDelete\nGET /api/v1/nas -> handleNASOverview\nPOST /api/v1/nas/mkdir -> handleNASMkdir\nPOST /api/v1/nas/upload -> handleNASUpload\nDELETE /api/v1/nas/file -> handleNASDeleteFile\nGET /api/v1/nas/download -> handleNASDownloadFile\nPOST,PUT,DELETE /api/v1/nas/shares -> handleNASShares\nGET,PUT /api/v1/nas/services -> handleNASServices\nPUT /api/v1/nas/services/samba -> handleNASServices\nPUT /api/v1/nas/services/ftp -> handleNASServices\nGET,POST,DELETE /api/v1/nas/users -> handleNASUsers\nGET,POST,PUT /api/v1/nas/gdrive-sync -> handleGDriveSync\nPOST /api/v1/nas/gdrive-sync/run -> handleGDriveSyncRun\nPOST /api/v1/nas/gdrive-sync/refresh -> handleGDriveSyncRefresh\nPOST /api/v1/nas/gdrive-sync/clear-log -> handleGDriveSyncClearLog\nGET,PUT /api/v1/nas/webdav -> handleNASWebDAVConfig\nGET /api/v1/nas/duplicates -> handleNASDuplicates\nGET,POST /api/v1/usb/standby -> handleUSBStandby\nGET /api/v1/download/files -> handleDownloadFiles\nGET /api/v1/files -> handleFiles\nGET /api/v1/files/download -> handleFiles\nGET /api/v1/files/preview -> handleFiles"
     },
     {
       "id": "api-routes-downloader_telegram_gdrive",
@@ -209,7 +209,24 @@
         "agent"
       ],
       "summary": "Root System AI Agent (Web UI + Telegram): quản lý config/sessions/memory/blueprint trong r3p.db, dựng prompt theo ngữ cảnh, gọi LLM API (Gemini/OpenAI/Anthropic/Ollama), thực thi bộ thẻ XML công cụ root và lọc cảnh báo rác.",
-      "details": "File: source/backend/ai_agent.go (3543 dòng)\nStructs: AIConfig, AIRuntimeStatus, AICmdLog, AIChatMessage, AIToolAction, AIMemoryEntry, AIChatSession, aiTelemetrySnapshot, uciSetDirective, xmlToolCall\nHTTP Handlers: handleAIConfig, handleAITestProvider, handleAIMemory, handleAISessions, handleAIBlueprint, handleAIQuickCommands, handleAIChat\nKey Functions: isLocalAIBaseURL, newAIHTTPClient, validateAIBaseURL, cloneAISessions, getAIRuntimeStatus, recordAIRuntimeCall, maskSecretKey, hasUsablePrimaryAI, hasUsableFallbackAI, hasAnyConfiguredAIProvider, invalidateAITelemetryCache, resetAIMemoryCaches, writeSystemBlueprintToStorage, isOutdatedStockBlueprint, ensureSystemBlueprintFile, isBareURLMessage, filterOutBareURLMessages, loadAIConfig, saveAIConfig, loadAIMemories, loadAIMemoriesLocked, saveAIMemoriesLocked\nPaths/Consts: aiConfigFile=/etc/r3p/ai_config.json; aiSessionsFile=/etc/r3p/ai_sessions.json; aiMemoryFile=/etc/r3p/ai_memory.json; aiQuickCommandsFile=/etc/r3p/quick_commands.json; aiBlueprintFile=/etc/r3p/SYSTEM_BLUEPRINT.md"
+      "details": "File: source/backend/ai_agent.go (3791 dòng)\nStructs: AIConfig, AIRuntimeStatus, AICmdLog, AIChatMessage, AIToolAction, AIMemoryEntry, AIChatSession, aiTelemetrySnapshot, uciSetDirective, xmlToolCall\nHTTP Handlers: handleAIConfig, handleAITestProvider, handleAIMemory, handleAISessions, handleAIBlueprint, handleAIQuickCommands, handleAIChat\nKey Functions: isLocalAIBaseURL, newAIHTTPClient, validateAIBaseURL, cloneAISessions, getAIRuntimeStatus, recordAIRuntimeCall, maskSecretKey, hasUsablePrimaryAI, hasUsableFallbackAI, hasAnyConfiguredAIProvider, invalidateAITelemetryCache, resetAIMemoryCaches, writeSystemBlueprintToStorage, isOutdatedStockBlueprint, ensureSystemBlueprintFile, isBareURLMessage, filterOutBareURLMessages, loadAIConfig, saveAIConfig, loadAIMemories, loadAIMemoriesLocked, saveAIMemoriesLocked\nPaths/Consts: aiConfigFile=/etc/r3p/ai_config.json; aiSessionsFile=/etc/r3p/ai_sessions.json; aiMemoryFile=/etc/r3p/ai_memory.json; aiQuickCommandsFile=/etc/r3p/quick_commands.json; aiBlueprintFile=/etc/r3p/SYSTEM_BLUEPRINT.md"
+    },
+    {
+      "id": "backend-ai_image_edit",
+      "category": "backend_module",
+      "title": "Backend Module: ai_image_edit.go",
+      "path": "source/backend/ai_image_edit.go",
+      "tags": [
+        "backend",
+        "go",
+        "ai_image_edit",
+        "ai_image_edit.go",
+        "ai",
+        "image",
+        "edit"
+      ],
+      "summary": "Module Go ai_image_edit.go trong backend r3p-api (713 dòng).",
+      "details": "File: source/backend/ai_image_edit.go (713 dòng)\nStructs: ImageEditResult\nHTTP Handlers: handleAIImageEdit\nKey Functions: formatImageModelLabel, resolveGeminiImageAPIKey, detectImageMimeType, extFromImageMime, isValidAspectRatio, aiEditedImagesDir, findLatestEditableImage, resolveInputImagePaths, callGeminiImageAPI, editOrGenerateImageAndSave, isImageEditRequestCaption, rotateImage90CW, flipImage, resizeImageBilinear, maxInt1, transformImageOfflinePureGo\nPaths/Consts: root=/mnt/sda1; root=/mnt/sda1; root=/mnt/sda1"
     },
     {
       "id": "backend-ai_knowledge",
@@ -240,8 +257,8 @@
         "ai",
         "multimodal"
       ],
-      "summary": "Module Go ai_multimodal.go trong backend r3p-api (810 dòng).",
-      "details": "File: source/backend/ai_multimodal.go (810 dòng)\nStructs: MediaTagEntry, mediaTagsStore, DuplicateFileGroup, DuplicateScanResult\nHTTP Handlers: handleAIMediaTags, handleAISummarizeURL, handleNASDuplicates\nKey Functions: mediaTagsFilePath, loadMediaTagsLocked, saveMediaTagsLocked, resetMediaTagsCache, upsertMediaTagEntry, searchMediaTagEntries, slugifyVietnamese, callVisionLLMAPI, extractReadableTextFromHTML, summarizeWebURLAndSave, downloadTelegramFileByID, processTelegramIncomingAttachment, hashFileStreamingSHA256, findStorageDuplicates, formatDuplicatesForTool, formatTopStorageDirsForTool\nPaths/Consts: root=/mnt/sda1; root=/mnt/sda1; root=/mnt/sda1"
+      "summary": "Module Go ai_multimodal.go trong backend r3p-api (830 dòng).",
+      "details": "File: source/backend/ai_multimodal.go (830 dòng)\nStructs: MediaTagEntry, mediaTagsStore, DuplicateFileGroup, DuplicateScanResult\nHTTP Handlers: handleAIMediaTags, handleAISummarizeURL, handleNASDuplicates\nKey Functions: mediaTagsFilePath, loadMediaTagsLocked, saveMediaTagsLocked, resetMediaTagsCache, upsertMediaTagEntry, searchMediaTagEntries, slugifyVietnamese, callVisionLLMAPI, extractReadableTextFromHTML, summarizeWebURLAndSave, downloadTelegramFileByID, processTelegramIncomingAttachment, hashFileStreamingSHA256, findStorageDuplicates, formatDuplicatesForTool, formatTopStorageDirsForTool\nPaths/Consts: root=/mnt/sda1; root=/mnt/sda1; root=/mnt/sda1"
     },
     {
       "id": "backend-ai_storage_index",
@@ -274,8 +291,8 @@
         "system",
         "control"
       ],
-      "summary": "Module Go ai_system_control.go trong backend r3p-api (701 dòng).",
-      "details": "File: source/backend/ai_system_control.go (701 dòng)\nKey Functions: gdriveDirectionLabelVI, parseGDriveDirectionInput, parseBoolSetting, formatGDriveLiveStatus, formatDownloaderLiveStatus, formatWebDAVLiveStatus, formatAdBlockLiveStatus, formatSMBLiveStatus, formatMiniLabLiveStatus, formatAILiveStatus, formatSystemCoreLiveStatus, formatR3PSystemStatusForTool, setGDriveSyncDirectionForTool, applyR3PSettingsForTool, buildTargetedLiveR3PContextForQuery, containsAnySubstr"
+      "summary": "Module Go ai_system_control.go trong backend r3p-api (714 dòng).",
+      "details": "File: source/backend/ai_system_control.go (714 dòng)\nKey Functions: gdriveDirectionLabelVI, parseGDriveDirectionInput, parseBoolSetting, formatGDriveLiveStatus, formatDownloaderLiveStatus, formatWebDAVLiveStatus, formatAdBlockLiveStatus, formatSMBLiveStatus, formatMiniLabLiveStatus, formatAILiveStatus, formatSystemCoreLiveStatus, formatR3PSystemStatusForTool, setGDriveSyncDirectionForTool, applyR3PSettingsForTool, buildTargetedLiveR3PContextForQuery, containsAnySubstr"
     },
     {
       "id": "backend-apps_pkg",
@@ -508,7 +525,7 @@
         "main"
       ],
       "summary": "Entrypoint daemon r3p-api: khởi tạo TLS/HTTPS :8443 + HTTP :80 redirect, auth middleware, rate limiter, CORS, toàn bộ HTTP router /api/v1/*, SSE monitor stream, system/memory/network/logs/config/services handlers.",
-      "details": "File: source/backend/main.go (2398 dòng)\nStructs: cpuStat, metricsCacheState, ifaceSnapshot, loadAvg, dhcpLease, wirelessIface, storageFileEntry, spaHandler, gzipResponseWriter\nHTTP Handlers: handleHealth, handleSystem, handleMemory, handleNetwork, handleClients, handleStorage, handleFiles, handleModules, handleServices, handleLogs, handleMonitorStream, handleServiceToggle\nKey Functions: currentRevision, ouiLookup, readFile, readFileLines, parseProcStatAll, computeCPUUsage, computeNetRates, startMetricsSampler, cpuPercentAll, cpuPercentSnapshot, memInfo, availableMemory, parseIOMemSystemRAMKB, readPhysicalRAMKB, parseMemInfoData, parseNetDev, parseNetDevData, counterDelta, interfaceType, interfaceMetadata, netRates, netRatesSnapshot"
+      "details": "File: source/backend/main.go (2399 dòng)\nStructs: cpuStat, metricsCacheState, ifaceSnapshot, loadAvg, dhcpLease, wirelessIface, storageFileEntry, spaHandler, gzipResponseWriter\nHTTP Handlers: handleHealth, handleSystem, handleMemory, handleNetwork, handleClients, handleStorage, handleFiles, handleModules, handleServices, handleLogs, handleMonitorStream, handleServiceToggle\nKey Functions: currentRevision, ouiLookup, readFile, readFileLines, parseProcStatAll, computeCPUUsage, computeNetRates, startMetricsSampler, cpuPercentAll, cpuPercentSnapshot, memInfo, availableMemory, parseIOMemSystemRAMKB, readPhysicalRAMKB, parseMemInfoData, parseNetDev, parseNetDevData, counterDelta, interfaceType, interfaceMetadata, netRates, netRatesSnapshot"
     },
     {
       "id": "backend-network_config",
@@ -571,7 +588,7 @@
         "downloader"
       ],
       "summary": "Trình tải cục bộ R3P (yt-dlp, aria2, HTTP, ảnh MXH) + vòng lặp Telegram long-polling thống nhất (r3pTelegramPollerLoop), hàng đợi tải, lịch tải tự động, quản lý cookies.txt và gửi phản hồi Telegram.",
-      "details": "File: source/backend/r3p_downloader.go (3158 dòng)\nStructs: DownloadPolicySettings, DownloaderConfig, DownloadJob, ScheduledDownload, TelegramRouteLogEntry\nHTTP Handlers: handleDownloadJobs, handleDownloadJobItem, handleDownloadDebug, handleDownloadConfig, handleDownloadTelegramLog, handleDownloadTelegramTest, handleDownloadTelegramCheck, handleDownloadTelegramAnalyze, handleDownloadSchedules, handleDownloadScheduleItem, handleDownloadCookies\nKey Functions: isSda1Mounted, getDefaultDownloadOutputDir, randHex, defaultDownloaderConfig, loadOrMigrateDownloaderConfig, loadJSONWithMigration, initR3pDownloadRuntime, getRouterLanIP, resolveMountAndSubdir, syncR3pDownloaderSettings, shouldWriteTelegramFile, wakeUnifiedTelegramPoller, syncTelegramConfigToDownloader, appendTelegramRouteLog, updateTelegramRouteLogEntry, truncateLogText, saveDownloaderConfig, saveDownloaderQueue, saveDownloaderSchedules, isTerminalDownloadJob, getYtDlpVer, checkTelegramToken\nPaths/Consts: downloaderConfigFile=/etc/r3p/downloader.json; downloaderQueueFile=/etc/r3p/downloader-queue.json; downloaderSchedulesFile=/etc/r3p/downloader-schedules.json; downloaderCookiesFile=/etc/r3p/downloader-cookies.txt; legacyLocalConfigFile=/etc/r3p/local-downloader.json; legacySdaDataDir=/mnt/sda1/download-host/data; tgPath=/etc/r3p/telegram.json; bin=/usr/bin/yt-dlp; bin=/usr/bin/yt-dlp"
+      "details": "File: source/backend/r3p_downloader.go (3527 dòng)\nStructs: DownloadPolicySettings, DownloaderConfig, DownloadJob, ScheduledDownload, TelegramRouteLogEntry\nHTTP Handlers: handleDownloadJobs, handleDownloadJobItem, handleDownloadDebug, handleDownloadConfig, handleDownloadTelegramLog, handleDownloadTelegramTest, handleDownloadTelegramCheck, handleDownloadTelegramAnalyze, handleDownloadSchedules, handleDownloadScheduleItem, handleDownloadCookies\nKey Functions: isSda1Mounted, getDefaultDownloadOutputDir, randHex, defaultDownloaderConfig, loadOrMigrateDownloaderConfig, loadJSONWithMigration, initR3pDownloadRuntime, getRouterLanIP, resolveMountAndSubdir, syncR3pDownloaderSettings, shouldWriteTelegramFile, wakeUnifiedTelegramPoller, syncTelegramConfigToDownloader, appendTelegramRouteLog, updateTelegramRouteLogEntry, truncateLogText, saveDownloaderConfig, saveDownloaderQueue, saveDownloaderSchedules, isTerminalDownloadJob, getYtDlpVer, checkTelegramToken\nPaths/Consts: downloaderConfigFile=/etc/r3p/downloader.json; downloaderQueueFile=/etc/r3p/downloader-queue.json; downloaderSchedulesFile=/etc/r3p/downloader-schedules.json; downloaderCookiesFile=/etc/r3p/downloader-cookies.txt; legacyLocalConfigFile=/etc/r3p/local-downloader.json; legacySdaDataDir=/mnt/sda1/download-host/data; tgPath=/etc/r3p/telegram.json; bin=/usr/bin/yt-dlp; bin=/usr/bin/yt-dlp"
     },
     {
       "id": "backend-release_signature",
@@ -738,7 +755,7 @@
         "service"
       ],
       "summary": "Các file cấu hình mặc định trong image OpenWrt: /etc/init.d/r3p-api, /etc/init.d/r3p-aria2, 99-r3p-setup, 98-r3p-aria2, cấu hình ksmbd/samba4/uhttpd.",
-      "details": "Overlay files:\n- build/files/etc/config/ksmbd (289 bytes)\n- build/files/etc/config/samba4 (315 bytes)\n- build/files/etc/config/uhttpd (37 bytes)\n- build/files/etc/init.d/r3p-api (1823 bytes)\n- build/files/etc/init.d/r3p-aria2 (497 bytes)\n- build/files/etc/r3p/shares.json (3 bytes)\n- build/files/etc/r3p/version.json (824 bytes)\n- build/files/etc/uci-defaults/98-r3p-aria2 (863 bytes)\n- build/files/etc/uci-defaults/99-r3p-setup (4565 bytes)\n\nQuản lý dịch vụ trên router: /etc/init.d/r3p-api restart|status, /etc/init.d/dnsmasq reload, /etc/init.d/firewall reload, wifi reload."
+      "details": "Overlay files:\n- build/files/etc/config/ksmbd (289 bytes)\n- build/files/etc/config/samba4 (315 bytes)\n- build/files/etc/config/uhttpd (37 bytes)\n- build/files/etc/init.d/r3p-api (1823 bytes)\n- build/files/etc/init.d/r3p-aria2 (497 bytes)\n- build/files/etc/r3p/shares.json (3 bytes)\n- build/files/etc/r3p/version.json (789 bytes)\n- build/files/etc/uci-defaults/98-r3p-aria2 (863 bytes)\n- build/files/etc/uci-defaults/99-r3p-setup (4565 bytes)\n\nQuản lý dịch vụ trên router: /etc/init.d/r3p-api restart|status, /etc/init.d/dnsmasq reload, /etc/init.d/firewall reload, wifi reload."
     },
     {
       "id": "build-deploy-scripts",

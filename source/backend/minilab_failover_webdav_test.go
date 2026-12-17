@@ -3,6 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -727,5 +731,114 @@ func TestTikTokPhotoSlideshowDownloader(t *testing.T) {
 	finalMain, finalAll := classifyAndOrganizeDownloadOutputs(outDir, "media_type", "skip", "https://www.tiktok.com/@traveler/photo/123", allP)
 	if len(finalAll) != 2 || filepath.Dir(finalMain) != filepath.Join(outDir, "Images") {
 		t.Fatalf("expected 2 slides inside Images/, got main=%q all=%v", finalMain, finalAll)
+	}
+}
+
+func TestNanoBananaImageEditAndOfflineTransform(t *testing.T) {
+	// 1. Caption intent detection
+	if ok, pr := isImageEditRequestCaption("/edit xóa phông phía sau"); !ok || pr != "xóa phông phía sau" {
+		t.Fatalf("expected /edit prefix match, got ok=%v pr=%q", ok, pr)
+	}
+	if ok, _ := isImageEditRequestCaption("làm nét ảnh này và đổi sang phong cách anime"); !ok {
+		t.Fatalf("expected Vietnamese edit caption to match")
+	}
+	if ok, _ := isImageEditRequestCaption("hóa đơn tiền điện tháng 12"); ok {
+		t.Fatalf("expected plain receipt caption NOT to trigger image edit")
+	}
+
+	// 2. Setup temp BoltDB + temp USB storage + synthetic 40x20 PNG
+	tmp := t.TempDir()
+	if err := initSettingsDBAt(filepath.Join(tmp, "r3p.db")); err != nil {
+		t.Fatalf("initSettingsDBAt failed: %v", err)
+	}
+	defer closeSettingsDB()
+
+	origRoot := aiStorageIndexRoot
+	aiStorageIndexRoot = tmp
+	defer func() {
+		aiStorageIndexRoot = origRoot
+		invalidateStorageIndexCache()
+		mediaTagsMu.Lock()
+		mediaTagsReady = false
+		mediaTagsCache = nil
+		mediaTagsMu.Unlock()
+	}()
+
+	srcDir := filepath.Join(tmp, "Share", "Inbox", "Photos")
+	_ = os.MkdirAll(srcDir, 0755)
+	srcImgPath := filepath.Join(srcDir, "sample.png")
+	srcImg := image.NewRGBA(image.Rect(0, 0, 80, 40))
+	for y := 0; y < 40; y++ {
+		for x := 0; x < 80; x++ {
+			srcImg.Set(x, y, color.RGBA{R: 50, G: 120, B: 220, A: 255})
+		}
+	}
+	var srcBuf bytes.Buffer
+	_ = png.Encode(&srcBuf, srcImg)
+	_ = os.WriteFile(srcImgPath, srcBuf.Bytes(), 0644)
+	invalidateStorageIndexCache()
+
+	// 3. Mock Gemini Image API: first model returns 404 -> automatic cascade to gemini-2.5-flash-image returns PNG
+	outPNG64 := base64.StdEncoding.EncodeToString(srcBuf.Bytes())
+	var sawAPIKeyHeader string
+	calls := 0
+	mockImgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		sawAPIKeyHeader = r.Header.Get("x-goog-api-key")
+		if strings.Contains(r.URL.Path, "gemini-3.1-flash-image") {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"message":"model not found"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"Edited cleanly"},{"inlineData":{"mimeType":"image/png","data":"` + outPNG64 + `"}}]}}],"finishReason":"STOP"}`))
+	}))
+	defer mockImgSrv.Close()
+
+	origImgBase := geminiImageBaseURL
+	geminiImageBaseURL = mockImgSrv.URL
+	defer func() { geminiImageBaseURL = origImgBase }()
+
+	saveAIConfig(AIConfig{
+		Provider:   "gemini",
+		APIKey:     "FAKE_GEMINI_IMG_KEY_777",
+		Model:      "gemini-3.1-flash-lite",
+		ImageModel: "gemini-3.1-flash-image",
+	})
+
+	editRes, err := editOrGenerateImageAndSave("xóa nền đẹp", []string{"latest"}, "1:1")
+	if err != nil {
+		t.Fatalf("editOrGenerateImageAndSave failed: %v", err)
+	}
+	if sawAPIKeyHeader != "FAKE_GEMINI_IMG_KEY_777" {
+		t.Fatalf("expected x-goog-api-key header, got %q", sawAPIKeyHeader)
+	}
+	if calls < 2 || editRes.Model != "gemini-2.5-flash-image" {
+		t.Fatalf("expected cascade fallback to gemini-2.5-flash-image, got calls=%d model=%q", calls, editRes.Model)
+	}
+	if !strings.Contains(editRes.SavedPath, "AI_Edited") {
+		t.Fatalf("expected saved path in AI_Edited/, got %q", editRes.SavedPath)
+	}
+	if _, statErr := os.Stat(filepath.FromSlash(editRes.SavedPath)); statErr != nil {
+		t.Fatalf("saved edited image missing on disk: %v", statErr)
+	}
+
+	// 4. Pure-Go offline transform (rotate:90 swaps 80x40 -> 40x80, then resize max_dim 40 -> 20x40)
+	trRes, trErr := transformImageOfflinePureGo(srcImgPath, "rotate:90,resize:40,format:jpg,compress:80")
+	if trErr != nil {
+		t.Fatalf("transformImageOfflinePureGo failed: %v", trErr)
+	}
+	trFile, _ := os.Open(filepath.FromSlash(trRes.SavedPath))
+	defer trFile.Close()
+	decCfg, decFmt, decErr := image.DecodeConfig(trFile)
+	if decErr != nil || decFmt != "jpeg" || decCfg.Width != 20 || decCfg.Height != 40 {
+		t.Fatalf("unexpected offline transform output: fmt=%q %dx%d err=%v", decFmt, decCfg.Width, decCfg.Height, decErr)
+	}
+
+	// 5. executeAIToolBlocks gates and strips image tools when allowExec=false
+	blocked := `<image_edit path="latest" prompt="test" /><image_generate prompt="cat" /><image_transform path="latest" op="rotate:90" />Done`
+	evts, _, outs, clean := executeAIToolBlocks(blocked, false)
+	if len(evts) != 0 || len(outs) != 0 || clean != "Done" {
+		t.Fatalf("expected image tools blocked when allowExec=false, got evts=%d outs=%d clean=%q", len(evts), len(outs), clean)
 	}
 }

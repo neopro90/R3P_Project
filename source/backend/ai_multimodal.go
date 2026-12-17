@@ -518,6 +518,26 @@ func processTelegramIncomingAttachment(botToken, chatID, fileID, origFileName, m
 	var tags []string
 
 	cfg := loadAIConfig()
+	// If user sent a photo with an image-edit caption (e.g. "xóa nền", "/edit ...", "phong cách anime"),
+	// immediately edit with Nano Banana AI and send the result back to Telegram!
+	if category == "photo" {
+		if wantEdit, editPrompt := isImageEditRequestCaption(caption); wantEdit && editPrompt != "" {
+			invalidateStorageIndexCache()
+			_ = sendR3pTelegramMsg(chatID, fmt.Sprintf("🍌 Đang chỉnh sửa ảnh bằng %s...\nYêu cầu: _%s_", formatImageModelLabel(cfg.ImageModel), editPrompt))
+			sendR3pTelegramChatAction(chatID, "upload_photo")
+			editRes, editErr := editOrGenerateImageAndSave(editPrompt, []string{destPath}, "")
+			if editErr != nil {
+				return fmt.Sprintf("📥 Đã lưu ảnh gốc tại `/mnt/sda1/%s`.\n❌ Lỗi chỉnh sửa ảnh AI: %v",
+					strings.TrimPrefix(filepath.ToSlash(strings.TrimPrefix(destPath, root)), "/"), editErr)
+			}
+			tgCap := fmt.Sprintf("%s\n✨ %s\n💾 /mnt/sda1/%s (%s)", editRes.ModelLabel, editPrompt, editRes.RelPath, fmtBytesHuman(editRes.SizeBytes))
+			if _, sErr := sendTelegramSingleFile(chatID, editRes.SavedPath, "photo", tgCap, false, 0); sErr != nil {
+				return fmt.Sprintf("✅ Đã chỉnh sửa ảnh bằng %s và lưu tại `/mnt/sda1/%s` (%s), nhưng lỗi gửi qua Telegram: %v",
+					editRes.ModelLabel, editRes.RelPath, fmtBytesHuman(editRes.SizeBytes), sErr)
+			}
+			return ""
+		}
+	}
 	if category == "photo" && size <= (6<<20) && hasUsablePrimaryAI(cfg) {
 		if imgBytes, rErr := os.ReadFile(destPath); rErr == nil {
 			visionPrompt := "Hãy nhìn ảnh này và trả lời DUY NHẤT 1 đối tượng JSON (không markdown) gồm: {\"title\":\"tiêu đề ngắn tiếng Việt dưới 40 ký tự\",\"summary\":\"mô tả ngắn gọn nội dung ảnh 1-2 câu tiếng Việt\",\"tags\":[\"tag1\",\"tag2\",\"tag3\",\"tag4\"]}"

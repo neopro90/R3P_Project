@@ -14,6 +14,7 @@ interface AIConfig {
   has_api_key?: boolean
   base_url: string
   model: string
+  image_model: string
   fallback_enabled: boolean
   fallback_provider: string
   fallback_api_key: string
@@ -136,6 +137,7 @@ const config = ref<AIConfig>({
   api_key: '',
   base_url: '',
   model: 'gemini-3.1-flash-lite',
+  image_model: 'gemini-3.1-flash-image',
   fallback_enabled: false,
   fallback_provider: 'deepseek',
   fallback_api_key: '',
@@ -1125,6 +1127,59 @@ onMounted(async () => {
           <p class="text-[11px]" style="color: var(--text-muted)">
             Khi API chính gặp giới hạn quota (HTTP 429), lỗi máy chủ (503) hoặc mất kết nối, R3P tự động chuyển mượt sang API phụ (DeepSeek) mà không gián đoạn cuộc trò chuyện trên Web hay Telegram.
           </p>
+        </div>
+
+        <!-- Nano Banana AI Image Editing & Generation Model -->
+        <div class="rounded-xl border p-3 space-y-2" style="background: var(--bg-surface); border-color: var(--border-subtle)">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs font-bold">🍌 Model Sửa &amp; Tạo Ảnh AI (Google Nano Banana — dùng chung Gemini API Key)</span>
+            <span class="text-[11px]" style="color: var(--text-muted)">
+              Telegram: gửi ảnh + caption sửa, <code>/edit</code> hoặc <code>/draw</code> → lưu vào <code>Downloads/Images/AI_Edited/</code>
+            </span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              v-model="config.image_model"
+              type="text"
+              class="pro-input mono text-xs min-w-[230px] flex-1"
+              placeholder="gemini-3.1-flash-image"
+              aria-label="Model sửa và tạo ảnh AI"
+            />
+            <div class="flex flex-wrap gap-1.5 text-[10.5px]">
+              <button
+                type="button"
+                class="px-2 py-1 rounded cursor-pointer transition-colors"
+                :class="config.image_model === 'gemini-3.1-flash-image' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold' : 'bg-white/5 text-gray-400 hover:text-white'"
+                @click="config.image_model = 'gemini-3.1-flash-image'"
+              >
+                ⭐ Nano Banana 2 (3.1-flash-image)
+              </button>
+              <button
+                type="button"
+                class="px-2 py-1 rounded cursor-pointer transition-colors"
+                :class="config.image_model === 'gemini-2.5-flash-image' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold' : 'bg-white/5 text-gray-400 hover:text-white'"
+                @click="config.image_model = 'gemini-2.5-flash-image'"
+              >
+                Nano Banana (2.5-flash-image)
+              </button>
+              <button
+                type="button"
+                class="px-2 py-1 rounded cursor-pointer transition-colors"
+                :class="config.image_model === 'gemini-3-pro-image' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold' : 'bg-white/5 text-gray-400 hover:text-white'"
+                @click="config.image_model = 'gemini-3-pro-image'"
+              >
+                Nano Banana Pro (3-pro-image)
+              </button>
+              <button
+                type="button"
+                class="px-2 py-1 rounded cursor-pointer transition-colors"
+                :class="config.image_model === 'gemini-nano-banana-3' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold' : 'bg-white/5 text-gray-400 hover:text-white'"
+                @click="config.image_model = 'gemini-nano-banana-3'"
+              >
+                Nano Banana 3
+              </button>
+            </div>
+          </div>
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/5">

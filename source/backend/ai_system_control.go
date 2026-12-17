@@ -212,6 +212,7 @@ func formatAILiveStatus() string {
 	var sb strings.Builder
 	sb.WriteString("## AI Agent & Auto-Failover (r3p.db -> settings/ai_config)\n")
 	fmt.Fprintf(&sb, "- API Chính: provider=%s | model=%s | has_key=%v\n", cfg.Provider, cfg.Model, cfg.HasAPIKey)
+	fmt.Fprintf(&sb, "- Model Sửa/Tạo Ảnh AI: %s\n", formatImageModelLabel(cfg.ImageModel))
 	fmt.Fprintf(&sb, "- API Phụ (Auto-Failover): enabled=%v | provider=%s | model=%s | has_key=%v\n",
 		cfg.FallbackEnabled, cfg.FallbackProvider, cfg.FallbackModel, cfg.HasFallbackAPIKey)
 	fmt.Fprintf(&sb, "- Quyền thực thi: allow_exec=%v | auto_execute=%v | telegram_ai_enabled=%v\n",
@@ -625,6 +626,18 @@ func applyR3PSettingsForTool(body string) (string, error) {
 			saveAIConfig(cfg)
 			aiConfigUpdateMu.Unlock()
 			results = append(results, fmt.Sprintf("OK: ai.fallback_enabled = %v", b))
+
+		case "ai.image_model":
+			if val == "" || len(val) > 80 || strings.ContainsAny(val, " \t\r\n/") {
+				errs = append(errs, "ai.image_model không hợp lệ (vd: gemini-3.1-flash-image, gemini-2.5-flash-image, gemini-3-pro-image)")
+				continue
+			}
+			aiConfigUpdateMu.Lock()
+			cfg := loadAIConfig()
+			cfg.ImageModel = val
+			saveAIConfig(cfg)
+			aiConfigUpdateMu.Unlock()
+			results = append(results, fmt.Sprintf("OK: ai.image_model = %s (%s)", val, formatImageModelLabel(val)))
 
 		default:
 			errs = append(errs, fmt.Sprintf("khóa cấu hình không được hỗ trợ %q (hỗ trợ: gdrive.direction, gdrive.enabled, gdrive.interval_minutes, gdrive.sync_now, downloader.output_structure, downloader.output_directory, downloader.video_quality, webdav.enabled, webdav.read_only, webdav.root_dir, adblock.enabled, adblock.doh_enabled, lab.disable_lan_dhcp, lab.usb_standby_minutes, lab.monitor_enabled, lab.digest_enabled, lab.digest_hour, lab.probe_now, ai.fallback_enabled)", key))
