@@ -1083,6 +1083,9 @@ func buildSystemArchitecturePromptForQuery(extra, userQuery string) string {
 	if wantCodebase {
 		sections = append(sections, "=== TRI THỨC MÃ NGUỒN R3P LIÊN QUAN (r3p.db -> knowledge_base) ===\n"+formatKnowledgeSearchForTool(userQuery, "", 3))
 	}
+	if liveCtx := buildTargetedLiveR3PContextForQuery(userQuery); liveCtx != "" {
+		sections = append(sections, liveCtx)
+	}
 
 	if wantTelemetry {
 		snap := getAITelemetrySnapshot()
@@ -1120,6 +1123,22 @@ func buildSystemArchitecturePromptForQuery(extra, userQuery string) string {
 	}
 
 	toolBlock := `=== THẺ CÔNG CỤ NATIVE & ROOT ===
+0. Đọc & Cập nhật TRỰC TIẾP trạng thái thật trong r3p.db + RAM + Web UI (ĐỒNG BỘ 100%):
+   - Đọc trạng thái live (tự che token/mật khẩu): <r3p_status scope="all|gdrive|downloader|webdav|adblock|smb|lab|ai|system" />
+   - Đổi nhanh Hướng Đồng Bộ Google Drive: <gdrive_set_direction>two_way|download_only|upload_only</gdrive_set_direction>
+   - Thay đổi cài đặt R3P đúng chỗ (1 hoặc nhiều dòng key=value, tự lưu r3p.db & nạp dịch vụ):
+     <r3p_set>
+     gdrive.direction=two_way
+     gdrive.interval_minutes=30
+     gdrive.enabled=true
+     gdrive.sync_now=true
+     downloader.output_structure=media_type
+     webdav.read_only=true
+     adblock.enabled=true
+     lab.disable_lan_dhcp=true
+     lab.usb_standby_minutes=20
+     ai.fallback_enabled=true
+     </r3p_set>
 1. Kho tri thức mã nguồn R3P (bbolt knowledge_base):
    <kb_search query="từ khóa" category="" limit="5" />
 2. Duyệt & tìm kiếm /mnt/sda1 (KHÔNG dùng shuf/sort -R):
@@ -1140,9 +1159,11 @@ func buildSystemArchitecturePromptForQuery(extra, userQuery string) string {
      <uci_set>
      wireless.default_radio0.ssid=TenMoi
      </uci_set>
-   - Nhớ vào r3p.db -> collections/ai_memory: <memory_save>nội dung</memory_save> | Tải URL: <download_url>https://...</download_url>
+   - Nhớ kiến trúc/quy tắc cố định vào r3p.db -> collections/ai_memory (KHÔNG lưu trạng thái động như download_only/two_way): <memory_save>nội dung</memory_save> | Tải URL: <download_url>https://...</download_url>
 
 QUY TẮC BẮT BUỘC:
+- BẮT BUỘC dùng <r3p_status> hoặc dữ liệu LIVE từ r3p.db khi trả lời trạng thái dịch vụ (Google Drive/Cloud, WebDAV, Downloader, AdBlock, SMB, Mini Lab, UBI NAND, AI). TUYỆT ĐỐI KHÔNG tự suy đoán từ Bộ Nhớ cũ hay bịa thông số!
+- Khi thay đổi cấu hình R3P (Cloud sync, Downloader, WebDAV, AdBlock, Mini Lab...), BẮT BUỘC dùng <r3p_set> hoặc <gdrive_set_direction> (KHÔNG sửa file JSON cũ trong /etc/r3p/).
 - KHÔNG BAO GIỜ bịa đặt số lượng file hay báo đã gửi xong khi công cụ chưa trả về OK.
 - Chỉ báo "Đã cập nhật/sửa xong" khi kết quả thực thi không có Errors và giá trị verified/đầu ra khớp đúng yêu cầu.
 - TUYỆT ĐỐI KHÔNG chèn cảnh báo hay thông báo rác ngoài cuộc trò chuyện (không nhắc trạng thái Wi-Fi/radio, AdBlock, RAM, dung lượng ổ đĩa hay cảnh báo hệ thống nếu người dùng không hỏi).`
@@ -1253,6 +1274,9 @@ var (
 	summarizeUrlRegex        = regexp.MustCompile(`(?s)<summarize_url(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</summarize_url>)`)
 	storageDuplicatesRegex   = regexp.MustCompile(`(?s)<storage_duplicates(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</storage_duplicates>)`)
 	storageTopDirsRegex      = regexp.MustCompile(`(?s)<storage_top_dirs(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</storage_top_dirs>)`)
+	r3pStatusRegex           = regexp.MustCompile(`(?s)<r3p_status(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</r3p_status>)`)
+	r3pSetRegex              = regexp.MustCompile(`(?s)<r3p_set(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</r3p_set>)`)
+	gdriveSetDirectionRegex  = regexp.MustCompile(`(?s)<gdrive_set_direction(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</gdrive_set_direction>)`)
 )
 
 type xmlToolCall struct {
@@ -1307,6 +1331,9 @@ func stripAllAIToolTags(text string) string {
 	cleaned = summarizeUrlRegex.ReplaceAllString(cleaned, "")
 	cleaned = storageDuplicatesRegex.ReplaceAllString(cleaned, "")
 	cleaned = storageTopDirsRegex.ReplaceAllString(cleaned, "")
+	cleaned = r3pStatusRegex.ReplaceAllString(cleaned, "")
+	cleaned = r3pSetRegex.ReplaceAllString(cleaned, "")
+	cleaned = gdriveSetDirectionRegex.ReplaceAllString(cleaned, "")
 	return strings.TrimSpace(cleaned)
 }
 
@@ -1724,6 +1751,54 @@ func executeAIToolBlocksForChat(respText string, allowExec bool, telegramChatID 
 		allToolEvents = append(allToolEvents, AIToolAction{Tool: "storage_top_dirs", Command: "storage_top_dirs", Output: out, Success: true})
 		allCmdLogs = append(allCmdLogs, AICmdLog{Command: "storage_top_dirs", Output: out, ExitCode: 0, DurationMs: time.Since(t0).Milliseconds()})
 		cmdOutputs = append(cmdOutputs, "[STORAGE_TOP_DIRS]\n"+out)
+	}
+
+	// 0l. Process <r3p_status> blocks (authoritative live state from RAM / r3p.db / OS, secrets redacted)
+	for _, call := range parseXMLToolCalls(r3pStatusRegex, respText) {
+		scope := defaultIfEmpty(call.Attrs["scope"], defaultIfEmpty(call.Attrs["service"], call.Body))
+		if strings.TrimSpace(scope) == "" {
+			scope = "all"
+		}
+		t0 := time.Now()
+		out := formatR3PSystemStatusForTool(scope)
+		allToolEvents = append(allToolEvents, AIToolAction{Tool: "r3p_status", Command: "r3p_status " + scope, Output: out, Success: true})
+		allCmdLogs = append(allCmdLogs, AICmdLog{Command: "r3p_status " + scope, Output: out, ExitCode: 0, DurationMs: time.Since(t0).Milliseconds()})
+		cmdOutputs = append(cmdOutputs, "[R3P_STATUS]\n"+out)
+	}
+
+	// 0m. Process <gdrive_set_direction> blocks (syncs directly to RAM + r3p.db + Web UI)
+	for _, call := range parseXMLToolCalls(gdriveSetDirectionRegex, respText) {
+		dirVal := defaultIfEmpty(call.Attrs["direction"], defaultIfEmpty(call.Attrs["value"], call.Body))
+		t0 := time.Now()
+		out, err := setGDriveSyncDirectionForTool(dirVal)
+		exitCode := 0
+		if err != nil {
+			out = "ERROR: " + err.Error()
+			exitCode = 1
+		}
+		allToolEvents = append(allToolEvents, AIToolAction{Tool: "gdrive_set_direction", Command: "gdrive_set_direction " + dirVal, Output: out, Success: err == nil})
+		allCmdLogs = append(allCmdLogs, AICmdLog{Command: "gdrive_set_direction " + dirVal, Output: out, ExitCode: exitCode, DurationMs: time.Since(t0).Milliseconds()})
+		cmdOutputs = append(cmdOutputs, "[GDRIVE_SET_DIRECTION]\n"+out)
+	}
+
+	// 0n. Process <r3p_set> blocks (allowlisted live mutations to RAM + r3p.db + services)
+	for _, call := range parseXMLToolCalls(r3pSetRegex, respText) {
+		body := strings.TrimSpace(call.Body)
+		if body == "" && call.Attrs["key"] != "" {
+			body = call.Attrs["key"] + "=" + call.Attrs["value"]
+		}
+		t0 := time.Now()
+		out, err := applyR3PSettingsForTool(body)
+		exitCode := 0
+		if err != nil {
+			if out == "" {
+				out = "ERROR: " + err.Error()
+			}
+			exitCode = 1
+		}
+		allToolEvents = append(allToolEvents, AIToolAction{Tool: "r3p_set", Command: "r3p_set", Output: out, Success: err == nil})
+		allCmdLogs = append(allCmdLogs, AICmdLog{Command: "r3p_set", Output: out, ExitCode: exitCode, DurationMs: time.Since(t0).Milliseconds()})
+		cmdOutputs = append(cmdOutputs, "[R3P_SET]\n"+out)
 	}
 
 	// 0d. Process <telegram_send> blocks (single file or directory random/latest batch)

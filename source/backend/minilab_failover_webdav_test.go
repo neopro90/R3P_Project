@@ -560,3 +560,94 @@ func TestDownloadMediaClassificationAndDirectImage(t *testing.T) {
 		t.Fatalf("expected text/html URL to be rejected by tryDownloadDirectImageURL")
 	}
 }
+
+func TestR3PStatusAndSetSystemControlTools(t *testing.T) {
+	tmp := t.TempDir()
+	if err := initSettingsDBAt(filepath.Join(tmp, "r3p.db")); err != nil {
+		t.Fatalf("initSettingsDBAt failed: %v", err)
+	}
+	defer closeSettingsDB()
+
+	// Seed synthetic GDrive state in RAM + BoltDB (with synthetic secret tokens that MUST NEVER leak!)
+	gdriveConfigLock.Lock()
+	origGDrive := currentGDriveCfg
+	currentGDriveCfg = GDriveSyncConfig{
+		Enabled:         true,
+		Direction:       "two_way",
+		IntervalMinutes: 30,
+		FilesSynced:     1730,
+		LastStatus:      "success",
+		LocalDir:        "/mnt/sda1/Share/TestCloud",
+		DriveFolderID:   "folder_test_id_123",
+		AccessToken:     "FAKE_ACCESS_TOKEN_DO_NOT_LEAK",
+		RefreshToken:    "FAKE_REFRESH_TOKEN_DO_NOT_LEAK",
+		ClientSecret:    "FAKE_CLIENT_SECRET_DO_NOT_LEAK",
+	}
+	gdriveConfigLock.Unlock()
+	defer func() {
+		gdriveConfigLock.Lock()
+		currentGDriveCfg = origGDrive
+		gdriveConfigLock.Unlock()
+	}()
+	_ = saveGDriveConfigToFile()
+
+	// 1. <r3p_status scope="gdrive" /> returns real live direction and redacts ALL OAuth secrets
+	statusOut := formatR3PSystemStatusForTool("gdrive")
+	if !strings.Contains(statusOut, "two_way") || !strings.Contains(statusOut, "1730") {
+		t.Fatalf("expected live gdrive status with two_way & 1730, got:\n%s", statusOut)
+	}
+	if strings.Contains(statusOut, "FAKE_ACCESS_TOKEN") || strings.Contains(statusOut, "FAKE_REFRESH_TOKEN") || strings.Contains(statusOut, "FAKE_CLIENT_SECRET") {
+		t.Fatalf("OAuth secret leaked in <r3p_status> output:\n%s", statusOut)
+	}
+
+	// 2. Targeted live context triggers on Cloud query, stays empty on unrelated photo query
+	cloudCtx := buildTargetedLiveR3PContextForQuery(`kiểm tra "Hướng Đồng Bộ" của Cloud`)
+	if !strings.Contains(cloudCtx, "two_way") {
+		t.Fatalf("expected targeted live context for Cloud query, got: %q", cloudCtx)
+	}
+	if unrelated := buildTargetedLiveR3PContextForQuery("gửi cho tôi 3 ảnh đẹp"); unrelated != "" {
+		t.Fatalf("expected empty targeted context for unrelated photo query, got: %q", unrelated)
+	}
+
+	// 3. <gdrive_set_direction> updates RAM + BoltDB and supports Vietnamese aliases
+	msg, err := setGDriveSyncDirectionForTool("download_only")
+	if err != nil || !strings.Contains(msg, "download_only") {
+		t.Fatalf("setGDriveSyncDirectionForTool failed: msg=%q err=%v", msg, err)
+	}
+	var persistedGD GDriveSyncConfig
+	if !settingsDBLoadJSON(bucketSettings, "gdrive_sync", "", &persistedGD) || persistedGD.Direction != "download_only" {
+		t.Fatalf("expected download_only persisted in r3p.db, got %+v", persistedGD)
+	}
+	if _, err := setGDriveSyncDirectionForTool("Hai chiều"); err != nil {
+		t.Fatalf("Vietnamese alias 'Hai chiều' failed: %v", err)
+	}
+	gdriveConfigLock.RLock()
+	dirNow := currentGDriveCfg.Direction
+	gdriveConfigLock.RUnlock()
+	if dirNow != "two_way" {
+		t.Fatalf("expected two_way after Vietnamese alias, got %q", dirNow)
+	}
+
+	// 4. <r3p_set> applies allowlisted settings, rejects secrets & passwordless WebDAV enable
+	okOut, okErr := applyR3PSettingsForTool("gdrive.interval_minutes=60\ndownloader.output_structure=media_type_date\nlab.digest_hour=9\nai.fallback_enabled=true")
+	if okErr != nil || !strings.Contains(okOut, "60 phút") || !strings.Contains(okOut, "media_type_date") {
+		t.Fatalf("applyR3PSettingsForTool valid batch failed: out=%q err=%v", okOut, okErr)
+	}
+	if loadLabMonitorConfig().DigestHour != 9 {
+		t.Fatalf("expected lab digest_hour=9 persisted")
+	}
+	if _, secErr := applyR3PSettingsForTool("webdav.password=123456"); secErr == nil {
+		t.Fatalf("expected secret key webdav.password to be rejected")
+	}
+	saveWebDAVConfig(WebDAVConfig{Enabled: false, ReadOnly: true, Username: "r3p", Password: "", RootDir: "/mnt/sda1/Share"})
+	if _, noPassErr := applyR3PSettingsForTool("webdav.enabled=true"); noPassErr == nil {
+		t.Fatalf("expected webdav.enabled=true without password to be rejected")
+	}
+
+	// 5. executeAIToolBlocks gates and strips all 3 new tools when allowExec=false
+	blocked := `<r3p_status scope="all" /><gdrive_set_direction>download_only</gdrive_set_direction><r3p_set>gdrive.enabled=false</r3p_set>Hi`
+	evts, _, outs, clean := executeAIToolBlocks(blocked, false)
+	if len(evts) != 0 || len(outs) != 0 || clean != "Hi" {
+		t.Fatalf("expected tools blocked & stripped when allowExec=false, got evts=%d outs=%d clean=%q", len(evts), len(outs), clean)
+	}
+}

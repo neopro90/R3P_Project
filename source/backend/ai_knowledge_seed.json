@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "project_version": "v1.3.0",
-  "content_hash": "c2456f87e7156c47",
-  "entry_count": 49,
+  "content_hash": "f1ea912d9bd7d872",
+  "entry_count": 50,
   "entries": [
     {
       "id": "project-overview",
@@ -209,7 +209,7 @@
         "agent"
       ],
       "summary": "Root System AI Agent (Web UI + Telegram): quản lý config/sessions/memory/blueprint trong r3p.db, dựng prompt theo ngữ cảnh, gọi LLM API (Gemini/OpenAI/Anthropic/Ollama), thực thi bộ thẻ XML công cụ root và lọc cảnh báo rác.",
-      "details": "File: source/backend/ai_agent.go (3468 dòng)\nStructs: AIConfig, AIRuntimeStatus, AICmdLog, AIChatMessage, AIToolAction, AIMemoryEntry, AIChatSession, aiTelemetrySnapshot, uciSetDirective, xmlToolCall\nHTTP Handlers: handleAIConfig, handleAITestProvider, handleAIMemory, handleAISessions, handleAIBlueprint, handleAIQuickCommands, handleAIChat\nKey Functions: isLocalAIBaseURL, newAIHTTPClient, validateAIBaseURL, cloneAISessions, getAIRuntimeStatus, recordAIRuntimeCall, maskSecretKey, hasUsablePrimaryAI, hasUsableFallbackAI, hasAnyConfiguredAIProvider, invalidateAITelemetryCache, resetAIMemoryCaches, writeSystemBlueprintToStorage, isOutdatedStockBlueprint, ensureSystemBlueprintFile, isBareURLMessage, filterOutBareURLMessages, loadAIConfig, saveAIConfig, loadAIMemories, loadAIMemoriesLocked, saveAIMemoriesLocked\nPaths/Consts: aiConfigFile=/etc/r3p/ai_config.json; aiSessionsFile=/etc/r3p/ai_sessions.json; aiMemoryFile=/etc/r3p/ai_memory.json; aiQuickCommandsFile=/etc/r3p/quick_commands.json; aiBlueprintFile=/etc/r3p/SYSTEM_BLUEPRINT.md"
+      "details": "File: source/backend/ai_agent.go (3543 dòng)\nStructs: AIConfig, AIRuntimeStatus, AICmdLog, AIChatMessage, AIToolAction, AIMemoryEntry, AIChatSession, aiTelemetrySnapshot, uciSetDirective, xmlToolCall\nHTTP Handlers: handleAIConfig, handleAITestProvider, handleAIMemory, handleAISessions, handleAIBlueprint, handleAIQuickCommands, handleAIChat\nKey Functions: isLocalAIBaseURL, newAIHTTPClient, validateAIBaseURL, cloneAISessions, getAIRuntimeStatus, recordAIRuntimeCall, maskSecretKey, hasUsablePrimaryAI, hasUsableFallbackAI, hasAnyConfiguredAIProvider, invalidateAITelemetryCache, resetAIMemoryCaches, writeSystemBlueprintToStorage, isOutdatedStockBlueprint, ensureSystemBlueprintFile, isBareURLMessage, filterOutBareURLMessages, loadAIConfig, saveAIConfig, loadAIMemories, loadAIMemoriesLocked, saveAIMemoriesLocked\nPaths/Consts: aiConfigFile=/etc/r3p/ai_config.json; aiSessionsFile=/etc/r3p/ai_sessions.json; aiMemoryFile=/etc/r3p/ai_memory.json; aiQuickCommandsFile=/etc/r3p/quick_commands.json; aiBlueprintFile=/etc/r3p/SYSTEM_BLUEPRINT.md"
     },
     {
       "id": "backend-ai_knowledge",
@@ -259,6 +259,23 @@
       ],
       "summary": "Bộ lập chỉ mục động thư mục /mnt/sda1 lưu cache RAM & USB (không mòn NAND), tự phân loại ảnh/video/audio/nén/tài liệu, giải quyết tên thư mục thông minh và cung cấp tool <storage_list>/<storage_search>.",
       "details": "File: source/backend/ai_storage_index.go (998 dòng)\nStructs: StorageDirSummary, StorageFileEntry, StorageIndexSnapshot\nHTTP Handlers: handleAIStorageIndex\nKey Functions: invalidateStorageIndexCache, isIgnoredStorageDirName, isIgnoredStorageFileName, classifyStorageFile, normalizeStorageTypeFilter, matchesStorageType, scanStorageIndex, persistStorageIndexSnapshotAsync, getStorageIndexSnapshot, queryMentionsStorage, formatStorageSummaryForPrompt, resolveStorageTarget, minInt, cryptoRandIntn, shuffleStorageFiles, sortStorageFiles, selectStorageFiles, formatStorageListForTool, formatStorageSearchForTool, defaultIfEmpty\nPaths/Consts: storageIndexDefaultRoot=/mnt/sda1"
+    },
+    {
+      "id": "backend-ai_system_control",
+      "category": "backend_module",
+      "title": "Backend Module: ai_system_control.go",
+      "path": "source/backend/ai_system_control.go",
+      "tags": [
+        "backend",
+        "go",
+        "ai_system_control",
+        "ai_system_control.go",
+        "ai",
+        "system",
+        "control"
+      ],
+      "summary": "Module Go ai_system_control.go trong backend r3p-api (701 dòng).",
+      "details": "File: source/backend/ai_system_control.go (701 dòng)\nKey Functions: gdriveDirectionLabelVI, parseGDriveDirectionInput, parseBoolSetting, formatGDriveLiveStatus, formatDownloaderLiveStatus, formatWebDAVLiveStatus, formatAdBlockLiveStatus, formatSMBLiveStatus, formatMiniLabLiveStatus, formatAILiveStatus, formatSystemCoreLiveStatus, formatR3PSystemStatusForTool, setGDriveSyncDirectionForTool, applyR3PSettingsForTool, buildTargetedLiveR3PContextForQuery, containsAnySubstr"
     },
     {
       "id": "backend-apps_pkg",
@@ -721,7 +738,7 @@
         "service"
       ],
       "summary": "Các file cấu hình mặc định trong image OpenWrt: /etc/init.d/r3p-api, /etc/init.d/r3p-aria2, 99-r3p-setup, 98-r3p-aria2, cấu hình ksmbd/samba4/uhttpd.",
-      "details": "Overlay files:\n- build/files/etc/config/ksmbd (289 bytes)\n- build/files/etc/config/samba4 (315 bytes)\n- build/files/etc/config/uhttpd (37 bytes)\n- build/files/etc/init.d/r3p-api (1823 bytes)\n- build/files/etc/init.d/r3p-aria2 (497 bytes)\n- build/files/etc/r3p/shares.json (3 bytes)\n- build/files/etc/r3p/version.json (751 bytes)\n- build/files/etc/uci-defaults/98-r3p-aria2 (863 bytes)\n- build/files/etc/uci-defaults/99-r3p-setup (4565 bytes)\n\nQuản lý dịch vụ trên router: /etc/init.d/r3p-api restart|status, /etc/init.d/dnsmasq reload, /etc/init.d/firewall reload, wifi reload."
+      "details": "Overlay files:\n- build/files/etc/config/ksmbd (289 bytes)\n- build/files/etc/config/samba4 (315 bytes)\n- build/files/etc/config/uhttpd (37 bytes)\n- build/files/etc/init.d/r3p-api (1823 bytes)\n- build/files/etc/init.d/r3p-aria2 (497 bytes)\n- build/files/etc/r3p/shares.json (3 bytes)\n- build/files/etc/r3p/version.json (824 bytes)\n- build/files/etc/uci-defaults/98-r3p-aria2 (863 bytes)\n- build/files/etc/uci-defaults/99-r3p-setup (4565 bytes)\n\nQuản lý dịch vụ trên router: /etc/init.d/r3p-api restart|status, /etc/init.d/dnsmasq reload, /etc/init.d/firewall reload, wifi reload."
     },
     {
       "id": "build-deploy-scripts",
