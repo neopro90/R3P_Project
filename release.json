@@ -1,9 +1,9 @@
 {
-    "version": "v1.2.0",
-    "revision": 39,
-    "released_at": "2026-12-16 13:30:00",
+    "version": "v1.3.0",
+    "revision": 40,
+    "released_at": "2026-12-17 09:40:00",
     "repo_url": "https://github.com/neopro90/R3P_Project.git",
     "branch": "main",
-    "commit_sha": "4015defc73c96ac648461b6f63481143a21f4b9e",
-    "changelog": "R3P Knowledge DB + dynamic /mnt/sda1 indexer + native Telegram media/album/archive/split tools; USB /mnt/sda1 accurate percent fix; Glassmorphism, full-width Big Sur, and full-function Liquid Glass themes; modular DashboardView & theme CSS refactor; Auth/NAS/Firewall/UCI integration tests and multi-day soak monitor"
+    "commit_sha": "dda8c4bc06dc9fbdd65c3204153503fe1d2c3f15",
+    "changelog": "Mini Lab Edition & DeepSeek Auto-Failover: Secondary backup AI provider (DeepSeek default) with automatic failover on primary quota/outage + Test Connection; Telegram multimodal inbox auto-tagging & /sum web summarizer saved to /mnt/sda1; pure-Go 2-phase SHA-256 read-only duplicate finder & top-dir tools; zero-dependency RFC 4918 WebDAV server (/dav/) with Basic Auth & HTTP Range video streaming; Mini Lab Uptime Watchdog, UBI NAND health, daily Telegram digest & non-gateway DHCP optimizer"
 }

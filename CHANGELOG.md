@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 > **Historical note (2026-12-15):** releases v1.1.27–v1.1.35 were tagged in Git but were not consistently recorded in this file. Their details may be incomplete; consult `git log` and the release tags. The entries below are not a complete history.
 
+## [v1.3.0] - 2026-12-17 (Revision 40)
+
+### Added
+- **Secondary Backup AI Provider with Auto-Failover (DeepSeek default):** added `fallback_enabled`, `fallback_provider` (`deepseek`), `fallback_base_url` (`https://api.deepseek.com/v1`), `fallback_model` (`deepseek-chat` / `deepseek-reasoner`), masked backup key storage, `POST /api/v1/ai/test` connection tester, and automatic failover from Primary (Gemini) to Secondary whenever primary hits quota (`429`), outage (`503`/`404`), or timeout — redacting both keys from all errors and logs. Updated `AiAssistantView.vue` with a dedicated Backup AI card, DeepSeek model pills, `Test` buttons, and live Failover badge.
+- **Telegram Multimodal Inbox Auto-Tagging & Web Summarizer (`source/backend/ai_multimodal.go`):**
+  - Incoming Telegram photos and documents save directly to `/mnt/sda1/Share/Inbox/{Photos,Docs}` and are indexed into `/mnt/sda1/.r3p-media-tags.json` (zero NAND writes) via Gemini Vision / LLM tagging, searchable with `<media_tag_search>` and `GET /api/v1/ai/media-tags`.
+  - Added `/sum <url>` & `/tomtat <url>` Telegram commands, `<summarize_url>` tool, and `POST /api/v1/ai/summarize-url`: SSRF-safe web fetch + pure-Go HTML text extraction + LLM summary (with DeepSeek failover) saved as clean Markdown notes under `/mnt/sda1/Share/Notes/`.
+  - Expanded Telegram multi-URL batch download queue from 5 to 10 URLs per message.
+- **Pure-Go 2-Phase SHA-256 Read-Only Duplicate Finder & Top-Dir Tools:** added `<storage_duplicates>`, `<storage_top_dirs>`, and `GET /api/v1/nas/duplicates` (Size -> streaming SHA-256 verification, read-only never deletes user files), surfaced in `NasView.vue`.
+- **Zero-Dependency RFC 4918 WebDAV Streaming Server (`/dav/`, `source/backend/webdav_server.go`):** supports `OPTIONS`, `PROPFIND` (Depth 0/1), `GET`/`HEAD` with `http.ServeContent` HTTP Range seeking (`206 Partial Content` for smooth 1080p/4K direct play on VLC/Infuse/nPlayer/Kodi/Windows/macOS without CPU transcoding), optional Read-Write (`PUT`/`MKCOL`/`DELETE`/`MOVE`), constant-time HTTP Basic Auth, strict root jail + symlink-escape & `.r3p-*` internal file blocking, disabled & Read-Only by default until password is set (`GET/PUT /api/v1/nas/webdav` + `WebDavLabPanel.vue` with remote-access status for WireGuard/Cloudflared/Tailscale).
+- **Mini Lab Watchdog, UBI SLC NAND Health & Non-Gateway Optimizer (`source/backend/lab_monitor.go`):**
+  - Read-only UBI SLC NAND health telemetry from `/sys/class/ubi/ubi0/*` (`bad_peb_count`, `max_erase_count`, `total_eraseblocks`, `reserved_for_bad`).
+  - Debounced TCP/HTTP Uptime Watchdog (2 consecutive fails + cooldown before alerting via Telegram, plus recovery alerts) and optional scheduled daily Telegram health digest (`GET/PUT /api/v1/lab/monitor`).
+  - Mini Lab non-gateway diagnostics & 1-click actions (`GET /api/v1/lab/status`, `POST /api/v1/lab/optimize`): detects `dnsmasq` LAN DHCP conflicts while preserving AdBlock DNS Shield, 1-click disable LAN DHCP, USB 3.0 Auto-Standby configuration, live probe-now, and on-demand Telegram digest (`MiniLabMonitorPanel.vue` in `AutomationView.vue`).
+
+### Tests & Live Verification
+- Backend: added `source/backend/minilab_failover_webdav_test.go` covering DeepSeek failover + dual key redaction, USB media tag search, HTML sanitizer, SHA-256 duplicate finder, tool gating, WebDAV auth/Range/traversal/RW controls, UBI sysfs health, and monitor debounce; `go vet ./...` and `go test -count=1 ./...` passed with zero new external Go dependencies (`go.mod` unchanged).
+- Frontend: `npm test` (6 files / 24 tests) and `npm run build` (`vue-tsc -b && vite build`) passed.
+- Knowledge DB: regenerated embedded `ai_knowledge_seed.json` (49 entries, hash `5d5a59938dd57077`).
+- Live deployment on `192.168.1.7`: Ed25519-signed `v1.3.0` (`r3p-api` ~12.37 MB, `VmRSS ~19.1 MB`, `10 FDs`) verified across all 12 new/existing API checks (live UBI NAND: `healthy`, `0` bad PEBs, `13` max erase count; live SHA-256 duplicate scan over 833 files; live TCP probe `192.168.1.1:80 UP 2ms`; SSRF & WebDAV traversal guards verified), plus Playwright visual screenshot audit of `AiAssistantView`, `NasView`, `AutomationView`, and all 17 routes (`0` page errors, `0` 5xx, `0` overflow).
+
 ## [v1.2.0] - 2026-12-16 (Revision 39)
 
 ### Added

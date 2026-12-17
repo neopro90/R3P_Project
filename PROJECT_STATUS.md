@@ -5,27 +5,27 @@
 - **Target Device:** Xiaomi Mi Router 3 Pro (R3P / mir3p)
 - **Base OS:** OpenWrt 25.12.5 (Kernel 6.12.94, Architecture: `mipsle_24kc`)
 - **Bootloader:** unit-dependent; the audited unit had PB-Boot installed. Stock Xiaomi U-Boot and Breed units also exist — verify the bootloader before flashing (see [Readme.md](Readme.md) and the flashing guide).
-- **Current Version:** `v1.2.0` / Rev 39. Feature commits `3bd9d44` (AI Knowledge DB / `/mnt/sda1` Indexer / Telegram Media), `5ab1e5f` (USB `%` fix & 3 UI themes), `526aeb2` (modular Dashboard & theme CSS refactor), `4015def` (Auth/NAS/Firewall/UCI integration tests & soak monitor). `VERSION` and `release.json` are authoritative.
-- **Status:** App/web/agent bundle (`r3p-api` + `/www/*`) built, Ed25519-signed, and verified live on `192.168.1.7` as `v1.2.0`. Multi-day soak testing (`scripts/soak_monitor.py`), optional OpenWrt ImageBuilder firmware image rebuild, and GitHub tag/push remain operator-controlled steps.
+- **Current Version:** `v1.3.0` / Rev 40 (Mini Lab Edition + DeepSeek Auto-Failover). Built on `v1.2.0` (`799f71b`), adding Secondary Backup AI (DeepSeek default auto-failover + connection test), Telegram multimodal inbox auto-tagging & `/sum` web summarizer, pure-Go SHA-256 read-only duplicate finder, zero-dependency RFC 4918 WebDAV streaming server (`/dav/`), and Mini Lab Uptime Watchdog / UBI NAND health / non-gateway optimizer. `VERSION` and `release.json` are authoritative.
+- **Status:** App/web/agent bundle (`r3p-api` + `/www/*`) built, Ed25519-signed, and verified live on `192.168.1.7` as `v1.3.0` (`VmRSS ~19.1 MB`, `10 FDs`, live UBI NAND `0` bad PEBs / `13` max EC). Optional OpenWrt ImageBuilder firmware image rebuild and GitHub push/tag for `v1.3.0` remain operator-controlled steps.
 - **Management Web UI:** `https://192.168.2.1:8443` (HTTP port 80 redirects to HTTPS). Field deployments may use a different LAN subnet.
 - **Management Backend:** Go 1.27.0 modular REST/SSE daemon (`r3p-api`), statically cross-compiled for `linux/mipsle` softfloat.
 - **Default Network:** `192.168.2.1/24` (DHCP pool `192.168.2.100`–`192.168.2.249`)
 - **First-boot credentials:** admin user `root` with initial password `root` (the API refuses this known default from non-private remote addresses until the password is changed from the LAN). The Wi-Fi PSK is randomly generated per device and written only to `/root/r3p-first-boot-credentials.txt` (mode `0600`). There are no default SMB shares, SMB users or guest shares.
 - **Storage:** NAND overlay on `/dev/ubi0_1`; USB storage mounted under `/mnt/sda1`.
 
-## Release Readiness (as of 2026-12-16 — v1.2.0)
+## Release Readiness (as of 2026-12-17 — v1.3.0)
 
 | Area | Status | Notes |
 |---|---|---|
-| Backend/API & AI Agent | Implemented & live verified | Go REST/SSE daemon (`v1.2.0`) with Knowledge DB (`<kb_search>`), RAM/USB `/mnt/sda1` indexer (`<storage_list>`/`<storage_search>`), native Telegram media/album/archive/split tools, clean Telegram replies, and accurate NAS/USB `%` deduplication & rounding. |
-| Frontend & Themes | Complete & modularized | 4 complete selectable interfaces (`Basic`, `Glassmorphism`, `Big Sur` full-width, `Liquid Glass`) in Light & Dark modes. Refactored into `useDashboardData.ts`, 4 dashboard components, and `styles/themes/{glass,bigsur,liquid}.css`. 24 Vitest tests pass; Playwright verified at `2560×1080`, `1920×1080`, `1440×1000`, and `390×844` with zero desktop scroll and zero horizontal overflow. |
-| Automated checks | Passed | `go vet ./...` and `go test -count=1 ./...` (including Auth/CORS, NAS, Firewall dry-run, UCI masking, and AI/Telegram tests) passed; `npm test` 24/24 and `npm run build` passed. |
-| Soak & stability tooling | Baseline verified; multi-day ready | `scripts/soak_monitor.py` verified live on `192.168.1.7` (`RSS ~19.1 MB`, `FDs = 10`, `restarts = 0`, `tgErr = 0`, `USB = active`). Ready for unattended 24h–72h runs. |
-| Firmware images | v1.1.38 on disk (app-level rollout for v1.2.0) | `r3p-api` and `r3p-update-bundle.tar.gz` are rebuilt & Ed25519-signed for `v1.2.0`. Full OpenWrt `.bin` firmware images remain at `v1.1.38` until an ImageBuilder pass is requested. |
-| Release signing | App/bundle signed for v1.2.0 | Ed25519 detached signatures verified for `build/artifacts/r3p-api` and `build/artifacts/r3p-update-bundle.tar.gz`. See [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md). |
-| Hardware acceptance | Live tested on 192.168.1.7 | Signed `v1.2.0` bundle deployed & verified live (`/api/v1/health` reports `v1.2.0`, `/api/v1/nas` reports `/mnt/sda1` `0.18%` first, 9/9 live Telegram Bot chats passed, all 4 UIs screenshot-verified). |
+| Backend/API & AI Agent | Implemented & live verified | Go REST/SSE daemon (`v1.3.0`, zero new deps) with Gemini -> DeepSeek backup auto-failover, Knowledge DB (49 entries), `/mnt/sda1` indexer & multimodal inbox tagger, `/sum` web summarizer, 2-phase SHA-256 read-only duplicate finder, RFC 4918 WebDAV server (`/dav/`), and Mini Lab Watchdog + UBI NAND telemetry. |
+| Frontend & Themes | Complete & modularized | 4 complete selectable interfaces (`Basic`, `Glassmorphism`, `Big Sur` full-width, `Liquid Glass`) in Light & Dark modes, plus new `WebDavLabPanel.vue`, `MiniLabMonitorPanel.vue`, and DeepSeek Backup AI settings UI. 24 Vitest tests pass; Playwright verified across all 17 routes (`0` page errors, `0` 5xx, `0` overflow). |
+| Automated checks | Passed | `go vet ./...` and `go test -count=1 ./...` (including new DeepSeek failover, multimodal/duplicate, WebDAV security/Range, and Mini Lab monitor/UBI tests) passed; `npm test` 24/24 and `npm run build` passed. |
+| Soak & stability tooling | Baseline verified; multi-day ready | `scripts/soak_monitor.py` verified live on `192.168.1.7`; `v1.3.0` daemon holds steady at `VmRSS ~19.1 MB`, `10 FDs`. Ready for unattended 24h–72h runs. |
+| Firmware images | v1.1.38 on disk (app-level rollout for v1.3.0) | `r3p-api` and `r3p-update-bundle.tar.gz` are rebuilt & Ed25519-signed for `v1.3.0`. Full OpenWrt `.bin` firmware images remain at `v1.1.38` until an ImageBuilder pass is requested. |
+| Release signing | App/bundle signed for v1.3.0 | Ed25519 detached signatures verified for `build/artifacts/r3p-api` and `build/artifacts/r3p-update-bundle.tar.gz`. See [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md). |
+| Hardware acceptance | Live tested on 192.168.1.7 | Signed `v1.3.0` bundle deployed & verified live across 12 live API checks (UBI NAND `healthy`, `0` bad PEB, `13` max EC; live SHA-256 duplicate scan; TCP probe `2ms`; SSRF & WebDAV traversal guards) and Playwright screenshot inspection. |
 | Android application | Not started | Out of scope for the current release. |
-| Git publish / tag | Local commits clean (unpushed) | Feature/refactor/test/release commits cleanly separated on local `main`; push/tag intentionally left to operator. |
+| Git publish / tag | v1.2.0 pushed; v1.3.0 clean local commits | `v1.2.0` (`799f71b`) is synced on GitHub; `v1.3.0` feature and signed release commits prepared cleanly on local `main` pending operator push confirmation. |
 
 Task-level status is tracked in [MASTER_CHECKLIST.md](MASTER_CHECKLIST.md); [TASK_REGISTER.md](TASK_REGISTER.md) is a historical execution log with known reconciliation notes.
 

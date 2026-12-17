@@ -108,4 +108,11 @@ This master checklist tracks the completion of all 59 tasks across all 15 phases
 ## Phase 17 — AI Knowledge, Telegram Media & Stability Hardening (v1.2.0)
 - [x] **TASK 065** — Built R3P source Knowledge DB (`scripts/build_knowledge_db.py`, bbolt `knowledge_base`, `<kb_search>`), dynamic RAM/USB `/mnt/sda1` indexer (`<storage_list>`, `<storage_search>`), native Telegram media/album/archive/split tools, and removed unrelated warnings from Telegram replies (verified 9/9 live chats)
 - [x] **TASK 066** — Added backend integration tests (`api_integration_test.go`: Auth/CORS, NAS parsing/rounding, Firewall dry-run validation, UCI masking/allowlist) and multi-day soak watchdog (`scripts/soak_monitor.py`) with live baseline PASS on `192.168.1.7`
-- [x] **TASK 067** — Bumped version to `v1.2.0` (Rev 39), signed app/bundle artifacts with Ed25519, deployed & verified live on `192.168.1.7`, and synced project documentation (multi-day soak run & GitHub tag/push left to operator)
+- [x] **TASK 067** — Bumped version to `v1.2.0` (Rev 39), signed app/bundle artifacts with Ed25519, deployed & verified live on `192.168.1.7`, and published `v1.2.0` (`799f71b`) to GitHub
+
+## Phase 18 — Mini Lab Edition & DeepSeek Auto-Failover (v1.3.0)
+- [x] **TASK 068** — Secondary Backup AI API (`DeepSeek` default) with automatic failover on primary quota/outage, masked key storage, `POST /api/v1/ai/test` tester, and Backup AI settings panel in `AiAssistantView.vue`
+- [x] **TASK 069** — Telegram multimodal inbox auto-tagging (`/mnt/sda1/.r3p-media-tags.json`), `/sum` SSRF-safe web summarizer (`/mnt/sda1/Share/Notes/`), pure-Go 2-phase SHA-256 read-only duplicate finder & top-dir tools, and 10-URL Telegram batch queue
+- [x] **TASK 070** — Zero-dependency RFC 4918 WebDAV server (`/dav/`) with Basic Auth, HTTP Range streaming, Read-Only default & traversal/symlink guards, plus `WebDavLabPanel.vue` in `NasView.vue`
+- [x] **TASK 071** — Mini Lab Uptime Watchdog (debounced Telegram alerts + daily digest), read-only UBI SLC NAND health (`/sys/class/ubi/ubi0/*`), non-gateway LAN DHCP optimizer, and `MiniLabMonitorPanel.vue` in `AutomationView.vue`
+- [x] **TASK 072** — Added `minilab_failover_webdav_test.go`, refreshed Knowledge DB (49 entries), built & Ed25519-signed `v1.3.0` (Rev 40), deployed & verified live on `192.168.1.7` across APIs and Playwright UI screenshots

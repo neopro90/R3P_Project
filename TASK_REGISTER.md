@@ -9,7 +9,7 @@ This register records the execution of every task in the project in strict accor
 > - `releases/v1.0.0-rc1/` contains BOM, manifest, profiles and checksums only; the v1.0.0-rc1 firmware images are under `releases/firmware-bin/`.
 > - The "13 tabs" figure describes the UI at that time; current releases have additional views.
 > - Several PASS entries record manual spot checks without repeatable logs. Treat them as historical claims and re-run the checks before a release.
-> - v1.1.37/v1.1.38/v1.2.0 release evidence (source/artifact commits, tests, UI capture, live hardening, soak baseline and residual risks) is recorded in `PROJECT_STATUS.md`, `BUG_REGISTER.md`, `CHANGELOG.md` and `MASTER_CHECKLIST.md`; this register remains a historical log.
+> - v1.1.37/v1.1.38/v1.2.0/v1.3.0 release evidence (source/artifact commits, tests, UI capture, live hardening, soak baseline and residual risks) is recorded in `PROJECT_STATUS.md`, `BUG_REGISTER.md`, `CHANGELOG.md` and `MASTER_CHECKLIST.md`; this register remains a historical log.
 > - UI interface programme (#1 Basic, #2 Glassmorphism, #3 Big Sur, #4 Liquid Glass) and Phase 16–17 deliverables are tracked in `docs/UI_INTERFACES.md` and `MASTER_CHECKLIST.md`.
 
 ---
