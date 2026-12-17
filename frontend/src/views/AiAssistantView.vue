@@ -57,8 +57,47 @@ interface AIChatMessage {
   content: string
   timestamp: string
   source?: string
+  agent_name?: string
+  provider?: string
+  model?: string
+  used_fallback?: boolean
   commands?: AICmdLog[]
   tool_events?: AIToolAction[]
+}
+
+function formatAgentLabel(provider: string, model: string, isFallback = false): string {
+  const p = (provider || '').trim().toLowerCase()
+  const m = (model || '').trim()
+  const ml = m.toLowerCase()
+  let icon = '🤖'
+  let name = m || p.toUpperCase() || 'R3P Root AI'
+  if (p === 'gemini' || ml.startsWith('gemini')) {
+    icon = '✨'
+    if (ml.startsWith('gemini-3.1-flash-lite')) name = 'Gemini 3.1 Flash Lite'
+    else if (ml.startsWith('gemini-3-flash')) name = 'Gemini 3 Flash'
+    else if (ml.startsWith('gemini-2.5-flash')) name = 'Gemini 2.5 Flash'
+    else if (ml.startsWith('gemini-2.5-pro')) name = 'Gemini 2.5 Pro'
+    else if (ml === 'gemini-flash-latest') name = 'Gemini Flash'
+    else name = m ? `Gemini (${m})` : 'Gemini'
+  } else if (p === 'deepseek' || ml.startsWith('deepseek')) {
+    icon = '🐋'
+    if (ml === 'deepseek-chat' || ml.includes('v3')) name = 'DeepSeek V3'
+    else if (ml === 'deepseek-reasoner' || ml.includes('r1')) name = 'DeepSeek R1'
+    else name = m ? `DeepSeek (${m})` : 'DeepSeek'
+  } else if (p === 'openai' || ml.startsWith('gpt-')) {
+    icon = '🧠'
+    name = ml === 'gpt-4o-mini' ? 'GPT-4o mini' : (ml === 'gpt-4o' ? 'GPT-4o' : (m ? `OpenAI ${m}` : 'OpenAI'))
+  } else if (p === 'anthropic' || ml.startsWith('claude')) {
+    icon = '🟠'
+    name = m ? `Claude (${m})` : 'Claude'
+  } else if (p === 'groq') {
+    icon = '⚡'
+    name = m ? `Groq (${m})` : 'Groq'
+  } else if (p === 'openrouter') {
+    icon = '🌐'
+    name = m ? `OpenRouter (${m})` : 'OpenRouter'
+  }
+  return `${icon} ${name}${isFallback ? ' · Dự phòng' : ''}`
 }
 
 interface AIMemoryEntry {
@@ -666,6 +705,7 @@ async function sendMessage(textToSend?: string) {
       needs_browser_bridge?: boolean
       bridge?: any
       memories?: AIMemoryEntry[]
+      runtime_status?: AIRuntimeStatus
     }>('/ai/chat', {
       method: 'POST',
       body: JSON.stringify({
@@ -677,6 +717,9 @@ async function sendMessage(textToSend?: string) {
 
     if (res.memories) {
       memories.value = res.memories
+    }
+    if (res.runtime_status) {
+      runtimeStatus.value = res.runtime_status
     }
 
     // Handle Browser Bridge fallback when router WAN is disconnected
@@ -832,14 +875,14 @@ onMounted(async () => {
               >
                 {{ config.has_api_key ? t('ai_key_ready') : t('ai_key_missing') }}
               </span>
-              <span class="badge badge-blue text-[9.5px]">MÔ HÌNH: {{ config.model }}</span>
+              <span class="badge badge-blue text-[9.5px]">Agent chính: {{ formatAgentLabel(config.provider, config.model, false) }}</span>
               <span
                 v-if="config.fallback_enabled"
                 class="badge text-[9.5px]"
                 :class="runtimeStatus.used_fallback ? 'badge-orange' : (config.has_fallback_api_key ? 'badge-green' : 'badge-gray')"
-                :title="runtimeStatus.last_failover_reason || 'Tự động chuyển sang API phụ khi API chính hết quota hoặc lỗi'"
+                :title="runtimeStatus.last_failover_reason || 'Tự động chuyển sang Agent phụ khi Agent chính hết quota hoặc lỗi'"
               >
-                {{ runtimeStatus.used_fallback ? `⚡ ĐANG CHẠY PHỤ: ${config.fallback_provider.toUpperCase()}` : `🛡️ PHỤ: ${config.fallback_provider.toUpperCase()} (${config.has_fallback_api_key ? 'SẴN SÀNG' : 'CHƯA CÓ KEY'})` }}
+                {{ runtimeStatus.used_fallback ? `⚡ ĐANG CHẠY: ${formatAgentLabel(config.fallback_provider, config.fallback_model, true)}` : `Agent phụ: ${formatAgentLabel(config.fallback_provider, config.fallback_model, false)} (${config.has_fallback_api_key ? 'Sẵn sàng' : 'Chưa có key'})` }}
                 <template v-if="runtimeStatus.failover_count > 0"> · {{ runtimeStatus.failover_count }}x</template>
               </span>
             </div>
@@ -981,7 +1024,7 @@ onMounted(async () => {
           <div class="flex flex-wrap items-center justify-between gap-2">
             <label class="flex items-center gap-2 text-xs font-bold cursor-pointer select-none">
               <input v-model="config.fallback_enabled" type="checkbox" class="rounded accent-emerald-500" />
-              <span>🛡️ API Phụ Dự Phòng (Auto-Failover — Khuyên dùng DeepSeek khi Gemini hết quota)</span>
+              <span>🛡️ Agent Phụ Dự Phòng — {{ formatAgentLabel(config.fallback_provider, config.fallback_model, false) }} (Auto-Failover khi {{ formatAgentLabel(config.provider, config.model, false) }} hết quota)</span>
             </label>
             <div class="flex items-center gap-2 text-[11px]">
               <span class="badge text-[10px]" :class="config.has_fallback_api_key ? 'badge-green' : 'badge-gray'">
@@ -1380,9 +1423,18 @@ onMounted(async () => {
             :class="msg.role === 'user' ? 'flex flex-col items-end' : 'flex flex-col items-start'"
           >
             <!-- Sender Badge -->
-            <div class="flex items-center gap-1.5 text-[11.5px] text-gray-400 px-1 font-medium">
-              <span class="font-bold uppercase tracking-wider" :class="msg.role === 'user' ? 'text-sky-400' : 'text-emerald-400'">
-                {{ msg.role === 'user' ? 'Quản Trị Viên (User)' : 'Root AI Agent' }}
+            <div class="flex flex-wrap items-center gap-1.5 text-[11.5px] text-gray-400 px-1 font-medium">
+              <span
+                class="font-bold tracking-wider"
+                :class="msg.role === 'user' ? 'text-sky-400 uppercase' : (msg.used_fallback ? 'text-amber-400' : 'text-emerald-400')"
+              >
+                {{ msg.role === 'user' ? 'Quản Trị Viên (User)' : (msg.agent_name || formatAgentLabel(msg.provider || config.provider, msg.model || config.model, !!msg.used_fallback)) }}
+              </span>
+              <span
+                v-if="msg.role !== 'user' && msg.model"
+                class="px-1.5 py-0.2 rounded bg-white/5 border border-white/10 mono text-[10px] text-gray-400"
+              >
+                {{ msg.model }}
               </span>
               <span v-if="msg.source === 'telegram'" class="px-1.5 py-0.2 rounded bg-sky-500/20 text-sky-300 font-bold">
                 📱 TELEGRAM

@@ -168,12 +168,16 @@ type AICmdLog struct {
 }
 
 type AIChatMessage struct {
-	Role       string         `json:"role"`
-	Content    string         `json:"content"`
-	Timestamp  string         `json:"timestamp"`
-	Source     string         `json:"source,omitempty"` // "web" or "telegram"
-	ToolEvents []AIToolAction `json:"tool_events,omitempty"`
-	Commands   []AICmdLog     `json:"commands,omitempty"`
+	Role         string         `json:"role"`
+	Content      string         `json:"content"`
+	Timestamp    string         `json:"timestamp"`
+	Source       string         `json:"source,omitempty"` // "web" or "telegram"
+	AgentName    string         `json:"agent_name,omitempty"`
+	Provider     string         `json:"provider,omitempty"`
+	Model        string         `json:"model,omitempty"`
+	UsedFallback bool           `json:"used_fallback,omitempty"`
+	ToolEvents   []AIToolAction `json:"tool_events,omitempty"`
+	Commands     []AICmdLog     `json:"commands,omitempty"`
 }
 
 type AIToolAction struct {
@@ -2506,13 +2510,112 @@ func callSingleProviderLLM(provider, apiKey, rawBaseURL, rawModel string, messag
 	return "", model, lastErr
 }
 
-func callLLMAPI(cfg AIConfig, messages []map[string]string) (string, error) {
+// formatAIAgentIdentity derives a crisp human-friendly icon + display name from the underlying provider & model,
+// clearly distinguishing Primary vs Backup (Failover) replies on Telegram and Web UI.
+func formatAIAgentIdentity(provider, model string, usedFallback bool) (icon string, displayName string) {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	m := strings.TrimSpace(model)
+	ml := strings.ToLower(m)
+
+	switch {
+	case p == "gemini" || strings.HasPrefix(ml, "gemini"):
+		icon = "✨"
+		switch {
+		case strings.HasPrefix(ml, "gemini-3.1-flash-lite"):
+			displayName = "Gemini 3.1 Flash Lite"
+		case strings.HasPrefix(ml, "gemini-3-flash"):
+			displayName = "Gemini 3 Flash"
+		case strings.HasPrefix(ml, "gemini-2.5-flash"):
+			displayName = "Gemini 2.5 Flash"
+		case strings.HasPrefix(ml, "gemini-2.5-pro"):
+			displayName = "Gemini 2.5 Pro"
+		case ml == "gemini-flash-latest":
+			displayName = "Gemini Flash"
+		case m != "":
+			displayName = "Gemini (" + m + ")"
+		default:
+			displayName = "Gemini"
+		}
+	case p == "deepseek" || strings.HasPrefix(ml, "deepseek"):
+		icon = "🐋"
+		switch {
+		case ml == "deepseek-chat" || strings.Contains(ml, "v3"):
+			displayName = "DeepSeek V3"
+		case ml == "deepseek-reasoner" || strings.Contains(ml, "r1"):
+			displayName = "DeepSeek R1"
+		case m != "":
+			displayName = "DeepSeek (" + m + ")"
+		default:
+			displayName = "DeepSeek"
+		}
+	case p == "openai" || strings.HasPrefix(ml, "gpt-") || strings.HasPrefix(ml, "o1") || strings.HasPrefix(ml, "o3"):
+		icon = "🧠"
+		switch ml {
+		case "gpt-4o-mini":
+			displayName = "GPT-4o mini"
+		case "gpt-4o":
+			displayName = "GPT-4o"
+		default:
+			if m != "" {
+				displayName = "OpenAI " + m
+			} else {
+				displayName = "OpenAI"
+			}
+		}
+	case p == "anthropic" || strings.HasPrefix(ml, "claude"):
+		icon = "🟠"
+		if m != "" {
+			displayName = "Claude (" + m + ")"
+		} else {
+			displayName = "Claude"
+		}
+	case p == "groq":
+		icon = "⚡"
+		if m != "" {
+			displayName = "Groq (" + m + ")"
+		} else {
+			displayName = "Groq"
+		}
+	case p == "openrouter":
+		icon = "🌐"
+		if m != "" {
+			displayName = "OpenRouter (" + m + ")"
+		} else {
+			displayName = "OpenRouter"
+		}
+	default:
+		icon = "🤖"
+		if m != "" {
+			displayName = m
+		} else if p != "" {
+			displayName = strings.ToUpper(p)
+		} else {
+			displayName = "R3P Root AI"
+		}
+	}
+
+	if usedFallback {
+		displayName += " · Dự phòng"
+	}
+	return icon, displayName
+}
+
+func formatTelegramAgentHeader(provider, model string, usedFallback bool) string {
+	icon, name := formatAIAgentIdentity(provider, model, usedFallback)
+	return fmt.Sprintf("%s [%s]", icon, name)
+}
+
+func callLLMAPIWithMeta(cfg AIConfig, messages []map[string]string) (reply string, usedProvider string, usedModel string, usedFallback bool, err error) {
 	var primaryErr error
 	if hasUsablePrimaryAI(cfg) {
-		reply, usedModel, err := callSingleProviderLLM(cfg.Provider, cfg.APIKey, cfg.BaseURL, cfg.Model, messages, true)
+		p := strings.TrimSpace(cfg.Provider)
+		if p == "" {
+			p = "gemini"
+		}
+		reply, usedModel, err := callSingleProviderLLM(p, cfg.APIKey, cfg.BaseURL, cfg.Model, messages, true)
 		if err == nil {
-			recordAIRuntimeCall(cfg.Provider, usedModel, false, "")
-			return reply, nil
+			recordAIRuntimeCall(p, usedModel, false, "")
+			return reply, p, usedModel, false, nil
 		}
 		primaryErr = err
 	} else {
@@ -2529,11 +2632,16 @@ func callLLMAPI(cfg AIConfig, messages []map[string]string) (string, error) {
 			reason := primaryErr.Error()
 			log.Printf("[AI] Primary (%s) failed -> auto-failover succeeded on %s (%s): %s", cfg.Provider, fbProvider, usedModel, reason)
 			recordAIRuntimeCall(fbProvider, usedModel, true, reason)
-			return reply, nil
+			return reply, fbProvider, usedModel, true, nil
 		}
-		return "", fmt.Errorf("API chính (%s) lỗi: %v | API phụ (%s) lỗi: %v", cfg.Provider, primaryErr, fbProvider, fbErr)
+		return "", "", "", false, fmt.Errorf("API chính (%s) lỗi: %v | API phụ (%s) lỗi: %v", cfg.Provider, primaryErr, fbProvider, fbErr)
 	}
-	return "", primaryErr
+	return "", "", "", false, primaryErr
+}
+
+func callLLMAPI(cfg AIConfig, messages []map[string]string) (string, error) {
+	reply, _, _, _, err := callLLMAPIWithMeta(cfg, messages)
+	return reply, err
 }
 
 // Process a text message coming from Telegram Bot (when not a bare URL)
@@ -2646,16 +2754,20 @@ func processTelegramAIChat(text, chatID string) string {
 	const maxAgentTurns = 6
 	var lastOutputs []string
 	var lastEvts []AIToolAction
+	lastProvider := cfg.Provider
+	lastModel := cfg.Model
+	lastUsedFallback := false
 	for turn := 0; turn < maxAgentTurns; turn++ {
 		if turn > 0 {
 			sendR3pTelegramChatAction(chatID, "typing")
 		}
-		respText, err := callLLMAPI(cfg, llmMsgs)
+		respText, usedProv, usedMod, usedFB, err := callLLMAPIWithMeta(cfg, llmMsgs)
 		if err != nil {
 			finalReply = "❌ Lỗi kết nối AI API: " + err.Error()
 			lastOutputs = nil
 			break
 		}
+		lastProvider, lastModel, lastUsedFallback = usedProv, usedMod, usedFB
 		evts, logs, outputs, cleaned := executeAIToolBlocksForChat(respText, effectiveExec, chatID)
 		allToolEvents = append(allToolEvents, evts...)
 		allCmdLogs = append(allCmdLogs, logs...)
@@ -2673,7 +2785,8 @@ func processTelegramAIChat(text, chatID string) string {
 	// If the final tool turn still emitted tool calls, synthesize a clean final answer without tools.
 	if len(lastOutputs) > 0 {
 		sendR3pTelegramChatAction(chatID, "typing")
-		if synthResp, err := callLLMAPI(cfg, llmMsgs); err == nil {
+		if synthResp, usedProv, usedMod, usedFB, err := callLLMAPIWithMeta(cfg, llmMsgs); err == nil {
+			lastProvider, lastModel, lastUsedFallback = usedProv, usedMod, usedFB
 			if cleanedSynth := stripAllAIToolTags(synthResp); cleanedSynth != "" {
 				finalReply = cleanedSynth
 			}
@@ -2685,15 +2798,20 @@ func processTelegramAIChat(text, chatID string) string {
 	if strings.TrimSpace(finalReply) == "" {
 		finalReply = "✅ Đã thực thi yêu cầu trên Router R3P."
 	}
+	agentIcon, agentDisplayName := formatAIAgentIdentity(lastProvider, lastModel, lastUsedFallback)
 	appendMessageToSession(activeSessID, AIChatMessage{
-		Role:       "assistant",
-		Content:    finalReply,
-		Timestamp:  time.Now().Format("15:04:05"),
-		Source:     "telegram",
-		ToolEvents: allToolEvents,
-		Commands:   allCmdLogs,
+		Role:         "assistant",
+		Content:      finalReply,
+		Timestamp:    time.Now().Format("15:04:05"),
+		Source:       "telegram",
+		AgentName:    agentIcon + " " + agentDisplayName,
+		Provider:     lastProvider,
+		Model:        lastModel,
+		UsedFallback: lastUsedFallback,
+		ToolEvents:   allToolEvents,
+		Commands:     allCmdLogs,
 	})
-	return "🤖 [R3P Root AI]\n" + finalReply
+	return formatTelegramAgentHeader(lastProvider, lastModel, lastUsedFallback) + "\n" + finalReply
 }
 
 // GET / PUT /api/v1/ai/config
@@ -3463,8 +3581,11 @@ func handleAIChat(w http.ResponseWriter, r *http.Request) {
 
 	const maxWebAgentTurns = 6
 	var lastWebOutputs []string
+	webLastProvider := cfg.Provider
+	webLastModel := cfg.Model
+	webLastUsedFallback := false
 	for turn := 0; turn < maxWebAgentTurns; turn++ {
-		respText, err := callLLMAPI(cfg, llmMsgs)
+		respText, usedProv, usedMod, usedFB, err := callLLMAPIWithMeta(cfg, llmMsgs)
 		if err != nil {
 			errStr := err.Error()
 			isNativeAnthropic := strings.ToLower(cfg.Provider) == "anthropic" && !strings.Contains(cfg.BaseURL, "/openai")
@@ -3493,6 +3614,7 @@ func handleAIChat(w http.ResponseWriter, r *http.Request) {
 			lastWebOutputs = nil
 			break
 		}
+		webLastProvider, webLastModel, webLastUsedFallback = usedProv, usedMod, usedFB
 		evts, logs, outputs, cleaned := executeAIToolBlocks(respText, autoExec)
 		allToolEvents = append(allToolEvents, evts...)
 		allCmdLogs = append(allCmdLogs, logs...)
@@ -3507,7 +3629,8 @@ func handleAIChat(w http.ResponseWriter, r *http.Request) {
 		)
 	}
 	if len(lastWebOutputs) > 0 {
-		if synthResp, err := callLLMAPI(cfg, llmMsgs); err == nil {
+		if synthResp, usedProv, usedMod, usedFB, err := callLLMAPIWithMeta(cfg, llmMsgs); err == nil {
+			webLastProvider, webLastModel, webLastUsedFallback = usedProv, usedMod, usedFB
 			if cleanedSynth := stripAllAIToolTags(synthResp); cleanedSynth != "" {
 				finalReply = cleanedSynth
 			}
@@ -3518,13 +3641,18 @@ func handleAIChat(w http.ResponseWriter, r *http.Request) {
 		finalReply = "Đã thực thi yêu cầu hệ thống trên Router (`root@R3P`)."
 	}
 
+	webAgentIcon, webAgentName := formatAIAgentIdentity(webLastProvider, webLastModel, webLastUsedFallback)
 	replyMsg := AIChatMessage{
-		Role:       "assistant",
-		Content:    finalReply,
-		Timestamp:  time.Now().Format("15:04:05"),
-		Source:     "web",
-		ToolEvents: allToolEvents,
-		Commands:   allCmdLogs,
+		Role:         "assistant",
+		Content:      finalReply,
+		Timestamp:    time.Now().Format("15:04:05"),
+		Source:       "web",
+		AgentName:    webAgentIcon + " " + webAgentName,
+		Provider:     webLastProvider,
+		Model:        webLastModel,
+		UsedFallback: webLastUsedFallback,
+		ToolEvents:   allToolEvents,
+		Commands:     allCmdLogs,
 	}
 
 	histCopy := appendMessageToSession(activeSessID, replyMsg)
@@ -3533,11 +3661,12 @@ func handleAIChat(w http.ResponseWriter, r *http.Request) {
 	aiMu.Unlock()
 
 	writeJSON(w, http.StatusOK, true, map[string]interface{}{
-		"reply":       replyMsg,
-		"tool_events": allToolEvents,
-		"commands":    allCmdLogs,
-		"history":     histCopy,
-		"sessions":    sessionsCopy,
-		"memories":    loadAIMemories(),
+		"reply":          replyMsg,
+		"tool_events":    allToolEvents,
+		"commands":       allCmdLogs,
+		"history":        histCopy,
+		"sessions":       sessionsCopy,
+		"memories":       loadAIMemories(),
+		"runtime_status": getAIRuntimeStatus(),
 	})
 }

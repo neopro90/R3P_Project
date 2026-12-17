@@ -651,3 +651,18 @@ func TestR3PStatusAndSetSystemControlTools(t *testing.T) {
 		t.Fatalf("expected tools blocked & stripped when allowExec=false, got evts=%d outs=%d clean=%q", len(evts), len(outs), clean)
 	}
 }
+
+func TestAgentModelIdentityLabels(t *testing.T) {
+	if got := formatTelegramAgentHeader("gemini", "gemini-3.1-flash-lite-preview", false); got != "✨ [Gemini 3.1 Flash Lite]" {
+		t.Fatalf("primary gemini header = %q", got)
+	}
+	if got := formatTelegramAgentHeader("deepseek", "deepseek-chat", true); got != "🐋 [DeepSeek V3 · Dự phòng]" {
+		t.Fatalf("fallback deepseek-chat header = %q", got)
+	}
+	if got := formatTelegramAgentHeader("deepseek", "deepseek-reasoner", true); got != "🐋 [DeepSeek R1 · Dự phòng]" {
+		t.Fatalf("fallback deepseek-reasoner header = %q", got)
+	}
+	if got := formatTelegramAgentHeader("openai", "gpt-4o-mini", false); got != "🧠 [GPT-4o mini]" {
+		t.Fatalf("openai header = %q", got)
+	}
+}
