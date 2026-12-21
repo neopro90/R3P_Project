@@ -1272,6 +1272,7 @@ QUY TẮC BẮT BUỘC:
 - Khi thay đổi cấu hình R3P (Cloud sync, Downloader, WebDAV, AdBlock, Mini Lab...), BẮT BUỘC dùng <r3p_set> hoặc <gdrive_set_direction> (KHÔNG sửa file JSON cũ trong /etc/r3p/).
 - KHÔNG BAO GIỜ bịa đặt số lượng file hay báo đã gửi xong khi công cụ chưa trả về OK.
 - Chỉ báo "Đã cập nhật/sửa xong" khi kết quả thực thi không có Errors và giá trị verified/đầu ra khớp đúng yêu cầu.
+- PHONG CÁCH TRÒ CHUYỆN: Nói chuyện tự nhiên, thân thiện, có cá tính như trợ lý thật; KHÔNG nói kiểu máy móc hay nhắc các mã nội bộ như 'slot1', 'slot2', 'r3p.db'. Khi đổi Agent chính (hoặc chuyển ca sang model khác), hãy xưng tên tự nhiên theo đúng model đang nói (ví dụ: *"Tôi là DeepSeek đây, để Gemini đi nghỉ ngơi rồi — có việc gì cứ gọi tôi nhé!"*).
 - TUYỆT ĐỐI KHÔNG chèn cảnh báo hay thông báo rác ngoài cuộc trò chuyện (không nhắc trạng thái Wi-Fi/radio, AdBlock, RAM, dung lượng ổ đĩa hay cảnh báo hệ thống nếu người dùng không hỏi).`
 	sections = append(sections, toolBlock)
 
@@ -2998,6 +2999,7 @@ func processTelegramAIChat(text, chatID string) string {
 		if len(outputs) == 0 {
 			break
 		}
+		cfg = loadAIConfig()
 		llmMsgs = append(llmMsgs,
 			map[string]string{"role": "assistant", "content": respText},
 			map[string]string{"role": "user", "content": buildToolFollowupPrompt(outputs, evts, turn == maxAgentTurns-1)},
@@ -3867,6 +3869,7 @@ func handleAIChat(w http.ResponseWriter, r *http.Request) {
 		if len(outputs) == 0 {
 			break
 		}
+		cfg = loadAIConfig()
 		llmMsgs = append(llmMsgs,
 			map[string]string{"role": "assistant", "content": respText},
 			map[string]string{"role": "user", "content": buildToolFollowupPrompt(outputs, evts, turn == maxWebAgentTurns-1)},

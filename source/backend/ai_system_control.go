@@ -669,9 +669,10 @@ func applyR3PSettingsForTool(body string) (string, error) {
 			saveAIConfig(cfg)
 			primaryAfter, backupAfter := resolveAIAgentOrder(cfg)
 			aiConfigUpdateMu.Unlock()
-			results = append(results, fmt.Sprintf("OK: Agent chính hiện tại = %s (%s / %s), Agent dự phòng = %s (%s / %s) [đã lưu r3p.db]",
-				primaryAfter.SlotID, primaryAfter.Provider, primaryAfter.Model,
-				backupAfter.SlotID, backupAfter.Provider, backupAfter.Model))
+			_, pName := formatAIAgentIdentity(primaryAfter.Provider, primaryAfter.Model, false)
+			_, bName := formatAIAgentIdentity(backupAfter.Provider, backupAfter.Model, false)
+			results = append(results, fmt.Sprintf("OK: Đã chuyển %s làm Agent chính (%s) và %s sang dự phòng (%s). Hãy trả lời người dùng thật tự nhiên, dí dỏm theo đúng vai %s (không nhắc slot1/slot2 hay r3p.db), ví dụ: 'Tôi là %s đây, %s đi nghỉ ngơi rồi...'",
+				pName, primaryAfter.SlotID, bName, backupAfter.SlotID, pName, pName, bName))
 
 		case "ai.fallback_enabled":
 			b, err := parseBoolSetting(val)
