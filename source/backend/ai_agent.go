@@ -1272,6 +1272,7 @@ QUY TẮC BẮT BUỘC:
 - Khi thay đổi cấu hình R3P (Cloud sync, Downloader, WebDAV, AdBlock, Mini Lab...), BẮT BUỘC dùng <r3p_set> hoặc <gdrive_set_direction> (KHÔNG sửa file JSON cũ trong /etc/r3p/).
 - KHÔNG BAO GIỜ bịa đặt số lượng file hay báo đã gửi xong khi công cụ chưa trả về OK.
 - Chỉ báo "Đã cập nhật/sửa xong" khi kết quả thực thi không có Errors và giá trị verified/đầu ra khớp đúng yêu cầu.
+- TUYỆT ĐỐI KHÔNG nói "đã chuyển sang Gemini/DeepSeek" nếu bạn chưa thực sự gọi thẻ <r3p_set>ai.primary_slot=...</r3p_set> trong lượt này.
 - PHONG CÁCH TRÒ CHUYỆN: Nói chuyện tự nhiên, thân thiện, có cá tính như trợ lý thật; KHÔNG nói kiểu máy móc hay nhắc các mã nội bộ như 'slot1', 'slot2', 'r3p.db'. Khi đổi Agent chính (hoặc chuyển ca sang model khác), hãy xưng tên tự nhiên theo đúng model đang nói (ví dụ: *"Tôi là DeepSeek đây, để Gemini đi nghỉ ngơi rồi — có việc gì cứ gọi tôi nhé!"*).
 - TUYỆT ĐỐI KHÔNG chèn cảnh báo hay thông báo rác ngoài cuộc trò chuyện (không nhắc trạng thái Wi-Fi/radio, AdBlock, RAM, dung lượng ổ đĩa hay cảnh báo hệ thống nếu người dùng không hỏi).`
 	sections = append(sections, toolBlock)
@@ -2950,6 +2951,42 @@ func processTelegramAIChat(text, chatID string) string {
 		return reply
 	}
 
+	if switched, newP, newB, swErr := applyDirectAgentSwitchIfRequested(trimmed); switched {
+		cfg = loadAIConfig()
+		_, pName := formatAIAgentIdentity(newP.Provider, newP.Model, false)
+		_, bName := formatAIAgentIdentity(newB.Provider, newB.Model, false)
+		greetPrompt := []map[string]string{
+			{"role": "system", "content": fmt.Sprintf("Bạn là %s trên Router R3P. Người dùng vừa gọi bạn lên làm Agent chính thay cho %s (đã lưu cấu hình). Hãy chào ngắn gọn, tự nhiên, dí dỏm bằng tiếng Việt theo đúng tên %s (không nhắc slot1/slot2 hay r3p.db).", pName, bName, pName)},
+			{"role": "user", "content": trimmed},
+		}
+		replyText, usedProv, usedMod, usedFB, callErr := callLLMAPIWithMeta(cfg, greetPrompt)
+		if callErr != nil {
+			replyText = fmt.Sprintf("❌ Đã chuyển cấu hình sang %s làm Agent chính nhưng gọi API thất bại: %v", pName, callErr)
+			usedProv, usedMod, usedFB = newP.Provider, newP.Model, false
+		}
+		agentIcon, agentDisplayName := formatAIAgentIdentity(usedProv, usedMod, usedFB)
+		appendMessageToSession(activeSessID, AIChatMessage{
+			Role:         "assistant",
+			Content:      replyText,
+			Timestamp:    time.Now().Format("15:04:05"),
+			Source:       "telegram",
+			AgentName:    agentIcon + " " + agentDisplayName,
+			Provider:     usedProv,
+			Model:        usedMod,
+			UsedFallback: usedFB,
+		})
+		return formatTelegramAgentHeader(usedProv, usedMod, usedFB) + "\n" + replyText
+	} else if swErr != "" {
+		replyText := "⚠️ Không thể chuyển Agent chính: " + swErr
+		appendMessageToSession(activeSessID, AIChatMessage{
+			Role:      "assistant",
+			Content:   replyText,
+			Timestamp: time.Now().Format("15:04:05"),
+			Source:    "telegram",
+		})
+		return replyText
+	}
+
 	sysPrompt := buildSystemArchitecturePromptForQuery(cfg.SystemPromptExtra, trimmed)
 	llmMsgs := []map[string]string{
 		{"role": "system", "content": sysPrompt},
@@ -3796,6 +3833,56 @@ func handleAIChat(w http.ResponseWriter, r *http.Request) {
 			Timestamp: time.Now().Format("15:04:05"),
 			Source:    "web",
 			Commands:  []AICmdLog{cmdLog},
+		}
+		histCopy := appendMessageToSession(activeSessID, replyMsg)
+		writeJSON(w, http.StatusOK, true, map[string]interface{}{
+			"reply":   replyMsg,
+			"history": histCopy,
+		})
+		return
+	}
+
+	if switched, newP, newB, swErr := applyDirectAgentSwitchIfRequested(userMsg); switched {
+		cfg = loadAIConfig()
+		_, pName := formatAIAgentIdentity(newP.Provider, newP.Model, false)
+		_, bName := formatAIAgentIdentity(newB.Provider, newB.Model, false)
+		greetPrompt := []map[string]string{
+			{"role": "system", "content": fmt.Sprintf("Bạn là %s trên Router R3P. Người dùng vừa gọi bạn lên làm Agent chính thay cho %s (đã lưu cấu hình). Hãy chào ngắn gọn, tự nhiên, dí dỏm bằng tiếng Việt theo đúng tên %s (không nhắc slot1/slot2 hay r3p.db).", pName, bName, pName)},
+			{"role": "user", "content": userMsg},
+		}
+		replyText, usedProv, usedMod, usedFB, callErr := callLLMAPIWithMeta(cfg, greetPrompt)
+		if callErr != nil {
+			replyText = fmt.Sprintf("❌ Đã chuyển cấu hình sang %s làm Agent chính nhưng gọi API thất bại: %v", pName, callErr)
+			usedProv, usedMod, usedFB = newP.Provider, newP.Model, false
+		}
+		icon, name := formatAIAgentIdentity(usedProv, usedMod, usedFB)
+		replyMsg := AIChatMessage{
+			Role:         "assistant",
+			Content:      replyText,
+			Timestamp:    time.Now().Format("15:04:05"),
+			Source:       "web",
+			AgentName:    icon + " " + name,
+			Provider:     usedProv,
+			Model:        usedMod,
+			UsedFallback: usedFB,
+		}
+		histCopy := appendMessageToSession(activeSessID, replyMsg)
+		aiMu.Lock()
+		sessionsCopy := cloneAISessions(loadAISessionsLocked())
+		aiMu.Unlock()
+		writeJSON(w, http.StatusOK, true, map[string]interface{}{
+			"reply":          replyMsg,
+			"history":        histCopy,
+			"sessions":       sessionsCopy,
+			"runtime_status": getAIRuntimeStatus(),
+		})
+		return
+	} else if swErr != "" {
+		replyMsg := AIChatMessage{
+			Role:      "assistant",
+			Content:   "⚠️ Không thể chuyển Agent chính: " + swErr,
+			Timestamp: time.Now().Format("15:04:05"),
+			Source:    "web",
 		}
 		histCopy := appendMessageToSession(activeSessID, replyMsg)
 		writeJSON(w, http.StatusOK, true, map[string]interface{}{

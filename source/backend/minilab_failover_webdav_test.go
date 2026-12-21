@@ -217,6 +217,33 @@ func TestAIDynamicPrimarySlotDesignationAndBidirectionalFailover(t *testing.T) {
 	if got := loadAIConfig().PrimarySlot; got != "slot2" {
 		t.Fatalf("expected PrimarySlot=slot2 after r3p_set, got %q", got)
 	}
+
+	// 4. Deterministic natural-language switch intent (anti-hallucination)
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"gọi gemini ra đây", "gemini"},
+		{"goi gemini ra day", "gemini"},
+		{"gọi deepseek ra đây", "deepseek"},
+		{"chuyển sang gemini làm chính", "gemini"},
+		{"/agent deepseek", "deepseek"},
+		{"sao gọi gemini lại hiện deepseek?", ""},
+		{"bạn có thể dùng gemini để chỉnh ảnh không?", ""},
+		{"tại sao gọi gemini không được", ""},
+	} {
+		if got := detectDirectAgentSwitchTarget(tc.in); got != tc.want {
+			t.Fatalf("detectDirectAgentSwitchTarget(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	switched, newP, newB, swErr := applyDirectAgentSwitchIfRequested("gọi gemini ra đây")
+	if !switched || swErr != "" || newP.Provider != "gemini" || newB.Provider != "deepseek" {
+		t.Fatalf("applyDirectAgentSwitchIfRequested failed: switched=%v p=%+v b=%+v err=%q", switched, newP, newB, swErr)
+	}
+	if got := loadAIConfig().PrimarySlot; got != "slot1" {
+		t.Fatalf("expected PrimarySlot=slot1 after 'gọi gemini ra đây', got %q", got)
+	}
 }
 
 func TestMultimodalTagsHTMLAndDuplicateFinder(t *testing.T) {

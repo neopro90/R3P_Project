@@ -785,3 +785,69 @@ func containsAnySubstr(s string, subs ...string) bool {
 	}
 	return false
 }
+
+// detectDirectAgentSwitchTarget checks if a short imperative user message is explicitly
+// commanding a Primary Agent switch (e.g. "gọi gemini ra đây", "chuyển sang deepseek", "/agent gemini").
+// Questions and multi-topic sentences return "" so normal LLM chat handles them.
+func detectDirectAgentSwitchTarget(userMsg string) string {
+	trimmed := strings.TrimSpace(userMsg)
+	if trimmed == "" || len([]rune(trimmed)) > 80 {
+		return ""
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "/agent ") {
+		arg := strings.TrimSpace(strings.TrimPrefix(lower, "/agent "))
+		if arg != "" {
+			return arg
+		}
+	}
+	if strings.Contains(trimmed, "?") {
+		return ""
+	}
+	folded := foldVietnameseText(trimmed)
+	// Never intercept questions or analytical prompts
+	if containsAnySubstr(folded, "tai sao", "vi sao", "sao lai", "the nao", "co the", "duoc khong", "la gi", "so sanh", "chinh anh", "chinh sua anh", "tao anh") {
+		return ""
+	}
+	hasSwitchVerb := containsAnySubstr(folded,
+		"goi ", "chuyen ", "doi ", "dung ", "dat ", "bat ", "nho ", "keu ", "switch ", "use ",
+	)
+	if !hasSwitchVerb {
+		return ""
+	}
+
+	candidates := []string{"gemini", "deepseek", "openai", "anthropic", "claude", "groq", "openrouter", "slot1", "slot2"}
+	matched := ""
+	for _, c := range candidates {
+		if strings.Contains(folded, c) {
+			if matched != "" {
+				// Mentioned multiple providers (ambiguous) -> let LLM handle it
+				return ""
+			}
+			matched = c
+		}
+	}
+	if matched == "claude" {
+		matched = "anthropic"
+	}
+	return matched
+}
+
+// applyDirectAgentSwitchIfRequested deterministically switches primary_slot in r3p.db
+// when the user issues an explicit switch/summon command, preventing LLM hallucination
+// where the model claims "Đã chuyển" without emitting <r3p_set>.
+func applyDirectAgentSwitchIfRequested(userMsg string) (switched bool, newPrimary aiAgentSlot, backup aiAgentSlot, errMsg string) {
+	target := detectDirectAgentSwitchTarget(userMsg)
+	if target == "" {
+		return false, aiAgentSlot{}, aiAgentSlot{}, ""
+	}
+	out, err := applyR3PSettingsForTool("ai.primary_slot=" + target)
+	if err != nil {
+		// If the target isn't configured in either slot, let normal chat explain.
+		_ = out
+		return false, aiAgentSlot{}, aiAgentSlot{}, err.Error()
+	}
+	cfg := loadAIConfig()
+	p, b := resolveAIAgentOrder(cfg)
+	return true, p, b, ""
+}

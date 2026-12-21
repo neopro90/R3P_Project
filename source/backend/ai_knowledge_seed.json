@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "project_version": "v1.3.0",
-  "content_hash": "30a4bf6c62153fc3",
+  "content_hash": "b5944f4683395538",
   "entry_count": 51,
   "entries": [
     {
@@ -209,7 +209,7 @@
         "agent"
       ],
       "summary": "Root System AI Agent (Web UI + Telegram): quản lý config/sessions/memory/blueprint trong r3p.db, dựng prompt theo ngữ cảnh, gọi LLM API (Gemini/OpenAI/Anthropic/Ollama), thực thi bộ thẻ XML công cụ root và lọc cảnh báo rác.",
-      "details": "File: source/backend/ai_agent.go (3919 dòng)\nStructs: AIConfig, AIRuntimeStatus, AICmdLog, AIChatMessage, AIToolAction, AIMemoryEntry, AIChatSession, aiAgentSlot, aiTelemetrySnapshot, uciSetDirective, xmlToolCall\nHTTP Handlers: handleAIConfig, handleAITestProvider, handleAIMemory, handleAISessions, handleAIBlueprint, handleAIQuickCommands, handleAIChat\nKey Functions: isLocalAIBaseURL, newAIHTTPClient, validateAIBaseURL, cloneAISessions, getAIRuntimeStatus, recordAIRuntimeCall, maskSecretKey, normalizePrimarySlot, hasUsableSlot1AI, hasUsableSlot2AI, resolveAIAgentOrder, hasUsablePrimaryAI, hasUsableFallbackAI, hasAnyConfiguredAIProvider, invalidateAITelemetryCache, resetAIMemoryCaches, writeSystemBlueprintToStorage, isOutdatedStockBlueprint, ensureSystemBlueprintFile, isBareURLMessage, filterOutBareURLMessages, loadAIConfig\nPaths/Consts: aiConfigFile=/etc/r3p/ai_config.json; aiSessionsFile=/etc/r3p/ai_sessions.json; aiMemoryFile=/etc/r3p/ai_memory.json; aiQuickCommandsFile=/etc/r3p/quick_commands.json; aiBlueprintFile=/etc/r3p/SYSTEM_BLUEPRINT.md"
+      "details": "File: source/backend/ai_agent.go (4006 dòng)\nStructs: AIConfig, AIRuntimeStatus, AICmdLog, AIChatMessage, AIToolAction, AIMemoryEntry, AIChatSession, aiAgentSlot, aiTelemetrySnapshot, uciSetDirective, xmlToolCall\nHTTP Handlers: handleAIConfig, handleAITestProvider, handleAIMemory, handleAISessions, handleAIBlueprint, handleAIQuickCommands, handleAIChat\nKey Functions: isLocalAIBaseURL, newAIHTTPClient, validateAIBaseURL, cloneAISessions, getAIRuntimeStatus, recordAIRuntimeCall, maskSecretKey, normalizePrimarySlot, hasUsableSlot1AI, hasUsableSlot2AI, resolveAIAgentOrder, hasUsablePrimaryAI, hasUsableFallbackAI, hasAnyConfiguredAIProvider, invalidateAITelemetryCache, resetAIMemoryCaches, writeSystemBlueprintToStorage, isOutdatedStockBlueprint, ensureSystemBlueprintFile, isBareURLMessage, filterOutBareURLMessages, loadAIConfig\nPaths/Consts: aiConfigFile=/etc/r3p/ai_config.json; aiSessionsFile=/etc/r3p/ai_sessions.json; aiMemoryFile=/etc/r3p/ai_memory.json; aiQuickCommandsFile=/etc/r3p/quick_commands.json; aiBlueprintFile=/etc/r3p/SYSTEM_BLUEPRINT.md"
     },
     {
       "id": "backend-ai_image_edit",
@@ -291,8 +291,8 @@
         "system",
         "control"
       ],
-      "summary": "Module Go ai_system_control.go trong backend r3p-api (787 dòng).",
-      "details": "File: source/backend/ai_system_control.go (787 dòng)\nKey Functions: gdriveDirectionLabelVI, parseGDriveDirectionInput, parseBoolSetting, formatGDriveLiveStatus, formatDownloaderLiveStatus, formatWebDAVLiveStatus, formatAdBlockLiveStatus, formatSMBLiveStatus, formatMiniLabLiveStatus, formatAILiveStatus, formatSystemCoreLiveStatus, formatR3PSystemStatusForTool, setGDriveSyncDirectionForTool, applyR3PSettingsForTool, buildTargetedLiveR3PContextForQuery, containsAnySubstr"
+      "summary": "Module Go ai_system_control.go trong backend r3p-api (853 dòng).",
+      "details": "File: source/backend/ai_system_control.go (853 dòng)\nKey Functions: gdriveDirectionLabelVI, parseGDriveDirectionInput, parseBoolSetting, formatGDriveLiveStatus, formatDownloaderLiveStatus, formatWebDAVLiveStatus, formatAdBlockLiveStatus, formatSMBLiveStatus, formatMiniLabLiveStatus, formatAILiveStatus, formatSystemCoreLiveStatus, formatR3PSystemStatusForTool, setGDriveSyncDirectionForTool, applyR3PSettingsForTool, buildTargetedLiveR3PContextForQuery, containsAnySubstr, detectDirectAgentSwitchTarget, applyDirectAgentSwitchIfRequested"
     },
     {
       "id": "backend-apps_pkg",
