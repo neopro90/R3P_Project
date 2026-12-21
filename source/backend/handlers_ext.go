@@ -1699,11 +1699,85 @@ func isMountedOrValidNASDir(clean string) bool {
 		(isUnderBaseDir(clean, "/media") && clean != "/media")
 }
 
+// canonicalizeExistingPathCaseUnder walks relPath segment-by-segment beneath baseDir
+// and aligns each segment with a unique existing real directory matching case-insensitively.
+// Exact-case matches are always kept verbatim; symlinks and ambiguous matches are never rewritten.
+func canonicalizeExistingPathCaseUnder(baseDir, relPath string) string {
+	base := filepath.ToSlash(filepath.Clean(strings.TrimSpace(baseDir)))
+	rel := strings.Trim(filepath.ToSlash(filepath.Clean(strings.TrimSpace(relPath))), "/")
+	if rel == "" || rel == "." {
+		return base
+	}
+	if st, err := os.Stat(base); err != nil || !st.IsDir() {
+		return base + "/" + rel
+	}
+	parts := strings.Split(rel, "/")
+	cur := filepath.FromSlash(base)
+	outParts := make([]string, 0, len(parts))
+	for i, seg := range parts {
+		entries, err := os.ReadDir(cur)
+		if err != nil {
+			outParts = append(outParts, parts[i:]...)
+			break
+		}
+		exactMatch := false
+		var ciDirMatches []string
+		for _, e := range entries {
+			if e.Name() == seg {
+				exactMatch = true
+				break
+			}
+			if strings.EqualFold(e.Name(), seg) && e.Type()&os.ModeSymlink == 0 && e.IsDir() {
+				ciDirMatches = append(ciDirMatches, e.Name())
+			}
+		}
+		if exactMatch {
+			outParts = append(outParts, seg)
+			cur = filepath.Join(cur, seg)
+			continue
+		}
+		if len(ciDirMatches) == 1 {
+			outParts = append(outParts, ciDirMatches[0])
+			cur = filepath.Join(cur, ciDirMatches[0])
+			continue
+		}
+		outParts = append(outParts, parts[i:]...)
+		break
+	}
+	return base + "/" + strings.Join(outParts, "/")
+}
+
+// canonicalizeExistingPathCase aligns subdirectories beneath an existing storage root
+// (/mnt/<vol>, /media/<vol>, /overlay, /tmp) with existing on-disk directory casing so
+// submitting "/mnt/sda1/share/Foo" when "/mnt/sda1/Share" already exists does not spawn
+// a duplicate sibling directory on case-sensitive filesystems like ext4.
+func canonicalizeExistingPathCase(cleanPath string) string {
+	clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(cleanPath)))
+	if !strings.HasPrefix(clean, "/") || clean == "/" {
+		return clean
+	}
+	parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
+	if len(parts) < 2 {
+		return clean
+	}
+	startIdx := 1
+	if (parts[0] == "mnt" || parts[0] == "media") && len(parts) >= 2 {
+		startIdx = 2
+	}
+	if len(parts) <= startIdx {
+		return clean
+	}
+	base := "/" + strings.Join(parts[:startIdx], "/")
+	rel := strings.Join(parts[startIdx:], "/")
+	return canonicalizeExistingPathCaseUnder(base, rel)
+}
+
 func validateNASPath(rawDir string) (string, error) {
 	clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(rawDir)))
 	if !isMountedOrValidNASDir(clean) {
 		return "", fmt.Errorf("path must be inside /overlay/share, /overlay/downloads, /tmp/downloads, /mnt/*, or /media/*")
 	}
+	clean = canonicalizeExistingPathCase(clean)
 	if linfo, err := os.Lstat(clean); err == nil && linfo.Mode()&os.ModeSymlink != 0 {
 		return "", fmt.Errorf("symlinks are not permitted in NAS paths")
 	}

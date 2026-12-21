@@ -144,6 +144,7 @@ type AIConfig struct {
 	HasFallbackAPIKey    bool   `json:"has_fallback_api_key"`
 	FallbackBaseURL      string `json:"fallback_base_url"`
 	FallbackModel        string `json:"fallback_model"`
+	PrimarySlot          string `json:"primary_slot"` // "slot1" (default) or "slot2"
 	AutoExecute          bool   `json:"auto_execute"`
 	AllowExec            bool   `json:"allow_exec"`
 	TelegramAIEnabled    bool   `json:"telegram_ai_enabled"`
@@ -288,14 +289,33 @@ func maskSecretKey(k string) string {
 	return ""
 }
 
-func hasUsablePrimaryAI(cfg AIConfig) bool {
-	return strings.TrimSpace(cfg.APIKey) != "" || isLocalAIBaseURL(cfg.BaseURL)
+type aiAgentSlot struct {
+	SlotID   string
+	Provider string
+	APIKey   string
+	BaseURL  string
+	Model    string
+	Usable   bool
 }
 
-func hasUsableFallbackAI(cfg AIConfig) bool {
-	if !cfg.FallbackEnabled {
-		return false
+func normalizePrimarySlot(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "slot2", "2", "fallback", "secondary", "backup":
+		return "slot2"
+	default:
+		return "slot1"
 	}
+}
+
+func hasUsableSlot1AI(cfg AIConfig) bool {
+	u := strings.TrimSpace(cfg.BaseURL)
+	if u == "" {
+		u = defaultBaseURLForProvider(cfg.Provider)
+	}
+	return strings.TrimSpace(cfg.APIKey) != "" || isLocalAIBaseURL(u)
+}
+
+func hasUsableSlot2AI(cfg AIConfig) bool {
 	fbURL := strings.TrimSpace(cfg.FallbackBaseURL)
 	if fbURL == "" {
 		fbURL = defaultBaseURLForProvider(cfg.FallbackProvider)
@@ -303,8 +323,71 @@ func hasUsableFallbackAI(cfg AIConfig) bool {
 	return strings.TrimSpace(cfg.FallbackAPIKey) != "" || isLocalAIBaseURL(fbURL)
 }
 
+// resolveAIAgentOrder returns (primary, backup) slots according to cfg.PrimarySlot ("slot1" or "slot2").
+func resolveAIAgentOrder(cfg AIConfig) (aiAgentSlot, aiAgentSlot) {
+	p1 := strings.TrimSpace(cfg.Provider)
+	if p1 == "" {
+		p1 = "gemini"
+	}
+	u1 := strings.TrimSpace(cfg.BaseURL)
+	if u1 == "" {
+		u1 = defaultBaseURLForProvider(p1)
+	}
+	m1 := strings.TrimSpace(cfg.Model)
+	if m1 == "" {
+		m1 = defaultModelForProvider(p1)
+	}
+	slot1 := aiAgentSlot{
+		SlotID:   "slot1",
+		Provider: p1,
+		APIKey:   strings.TrimSpace(cfg.APIKey),
+		BaseURL:  u1,
+		Model:    m1,
+		Usable:   hasUsableSlot1AI(cfg),
+	}
+
+	p2 := strings.TrimSpace(cfg.FallbackProvider)
+	if p2 == "" {
+		p2 = "deepseek"
+	}
+	u2 := strings.TrimSpace(cfg.FallbackBaseURL)
+	if u2 == "" {
+		u2 = defaultBaseURLForProvider(p2)
+	}
+	m2 := strings.TrimSpace(cfg.FallbackModel)
+	if m2 == "" {
+		m2 = defaultModelForProvider(p2)
+	}
+	slot2 := aiAgentSlot{
+		SlotID:   "slot2",
+		Provider: p2,
+		APIKey:   strings.TrimSpace(cfg.FallbackAPIKey),
+		BaseURL:  u2,
+		Model:    m2,
+		Usable:   hasUsableSlot2AI(cfg),
+	}
+
+	if normalizePrimarySlot(cfg.PrimarySlot) == "slot2" {
+		return slot2, slot1
+	}
+	return slot1, slot2
+}
+
+func hasUsablePrimaryAI(cfg AIConfig) bool {
+	primary, _ := resolveAIAgentOrder(cfg)
+	return primary.Usable
+}
+
+func hasUsableFallbackAI(cfg AIConfig) bool {
+	if !cfg.FallbackEnabled {
+		return false
+	}
+	_, backup := resolveAIAgentOrder(cfg)
+	return backup.Usable
+}
+
 func hasAnyConfiguredAIProvider(cfg AIConfig) bool {
-	return hasUsablePrimaryAI(cfg) || hasUsableFallbackAI(cfg)
+	return hasUsableSlot1AI(cfg) || hasUsableSlot2AI(cfg)
 }
 
 type aiTelemetrySnapshot struct {
@@ -533,6 +616,7 @@ func loadAIConfig() AIConfig {
 		FallbackAPIKey:    "",
 		FallbackBaseURL:   "https://api.deepseek.com/v1",
 		FallbackModel:     "deepseek-chat",
+		PrimarySlot:       "slot1",
 		AutoExecute:       false,
 		AllowExec:         false,
 		TelegramAIEnabled: false,
@@ -558,6 +642,7 @@ func loadAIConfig() AIConfig {
 	if strings.TrimSpace(def.FallbackModel) == "" {
 		def.FallbackModel = defaultModelForProvider(def.FallbackProvider)
 	}
+	def.PrimarySlot = normalizePrimarySlot(def.PrimarySlot)
 	if def.SystemNote != "" && def.SystemPromptExtra == "" {
 		def.SystemPromptExtra = def.SystemNote
 	} else if def.SystemPromptExtra != "" && def.SystemNote == "" {
@@ -1148,6 +1233,7 @@ func buildSystemArchitecturePromptForQuery(extra, userQuery string) string {
      adblock.enabled=true
      lab.disable_lan_dhcp=true
      lab.usb_standby_minutes=20
+     ai.primary_slot=slot1|slot2|gemini|deepseek
      ai.fallback_enabled=true
      </r3p_set>
 1. Kho tri thức mã nguồn R3P (bbolt knowledge_base):
@@ -2745,35 +2831,30 @@ func formatTelegramAgentHeader(provider, model string, usedFallback bool) string
 }
 
 func callLLMAPIWithMeta(cfg AIConfig, messages []map[string]string) (reply string, usedProvider string, usedModel string, usedFallback bool, err error) {
+	primary, backup := resolveAIAgentOrder(cfg)
 	var primaryErr error
-	if hasUsablePrimaryAI(cfg) {
-		p := strings.TrimSpace(cfg.Provider)
-		if p == "" {
-			p = "gemini"
-		}
-		reply, usedModel, err := callSingleProviderLLM(p, cfg.APIKey, cfg.BaseURL, cfg.Model, messages, true)
+	if primary.Usable {
+		allowCascade := strings.EqualFold(primary.Provider, "gemini")
+		reply, usedModel, err := callSingleProviderLLM(primary.Provider, primary.APIKey, primary.BaseURL, primary.Model, messages, allowCascade)
 		if err == nil {
-			recordAIRuntimeCall(p, usedModel, false, "")
-			return reply, p, usedModel, false, nil
+			recordAIRuntimeCall(primary.Provider, usedModel, false, "")
+			return reply, primary.Provider, usedModel, false, nil
 		}
 		primaryErr = err
 	} else {
-		primaryErr = errors.New("chưa cấu hình API Key chính")
+		primaryErr = fmt.Errorf("chưa cấu hình API Key cho Agent chính (%s)", primary.Provider)
 	}
 
-	if hasUsableFallbackAI(cfg) {
-		fbProvider := strings.TrimSpace(cfg.FallbackProvider)
-		if fbProvider == "" {
-			fbProvider = "deepseek"
-		}
-		reply, usedModel, fbErr := callSingleProviderLLM(fbProvider, cfg.FallbackAPIKey, cfg.FallbackBaseURL, cfg.FallbackModel, messages, false)
+	if cfg.FallbackEnabled && backup.Usable {
+		allowCascade := strings.EqualFold(backup.Provider, "gemini")
+		reply, usedModel, fbErr := callSingleProviderLLM(backup.Provider, backup.APIKey, backup.BaseURL, backup.Model, messages, allowCascade)
 		if fbErr == nil {
 			reason := primaryErr.Error()
-			log.Printf("[AI] Primary (%s) failed -> auto-failover succeeded on %s (%s): %s", cfg.Provider, fbProvider, usedModel, reason)
-			recordAIRuntimeCall(fbProvider, usedModel, true, reason)
-			return reply, fbProvider, usedModel, true, nil
+			log.Printf("[AI] Primary %s (%s) failed -> auto-failover succeeded on %s %s (%s): %s", primary.SlotID, primary.Provider, backup.SlotID, backup.Provider, usedModel, reason)
+			recordAIRuntimeCall(backup.Provider, usedModel, true, reason)
+			return reply, backup.Provider, usedModel, true, nil
 		}
-		return "", "", "", false, fmt.Errorf("API chính (%s) lỗi: %v | API phụ (%s) lỗi: %v", cfg.Provider, primaryErr, fbProvider, fbErr)
+		return "", "", "", false, fmt.Errorf("Agent chính (%s) lỗi: %v | Agent phụ (%s) lỗi: %v", primary.Provider, primaryErr, backup.Provider, fbErr)
 	}
 	return "", "", "", false, primaryErr
 }
@@ -2893,8 +2974,9 @@ func processTelegramAIChat(text, chatID string) string {
 	const maxAgentTurns = 6
 	var lastOutputs []string
 	var lastEvts []AIToolAction
-	lastProvider := cfg.Provider
-	lastModel := cfg.Model
+	primarySlot, _ := resolveAIAgentOrder(cfg)
+	lastProvider := primarySlot.Provider
+	lastModel := primarySlot.Model
 	lastUsedFallback := false
 	for turn := 0; turn < maxAgentTurns; turn++ {
 		if turn > 0 {
@@ -2984,6 +3066,7 @@ func handleAIConfig(w http.ResponseWriter, r *http.Request) {
 			"fallback_api_key_masked": cfg.FallbackAPIKeyMasked,
 			"fallback_base_url":       cfg.FallbackBaseURL,
 			"fallback_model":          cfg.FallbackModel,
+			"primary_slot":            cfg.PrimarySlot,
 			"runtime_status":          getAIRuntimeStatus(),
 			"auto_execute":            cfg.AutoExecute,
 			"allow_exec":              cfg.AllowExec,
@@ -3017,6 +3100,7 @@ func handleAIConfig(w http.ResponseWriter, r *http.Request) {
 			ClearFallbackKey  bool   `json:"clear_fallback_key"`
 			FallbackBaseURL   string `json:"fallback_base_url"`
 			FallbackModel     string `json:"fallback_model"`
+			PrimarySlot       string `json:"primary_slot"`
 			AutoExecute       *bool  `json:"auto_execute"`
 			AllowExec         *bool  `json:"allow_exec"`
 			TelegramAIEnabled *bool  `json:"telegram_ai_enabled"`
@@ -3096,6 +3180,11 @@ func handleAIConfig(w http.ResponseWriter, r *http.Request) {
 		} else {
 			cfg.FallbackModel = defaultModelForProvider(cfg.FallbackProvider)
 		}
+		if strings.TrimSpace(body.PrimarySlot) != "" {
+			cfg.PrimarySlot = normalizePrimarySlot(body.PrimarySlot)
+		} else {
+			cfg.PrimarySlot = normalizePrimarySlot(cfg.PrimarySlot)
+		}
 		// AllowExec (direct !/sh commands) and AutoExecute (LLM-emitted tool
 		// blocks) are independent server-side gates.
 		applyAIExecutionSettings(&cfg, body.AutoExecute, body.AllowExec)
@@ -3135,6 +3224,7 @@ func handleAIConfig(w http.ResponseWriter, r *http.Request) {
 			"fallback_api_key_masked": updated.FallbackAPIKeyMasked,
 			"fallback_base_url":       updated.FallbackBaseURL,
 			"fallback_model":          updated.FallbackModel,
+			"primary_slot":            updated.PrimarySlot,
 			"runtime_status":          getAIRuntimeStatus(),
 			"auto_execute":            updated.AutoExecute,
 			"allow_exec":              updated.AllowExec,
@@ -3734,18 +3824,19 @@ func handleAIChat(w http.ResponseWriter, r *http.Request) {
 
 	const maxWebAgentTurns = 6
 	var lastWebOutputs []string
-	webLastProvider := cfg.Provider
-	webLastModel := cfg.Model
+	primaryWebSlot, _ := resolveAIAgentOrder(cfg)
+	webLastProvider := primaryWebSlot.Provider
+	webLastModel := primaryWebSlot.Model
 	webLastUsedFallback := false
 	for turn := 0; turn < maxWebAgentTurns; turn++ {
 		respText, usedProv, usedMod, usedFB, err := callLLMAPIWithMeta(cfg, llmMsgs)
 		if err != nil {
 			errStr := err.Error()
-			isNativeAnthropic := strings.ToLower(cfg.Provider) == "anthropic" && !strings.Contains(cfg.BaseURL, "/openai")
+			isNativeAnthropic := strings.ToLower(primaryWebSlot.Provider) == "anthropic" && !strings.Contains(primaryWebSlot.BaseURL, "/openai")
 			if turn == 0 && !isNativeAnthropic && (strings.Contains(errStr, "dial tcp") || strings.Contains(errStr, "lookup ") || strings.Contains(errStr, "server misbehaving") || strings.Contains(errStr, "network is unreachable") || strings.Contains(errStr, "i/o timeout")) {
-				baseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+				baseURL := strings.TrimRight(strings.TrimSpace(primaryWebSlot.BaseURL), "/")
 				if baseURL == "" {
-					baseURL = defaultBaseURLForProvider(cfg.Provider)
+					baseURL = defaultBaseURLForProvider(primaryWebSlot.Provider)
 				}
 				endpoint := baseURL
 				if !strings.HasSuffix(endpoint, "/chat/completions") {
@@ -3755,9 +3846,9 @@ func handleAIChat(w http.ResponseWriter, r *http.Request) {
 					"needs_browser_bridge": true,
 					"bridge_turn":          body.BridgeTurn + 1,
 					"bridge": map[string]interface{}{
-						"provider": cfg.Provider,
+						"provider": primaryWebSlot.Provider,
 						"endpoint": endpoint,
-						"model":    cfg.Model,
+						"model":    primaryWebSlot.Model,
 						"messages": llmMsgs,
 					},
 				})

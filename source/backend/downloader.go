@@ -48,11 +48,20 @@ type NativeDownloadManager struct {
 
 var dlManager = newNativeDownloadManager()
 
-func newNativeDownloadManager() *NativeDownloadManager {
-	defDir := "/mnt/sda1/downloads"
+func preferredUSBDlDir() string {
 	if st, err := os.Stat("/mnt/sda1"); err != nil || !st.IsDir() {
-		defDir = "/tmp/downloads"
+		return "/tmp/downloads"
 	}
+	if st, err := os.Stat("/mnt/sda1/Share"); err == nil && st.IsDir() {
+		if _, legacyErr := os.Stat("/mnt/sda1/downloads"); os.IsNotExist(legacyErr) {
+			return "/mnt/sda1/Share/Downloads"
+		}
+	}
+	return "/mnt/sda1/downloads"
+}
+
+func newNativeDownloadManager() *NativeDownloadManager {
+	defDir := preferredUSBDlDir()
 	m := &NativeDownloadManager{
 		tasks:      make(map[string]*NativeDownloadTask),
 		cancels:    make(map[string]context.CancelFunc),
@@ -70,8 +79,9 @@ func (m *NativeDownloadManager) init() {
 	_ = os.MkdirAll("/etc/r3p", 0755)
 	_ = os.MkdirAll("/tmp/downloads", 0755)
 	if st, err := os.Stat("/mnt/sda1"); err == nil && st.IsDir() {
-		_ = os.MkdirAll("/mnt/sda1/downloads", 0755)
-		m.settings.DefaultDir = "/mnt/sda1/downloads"
+		defDir := preferredUSBDlDir()
+		_ = os.MkdirAll(defDir, 0755)
+		m.settings.DefaultDir = defDir
 	} else if m.settings.DefaultDir == "" || strings.HasPrefix(m.settings.DefaultDir, "/overlay") {
 		m.settings.DefaultDir = "/tmp/downloads"
 	}
@@ -83,8 +93,9 @@ func (m *NativeDownloadManager) init() {
 	if settingsDBLoadJSON(bucketCollections, "downloads_state", m.configFile, &saved) {
 		if saved.Settings.DefaultDir != "" {
 			if strings.HasPrefix(saved.Settings.DefaultDir, "/overlay") {
-				if st, err := os.Stat("/mnt/sda1/downloads"); err == nil && st.IsDir() {
-					saved.Settings.DefaultDir = "/mnt/sda1/downloads"
+				defDir := preferredUSBDlDir()
+				if defDir != "/tmp/downloads" {
+					saved.Settings.DefaultDir = defDir
 				} else {
 					saved.Settings.DefaultDir = "/tmp/downloads"
 				}
@@ -121,10 +132,7 @@ func generateGID() string {
 
 func sanitizeDownloadDir(dir string) string {
 	dir = strings.TrimSpace(dir)
-	defaultFallback := "/mnt/sda1/downloads"
-	if st, err := os.Stat("/mnt/sda1"); err != nil || !st.IsDir() {
-		defaultFallback = "/tmp/downloads"
-	}
+	defaultFallback := preferredUSBDlDir()
 	if dir == "" {
 		_ = os.MkdirAll(defaultFallback, 0755)
 		return defaultFallback

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { apiRequest } from '@/services/api'
 import { copyToClipboard as copyText } from '@/composables/useClipboard'
 import { useUiPreferences } from '@/composables/useUiPreferences'
@@ -99,6 +99,45 @@ interface FTPServiceState {
 
 const volumes = ref<DiskVolume[]>([])
 const shares = ref<ShareItem[]>([])
+interface NasDirEntry {
+  name: string
+  path: string
+  is_dir: boolean
+}
+const usbRootDirs = ref<NasDirEntry[]>([])
+const shareSubDirs = ref<NasDirEntry[]>([])
+
+const canonicalShareRoot = computed(() => {
+  const shareMatch = shares.value.find((s) => /^\/mnt\/sda1\/share\/?$/i.test(s.path.trim()))
+  if (shareMatch) return shareMatch.path.trim().replace(/\/+$/, '')
+  const diskMatch = usbRootDirs.value.find((d) => d.is_dir && /^share$/i.test(d.name))
+  if (diskMatch) return diskMatch.path.replace(/\/+$/, '')
+  return '/mnt/sda1/Share'
+})
+
+const quickFolderOptions = computed(() => {
+  const seen = new Set<string>()
+  const items: Array<{ label: string; path: string }> = []
+  const push = (label: string, rawPath: string) => {
+    const clean = rawPath.replace(/\/+$/, '')
+    if (!clean || seen.has(clean)) return
+    seen.add(clean)
+    items.push({ label, path: clean })
+  }
+  for (const s of shares.value) {
+    push(`📁 [SMB] ${s.name} (${s.path})`, s.path)
+  }
+  const rootName = canonicalShareRoot.value.split('/').filter(Boolean).pop() || 'Share'
+  for (const d of shareSubDirs.value) {
+    if (!d.is_dir) continue
+    push(`📂 ${rootName}/${d.name} (${d.path})`, d.path)
+  }
+  for (const d of usbRootDirs.value) {
+    if (!d.is_dir || d.name === 'lost+found' || d.name.startsWith('.')) continue
+    push(`💾 /mnt/sda1/${d.name}`, d.path)
+  }
+  return items
+})
 const usbStatus = ref<USBDualRoleStatus>({
   active_mode: 'storage',
   storage_devices: [],
@@ -188,13 +227,13 @@ interface GDriveSyncConfig {
 
 const gdriveConfig = ref<GDriveSyncConfig>({
   enabled: false,
-  local_dir: '/mnt/sda1/GDrive',
+  local_dir: '/mnt/sda1/Share/GDrive',
   drive_url: '',
   drive_folder_id: '',
   folders: [
     {
       id: 'folder-1',
-      local_dir: '/mnt/sda1/GDrive',
+      local_dir: '/mnt/sda1/Share/GDrive',
       drive_url: '',
       drive_folder_id: '',
       enabled: true,
@@ -217,6 +256,7 @@ const gdriveConfig = ref<GDriveSyncConfig>({
 const loadingGDrive = ref(false)
 const savingGDrive = ref(false)
 const syncingGDrive = ref(false)
+const stoppingGDrive = ref(false)
 const refreshingToken = ref(false)
 const clearingLog = ref(false)
 const showRefreshToken = ref(false)
@@ -226,15 +266,38 @@ const showGDriveTokenGuide = ref(false)
 const gdriveGuideTab = ref<'quick' | 'permanent'>('quick')
 let gdrivePollTimer: any = null
 const showAddShare = ref(false)
+const shareNameManuallyEdited = ref(false)
+const sharePathManuallyEdited = ref(false)
 const newShare = ref<ShareItem>({
   name: '',
-  path: '/mnt/sda1/share',
+  path: '/mnt/sda1/Share/',
   read_only: false,
   guest_ok: true,
   comment: '',
   users: '',
   password: '',
 })
+
+function resetNewShareForm() {
+  shareNameManuallyEdited.value = false
+  sharePathManuallyEdited.value = false
+  newShare.value = {
+    name: '',
+    path: `${canonicalShareRoot.value}/`,
+    read_only: false,
+    guest_ok: true,
+    comment: '',
+    users: '',
+    password: '',
+  }
+}
+
+function toggleAddShareForm() {
+  if (!showAddShare.value) {
+    resetNewShareForm()
+  }
+  showAddShare.value = !showAddShare.value
+}
 
 interface NASUser {
   username: string
@@ -462,6 +525,7 @@ async function loadNAS() {
       apiRequest<{
         volumes: DiskVolume[]
         shares: ShareItem[]
+        files?: NasDirEntry[]
         server_ip?: string
       }>('/nas?dir=/mnt/sda1'),
       apiRequest<USBDualRoleStatus>('/usb/status').catch(() => null),
@@ -474,9 +538,18 @@ async function loadNAS() {
     if (res) {
       volumes.value = res.volumes || []
       shares.value = res.shares || []
+      usbRootDirs.value = (res.files || [])
+        .filter((f) => f.is_dir && f.name !== 'lost+found' && !f.name.startsWith('.'))
+        .sort((a, b) => a.name.localeCompare(b.name))
       if (res.server_ip) {
         serverIp.value = res.server_ip
       }
+      // Load real subdirectories inside canonical Share root (/mnt/sda1/Share)
+      const rootDir = canonicalShareRoot.value
+      const subRes = await apiRequest<{ files?: NasDirEntry[] }>(`/nas?dir=${encodeURIComponent(rootDir)}`).catch(() => null)
+      shareSubDirs.value = (subRes?.files || [])
+        .filter((f) => f.is_dir && !f.name.startsWith('.'))
+        .sort((a, b) => a.name.localeCompare(b.name))
     }
     if (services) {
       if (services.samba) sambaService.value = services.samba
@@ -572,22 +645,20 @@ async function runDiskBenchmark() {
 }
 
 async function addShare() {
-  if (!newShare.value.name || !newShare.value.path) return
+  const cleanName = newShare.value.name.trim()
+  const cleanPath = newShare.value.path.trim().replace(/\/+$/, '')
+  if (!cleanName || !cleanPath) return
   try {
     await apiRequest('/nas/shares', {
       method: 'POST',
-      body: JSON.stringify(newShare.value),
+      body: JSON.stringify({
+        ...newShare.value,
+        name: cleanName,
+        path: cleanPath,
+      }),
     })
     showAddShare.value = false
-    newShare.value = {
-      name: '',
-      path: '/mnt/sda1/share',
-      read_only: false,
-      guest_ok: true,
-      comment: '',
-      users: '',
-      password: '',
-    }
+    resetNewShareForm()
     showNotice('Đã thêm thư mục chia sẻ thành công!')
     await loadNAS()
   } catch (err: any) {
@@ -667,7 +738,7 @@ async function fetchGDriveConfig() {
       const folders = res.folders && res.folders.length > 0 ? res.folders : [
         {
           id: 'folder-1',
-          local_dir: res.local_dir || '/mnt/sda1/GDrive',
+          local_dir: res.local_dir || `${canonicalShareRoot.value}/GDrive`,
           drive_url: res.drive_url || '',
           drive_folder_id: res.drive_folder_id || '',
           enabled: true,
@@ -705,9 +776,10 @@ function addSyncFolder() {
     gdriveConfig.value.folders = []
   }
   const nextNum = gdriveConfig.value.folders.length + 1
+  const base = canonicalShareRoot.value.replace(/\/+$/, '')
   gdriveConfig.value.folders.push({
     id: 'folder-' + Date.now() + '-' + nextNum,
-    local_dir: '/mnt/sda1/Folder_' + nextNum,
+    local_dir: `${base}/Folder_${nextNum}`,
     drive_url: '',
     drive_folder_id: '',
     enabled: true,
@@ -826,9 +898,47 @@ async function resetCustomOAuthAndRefresh() {
   await refreshAccessTokenNow()
 }
 
+function onShareNameInput() {
+  const name = newShare.value.name.trim()
+  shareNameManuallyEdited.value = name.length > 0
+  if (!sharePathManuallyEdited.value) {
+    const base = canonicalShareRoot.value.replace(/\/+$/, '')
+    const safeSeg = name.replace(/[\\/]+/g, '').replace(/\.\.+/g, '')
+    newShare.value.path = safeSeg ? `${base}/${safeSeg}` : `${base}/`
+  }
+}
+
 function onSharePathInput() {
-  if (!newShare.value.name && newShare.value.path) {
-    const parts = newShare.value.path.split('/').filter(Boolean)
+  const raw = newShare.value.path || ''
+  const base = canonicalShareRoot.value.replace(/\/+$/, '')
+  sharePathManuallyEdited.value = raw !== '' && raw !== `${base}/`
+  if (shareNameManuallyEdited.value) return
+
+  // Do not grab parent directory name (e.g. "Share"/"share") while user is typing a trailing slash
+  if (!raw || raw.endsWith('/')) {
+    newShare.value.name = ''
+    return
+  }
+
+  const trimmed = raw.replace(/\/+$/, '')
+  const parts = trimmed.split('/').filter(Boolean)
+  if (parts.length <= 2 && (parts[0] === 'mnt' || parts[0] === 'media')) {
+    newShare.value.name = ''
+    return
+  }
+  if (trimmed === base && shares.value.some((s) => s.path.replace(/\/+$/, '') === base)) {
+    newShare.value.name = ''
+    return
+  }
+  newShare.value.name = parts[parts.length - 1] || ''
+}
+
+function onPickExistingShareDir(selectedPath: string) {
+  if (!selectedPath) return
+  newShare.value.path = selectedPath
+  sharePathManuallyEdited.value = true
+  if (!shareNameManuallyEdited.value) {
+    const parts = selectedPath.replace(/\/+$/, '').split('/').filter(Boolean)
     if (parts.length > 0) {
       newShare.value.name = parts[parts.length - 1]
     }
@@ -883,12 +993,35 @@ async function triggerGDriveSyncNow() {
     const res = await apiRequest<{ status: string; message: string }>('/nas/gdrive-sync/run', {
       method: 'POST',
     })
-    showNotice(res?.message || 'Đang tiến hành đồng bộ 2 chiều...')
+    showNotice(res?.message || 'Đang tiến hành đồng bộ với Google Drive...')
     gdriveConfig.value.is_syncing = true
     startGDrivePolling()
   } catch (err: any) {
-    showError('Không thể kích hoạt đồng bộ: ' + (err?.message || err))
-    syncingGDrive.value = false
+    const msg = String(err?.message || err || '')
+    if (msg.includes('đang chạy') || msg.includes('đang được thực hiện') || msg.includes('409')) {
+      showNotice('Tiến trình đồng bộ đang chạy ngầm — đang tự kết nối lại Nhật Ký tiến độ…')
+      gdriveConfig.value.is_syncing = true
+      startGDrivePolling()
+    } else {
+      showError('Không thể kích hoạt đồng bộ: ' + msg)
+      syncingGDrive.value = false
+    }
+  }
+}
+
+async function stopGDriveSyncNow() {
+  if (stoppingGDrive.value) return
+  stoppingGDrive.value = true
+  try {
+    const res = await apiRequest<{ stopped: boolean; message: string }>('/nas/gdrive-sync/stop', {
+      method: 'POST',
+    })
+    showNotice(res?.message || 'Đã gửi lệnh dừng đồng bộ Google Drive!')
+    startGDrivePolling()
+  } catch (err: any) {
+    showError('Không thể dừng đồng bộ: ' + (err?.message || err))
+  } finally {
+    stoppingGDrive.value = false
   }
 }
 
@@ -1358,7 +1491,7 @@ onUnmounted(() => {
             <button
               type="button"
               class="btn-primary text-xs py-1.5 px-3 font-bold flex items-center gap-1 shadow"
-              @click="showAddShare = !showAddShare"
+              @click="toggleAddShareForm"
              :aria-expanded="showAddShare">
               <span>{{ showAddShare ? '✕ Đóng' : '+ Thêm Thư Mục Chia Sẻ' }}</span>
             </button>
@@ -1383,18 +1516,32 @@ onUnmounted(() => {
                   type="text"
                   required
                   class="pro-input mono w-full"
-                  placeholder="Ví dụ: Media, New Image, Phim" aria-label="Tên Share (Tên hiển thị trên mạng)" />
+                  placeholder="Ví dụ: Media, Image, Thuỷ"
+                  @input="onShareNameInput" aria-label="Tên Share (Tên hiển thị trên mạng)" />
               </div>
 
               <div>
                 <label class="block text-[10.5px] text-gray-400 uppercase mb-1">Đường Dẫn Trên Ổ Đĩa (Path)</label>
-                <input
-                  v-model="newShare.path"
-                  type="text"
-                  required
-                  class="pro-input mono w-full"
-                  placeholder="/mnt/sda1/media"
-                  @input="onSharePathInput" aria-label="Đường Dẫn Trên Ổ Đĩa (Path)" />
+                <div class="flex gap-1.5">
+                  <input
+                    v-model="newShare.path"
+                    type="text"
+                    required
+                    class="pro-input mono w-full"
+                    :placeholder="canonicalShareRoot + '/TenThuMuc'"
+                    @input="onSharePathInput" aria-label="Đường Dẫn Trên Ổ Đĩa (Path)" />
+                  <select
+                    v-if="quickFolderOptions.length > 0"
+                    class="pro-input mono text-xs w-36 shrink-0 bg-gray-900"
+                    aria-label="Chọn nhanh thư mục có sẵn"
+                    @change="(e: any) => { if (e.target.value) { onPickExistingShareDir(e.target.value); e.target.value = ''; } }"
+                  >
+                    <option value="">-- Có sẵn --</option>
+                    <option v-for="opt in quickFolderOptions" :key="opt.path" :value="opt.path">
+                      {{ opt.label }}
+                    </option>
+                  </select>
+                </div>
               </div>
 
               <div>
@@ -1672,9 +1819,9 @@ onUnmounted(() => {
                 <span class="font-bold text-white text-sm">Đồng Bộ 2 Chiều Google Drive (Cloud Bi-Directional Sync)</span>
                 <span
                   class="badge"
-                  :class="gdriveConfig.is_syncing ? 'badge-amber animate-pulse font-bold' : (gdriveConfig.enabled ? 'badge-green' : 'badge-red')"
+                  :class="gdriveConfig.is_syncing ? 'badge-amber animate-pulse font-bold' : (gdriveConfig.enabled ? 'badge-green' : 'badge-gray')"
                 >
-                  {{ gdriveConfig.is_syncing ? 'ĐANG ĐỒNG BỘ 2 CHIỀU...' : (gdriveConfig.enabled ? 'TỰ ĐỘNG CHẠY THEO LỊCH' : 'ĐÃ DỪNG') }}
+                  {{ gdriveConfig.is_syncing ? 'ĐANG ĐỒNG BỘ...' : (gdriveConfig.enabled ? 'TỰ ĐỘNG CHẠY THEO LỊCH' : 'CHẾ ĐỘ THỦ CÔNG') }}
                 </span>
               </div>
               <p class="text-[11.5px] text-gray-400 mt-0.5">
@@ -1691,6 +1838,15 @@ onUnmounted(() => {
               @click="fetchGDriveConfig"
             >
               ↻ Làm Mới
+            </button>
+            <button
+              v-if="gdriveConfig.is_syncing"
+              type="button"
+              class="btn-danger text-xs py-1.5 px-3.5 font-bold shadow-md"
+              :disabled="stoppingGDrive"
+              @click="stopGDriveSyncNow"
+            >
+              {{ stoppingGDrive ? '⏳ Đang dừng…' : '⏹ Dừng Đồng Bộ' }}
             </button>
             <button
               type="button"
@@ -1798,11 +1954,10 @@ onUnmounted(() => {
                         class="pro-input mono text-xs w-44 shrink-0 bg-gray-900"
                         @change="(e: any) => { if (e.target.value) { folder.local_dir = e.target.value; e.target.value = ''; } }" aria-label="Thư Mục Cục Bộ Trên Router / Ổ Cứng USB:">
                         <option value="">-- Chọn Nhanh --</option>
-                        <option value="/mnt/sda1/GDrive">/mnt/sda1/GDrive</option>
-                        <option value="/mnt/sda1/downloads">/mnt/sda1/downloads</option>
-                        <option v-for="s in shares" :key="s.name" :value="s.path">{{ s.name }} ({{ s.path }})</option>
-                        <option value="/overlay/downloads">/overlay/downloads</option>
-                        <option value="/overlay/share">/overlay/share (NAND)</option>
+                        <option v-for="opt in quickFolderOptions" :key="opt.path" :value="opt.path">{{ opt.label }}</option>
+                        <option v-if="!quickFolderOptions.some(o => o.path === canonicalShareRoot + '/GDrive')" :value="canonicalShareRoot + '/GDrive'">{{ canonicalShareRoot }}/GDrive</option>
+                        <option v-if="!quickFolderOptions.some(o => o.path === canonicalShareRoot + '/Downloads')" :value="canonicalShareRoot + '/Downloads'">{{ canonicalShareRoot }}/Downloads</option>
+                        <option value="/overlay/gdrive">/overlay/gdrive (NAND)</option>
                       </select>
                     </div>
                   </div>

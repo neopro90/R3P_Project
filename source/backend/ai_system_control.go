@@ -209,12 +209,23 @@ func formatMiniLabLiveStatus() string {
 func formatAILiveStatus() string {
 	cfg := loadAIConfig()
 	rt := getAIRuntimeStatus()
+	primary, backup := resolveAIAgentOrder(cfg)
+	slot1Role := "CHÍNH"
+	slot2Role := "DỰ PHÒNG"
+	if normalizePrimarySlot(cfg.PrimarySlot) == "slot2" {
+		slot1Role = "DỰ PHÒNG"
+		slot2Role = "CHÍNH"
+	}
 	var sb strings.Builder
 	sb.WriteString("## AI Agent & Auto-Failover (r3p.db -> settings/ai_config)\n")
-	fmt.Fprintf(&sb, "- API Chính: provider=%s | model=%s | has_key=%v\n", cfg.Provider, cfg.Model, cfg.HasAPIKey)
+	fmt.Fprintf(&sb, "- Agent Chính đang chỉ định (primary_slot=%s): %s (%s) | has_key=%v\n",
+		primary.SlotID, primary.Provider, primary.Model, primary.Usable)
+	fmt.Fprintf(&sb, "- Agent Dự Phòng (%s, Auto-Failover enabled=%v): %s (%s) | has_key=%v\n",
+		backup.SlotID, cfg.FallbackEnabled, backup.Provider, backup.Model, backup.Usable)
+	fmt.Fprintf(&sb, "- Chi tiết 2 slot: slot1[%s]=%s/%s (has_key=%v) | slot2[%s]=%s/%s (has_key=%v)\n",
+		slot1Role, cfg.Provider, cfg.Model, cfg.HasAPIKey,
+		slot2Role, cfg.FallbackProvider, cfg.FallbackModel, cfg.HasFallbackAPIKey)
 	fmt.Fprintf(&sb, "- Chỉnh sửa/Tạo ảnh AI: enabled=%v | model=%s\n", cfg.ImageEditEnabled, formatImageModelLabel(cfg.ImageModel))
-	fmt.Fprintf(&sb, "- API Phụ (Auto-Failover): enabled=%v | provider=%s | model=%s | has_key=%v\n",
-		cfg.FallbackEnabled, cfg.FallbackProvider, cfg.FallbackModel, cfg.HasFallbackAPIKey)
 	fmt.Fprintf(&sb, "- Quyền thực thi: allow_exec=%v | auto_execute=%v | telegram_ai_enabled=%v\n",
 		cfg.AllowExec, cfg.AutoExecute, cfg.TelegramAIEnabled)
 	fmt.Fprintf(&sb, "- Runtime: last_provider=%s | last_model=%s | used_fallback=%v | failover_count=%d\n",
@@ -382,10 +393,7 @@ func applyR3PSettingsForTool(body string) (string, error) {
 				errs = append(errs, "gdrive.sync_now cần giá trị true")
 				continue
 			}
-			gdriveConfigLock.RLock()
-			syncing := currentGDriveCfg.IsSyncing
-			gdriveConfigLock.RUnlock()
-			if syncing {
+			if gdriveSyncActive.Load() {
 				results = append(results, "INFO: Google Drive đang trong tiến trình đồng bộ rồi.")
 			} else {
 				go runGDriveSyncNow()
@@ -614,6 +622,57 @@ func applyR3PSettingsForTool(body string) (string, error) {
 			tgts := runLabMonitorPass(cfg)
 			results = append(results, fmt.Sprintf("OK: Đã kiểm tra %d mục tiêu giám sát Uptime.", len(tgts)))
 
+		case "ai.primary_slot", "ai.primary_agent":
+			v := strings.ToLower(strings.TrimSpace(val))
+			if v == "" {
+				errs = append(errs, "ai.primary_slot không được rỗng (nhập slot1, slot2, hoặc tên provider như gemini/deepseek)")
+				continue
+			}
+			aiConfigUpdateMu.Lock()
+			cfg := loadAIConfig()
+			targetSlot := ""
+			switch v {
+			case "slot1", "1", "primary":
+				targetSlot = "slot1"
+			case "slot2", "2", "fallback", "secondary", "backup":
+				targetSlot = "slot2"
+			default:
+				p1 := strings.ToLower(strings.TrimSpace(cfg.Provider))
+				p2 := strings.ToLower(strings.TrimSpace(cfg.FallbackProvider))
+				m1 := strings.ToLower(strings.TrimSpace(cfg.Model))
+				m2 := strings.ToLower(strings.TrimSpace(cfg.Model))
+				_ = m2
+				m2 = strings.ToLower(strings.TrimSpace(cfg.FallbackModel))
+				switch {
+				case p1 == v || strings.Contains(m1, v):
+					targetSlot = "slot1"
+				case p2 == v || strings.Contains(m2, v):
+					targetSlot = "slot2"
+				}
+			}
+			if targetSlot == "" {
+				aiConfigUpdateMu.Unlock()
+				errs = append(errs, fmt.Sprintf("không tìm thấy Agent khớp %q trong slot1 (%s/%s) hoặc slot2 (%s/%s)", val, cfg.Provider, cfg.Model, cfg.FallbackProvider, cfg.FallbackModel))
+				continue
+			}
+			if targetSlot == "slot1" && !hasUsableSlot1AI(cfg) {
+				aiConfigUpdateMu.Unlock()
+				errs = append(errs, fmt.Sprintf("không thể đặt slot1 (%s) làm Agent chính vì chưa có API Key", cfg.Provider))
+				continue
+			}
+			if targetSlot == "slot2" && !hasUsableSlot2AI(cfg) {
+				aiConfigUpdateMu.Unlock()
+				errs = append(errs, fmt.Sprintf("không thể đặt slot2 (%s) làm Agent chính vì chưa có API Key", cfg.FallbackProvider))
+				continue
+			}
+			cfg.PrimarySlot = targetSlot
+			saveAIConfig(cfg)
+			primaryAfter, backupAfter := resolveAIAgentOrder(cfg)
+			aiConfigUpdateMu.Unlock()
+			results = append(results, fmt.Sprintf("OK: Agent chính hiện tại = %s (%s / %s), Agent dự phòng = %s (%s / %s) [đã lưu r3p.db]",
+				primaryAfter.SlotID, primaryAfter.Provider, primaryAfter.Model,
+				backupAfter.SlotID, backupAfter.Provider, backupAfter.Model))
+
 		case "ai.fallback_enabled":
 			b, err := parseBoolSetting(val)
 			if err != nil {
@@ -708,7 +767,7 @@ func buildTargetedLiveR3PContextForQuery(userQuery string) string {
 	if containsAnySubstr(q, "mini lab", "minilab", "ubi", "nand", "bad peb", "watchdog", "uptime", "standby", "dhcp") {
 		add("lab", formatMiniLabLiveStatus)
 	}
-	if containsAnySubstr(q, "deepseek", "failover", "du phong", "api phu", "cau hinh ai") {
+	if containsAnySubstr(q, "deepseek", "gemini", "failover", "du phong", "api phu", "cau hinh ai", "agent chinh", "agent phu", "doi agent", "chuyen agent") {
 		add("ai", formatAILiveStatus)
 	}
 	if len(blocks) == 0 {

@@ -50,7 +50,14 @@ func isSda1Mounted() bool {
 
 func getDefaultDownloadOutputDir() string {
 	if isSda1Mounted() {
-		d := "/mnt/sda1/downloads"
+		d := "/mnt/sda1/Share/Downloads"
+		if _, err := os.Stat("/mnt/sda1/Share"); os.IsNotExist(err) {
+			d = "/mnt/sda1/downloads"
+		} else if _, err := os.Stat("/mnt/sda1/Share/Downloads"); os.IsNotExist(err) {
+			if st, legErr := os.Stat("/mnt/sda1/downloads"); legErr == nil && st.IsDir() {
+				d = "/mnt/sda1/downloads"
+			}
+		}
 		_ = os.MkdirAll(d, 0755)
 		return d
 	}

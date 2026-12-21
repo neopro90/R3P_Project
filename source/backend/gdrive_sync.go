@@ -2,15 +2,18 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/md5"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"mime"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/textproto"
 	"net/url"
@@ -18,9 +21,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	_ "time/tzdata"
 )
@@ -94,20 +99,118 @@ type localSyncFile struct {
 }
 
 var (
-	gdriveSyncLock    sync.Mutex
-	gdriveConfigLock  sync.RWMutex
-	gdriveTokenMu     sync.Mutex
-	currentGDriveCfg  GDriveSyncConfig
-	gdriveLogHistory  []string
-	systemTimeLoc     *time.Location
-	systemTimeLocOnce sync.Once
-	gdriveHTTPClient  = &http.Client{
-		Timeout: 300 * time.Second, // 5 min timeout per request
+	gdriveSyncLock     sync.Mutex
+	gdriveSyncActive   atomic.Bool
+	gdriveSyncCancelMu sync.Mutex
+	gdriveSyncCancel   context.CancelFunc
+	gdriveConfigLock   sync.RWMutex
+	gdriveTokenMu      sync.Mutex
+	currentGDriveCfg   GDriveSyncConfig
+	gdriveLogHistory   []string
+	systemTimeLoc      *time.Location
+	systemTimeLocOnce  sync.Once
+	gdriveHTTPClient   = &http.Client{
+		Timeout: 120 * time.Second, // Metadata API calls (list/create/token)
+	}
+	// gdriveTransferClient handles streaming downloads/uploads of arbitrarily large files
+	// without an artificial 5-minute total-wall-clock cutoff; stalls are caught via idle-read deadlines.
+	gdriveTransferClient = &http.Client{
+		Timeout: 0,
+		Transport: &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+			DialContext: (&net.Dialer{
+				Timeout:   30 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			TLSHandshakeTimeout:   20 * time.Second,
+			ResponseHeaderTimeout: 60 * time.Second,
+			IdleConnTimeout:       90 * time.Second,
+			ExpectContinueTimeout: 5 * time.Second,
+		},
 	}
 	gdriveOAuthTokenEndpoint        = "https://oauth2.googleapis.com/token"
 	gdrivePlaygroundRefreshEndpoint = "https://developers.google.com/oauthplayground/refreshAccessToken"
 	gdriveAPIBaseURL                = "https://www.googleapis.com"
+	gdriveDownloadIdleTimeout       = 90 * time.Second
 )
+
+var errGDriveStreamStalled = errors.New("kết nối tải tệp bị treo quá thời gian chờ")
+
+// extractGDriveResourceKey parses optional ?resourcekey=... from a shared Drive folder URL.
+func extractGDriveResourceKey(rawURL string) string {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return ""
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	rk := strings.TrimSpace(u.Query().Get("resourcekey"))
+	if rk == "" {
+		rk = strings.TrimSpace(u.Query().Get("resourceKey"))
+	}
+	if len(rk) > 128 || strings.ContainsAny(rk, "\r\n, /") {
+		return ""
+	}
+	return rk
+}
+
+// gdriveIdleProgressReader wraps a streaming response body so that active transfers can run
+// arbitrarily long (large videos on slow links), while truly stalled streams cancel after idleTimeout.
+type gdriveIdleProgressReader struct {
+	r            io.Reader
+	timer        *time.Timer
+	idleTimeout  time.Duration
+	stalled      atomic.Bool
+	label        string
+	expectedSize int64
+	downloaded   int64
+	lastLogAt    time.Time
+}
+
+func newGDriveIdleProgressReader(r io.Reader, idleTimeout time.Duration, cancel context.CancelFunc, label string, expectedSize int64) *gdriveIdleProgressReader {
+	pr := &gdriveIdleProgressReader{
+		r:            r,
+		idleTimeout:  idleTimeout,
+		label:        label,
+		expectedSize: expectedSize,
+		lastLogAt:    time.Now(),
+	}
+	if idleTimeout > 0 && cancel != nil {
+		pr.timer = time.AfterFunc(idleTimeout, func() {
+			pr.stalled.Store(true)
+			cancel()
+		})
+	}
+	return pr
+}
+
+func (p *gdriveIdleProgressReader) Read(buf []byte) (int, error) {
+	n, err := p.r.Read(buf)
+	if n > 0 {
+		if p.timer != nil {
+			p.timer.Reset(p.idleTimeout)
+		}
+		p.downloaded += int64(n)
+		if p.expectedSize >= 20*1024*1024 && time.Since(p.lastLogAt) >= 30*time.Second {
+			p.lastLogAt = time.Now()
+			pct := float64(p.downloaded) * 100 / float64(p.expectedSize)
+			appendGDriveLog(fmt.Sprintf("    ⏳ Đang tải '%s': %.1f / %.1f MB (%.0f%%)...",
+				p.label, float64(p.downloaded)/(1024*1024), float64(p.expectedSize)/(1024*1024), pct))
+		}
+	}
+	if err != nil && p.stalled.Load() {
+		return n, errGDriveStreamStalled
+	}
+	return n, err
+}
+
+func (p *gdriveIdleProgressReader) Stop() {
+	if p.timer != nil {
+		p.timer.Stop()
+	}
+}
 
 const (
 	gdriveConfigPrimaryPath  = "/etc/r3p/gdrive_sync.json"
@@ -704,7 +807,7 @@ func startGDriveScheduler() {
 		refreshToken := currentGDriveCfg.RefreshToken
 		gdriveConfigLock.RUnlock()
 
-		if !enabled || interval <= 0 || isSyncing || (folderID == "" && token == "" && refreshToken == "") {
+		if !enabled || interval <= 0 || isSyncing || gdriveSyncActive.Load() || (folderID == "" && token == "" && refreshToken == "") {
 			continue
 		}
 
@@ -732,7 +835,19 @@ func runGDriveSyncNow() {
 		appendGDriveLog("⚠️ Quá trình đồng bộ đang chạy, bỏ qua yêu cầu trùng lặp.")
 		return
 	}
-	defer gdriveSyncLock.Unlock()
+	gdriveSyncActive.Store(true)
+	syncCtx, cancelSync := context.WithCancel(context.Background())
+	gdriveSyncCancelMu.Lock()
+	gdriveSyncCancel = cancelSync
+	gdriveSyncCancelMu.Unlock()
+	defer func() {
+		cancelSync()
+		gdriveSyncCancelMu.Lock()
+		gdriveSyncCancel = nil
+		gdriveSyncCancelMu.Unlock()
+		gdriveSyncActive.Store(false)
+		gdriveSyncLock.Unlock()
+	}()
 
 	gdriveConfigLock.Lock()
 	currentGDriveCfg.IsSyncing = true
@@ -815,10 +930,20 @@ func runGDriveSyncNow() {
 	}
 
 	totalSynced := 0
+	stoppedByUser := false
 
 	for idx, folderMap := range activeFolders {
-		localDir := folderMap.LocalDir
+		if syncCtx.Err() != nil {
+			stoppedByUser = true
+			break
+		}
+		localDir := canonicalizeExistingPathCase(folderMap.LocalDir)
 		folderID := folderMap.DriveFolderID
+		resourceKey := extractGDriveResourceKey(folderMap.DriveURL)
+		resourceKeyHeader := ""
+		if resourceKey != "" {
+			resourceKeyHeader = folderID + "/" + resourceKey
+		}
 
 		appendGDriveLog(fmt.Sprintf("📂 [%d/%d] Đang đồng bộ thư mục: %s <---> Google Drive (%s)...", idx+1, len(activeFolders), localDir, folderID))
 
@@ -834,11 +959,15 @@ func runGDriveSyncNow() {
 		var driveFiles map[string]gdriveSyncFile
 		err := retryOnGDriveAuth(&token, refreshToken, func(tok string) error {
 			var scanErr error
-			driveFolders, driveFiles, scanErr = scanGDriveTree(tok, folderID)
+			driveFolders, driveFiles, scanErr = scanGDriveTreeCtx(syncCtx, tok, folderID, resourceKeyHeader)
 			return scanErr
 		})
 
 		if err != nil {
+			if syncCtx.Err() != nil {
+				stoppedByUser = true
+				break
+			}
 			appendGDriveLog(fmt.Sprintf("  ❌ LỖI truy vấn Google Drive: %v", err))
 			continue
 		}
@@ -854,34 +983,63 @@ func runGDriveSyncNow() {
 
 		folderSynced := 0
 
-		// Action A: Files on Google Drive but not local -> Download
+		// Action A: Files on Google Drive but not local -> Download (smaller files first so photos finish fast)
 		if direction == "two_way" || direction == "download_only" {
+			pendingDownloads := make([]gdriveSyncFile, 0, len(driveFiles))
 			for relPath, dFile := range driveFiles {
 				if _, exists := localFiles[relPath]; !exists {
-					destPath, ok := safeJoinUnderBase(localDir, relPath)
-					if !ok {
-						appendGDriveLog(fmt.Sprintf("    ⚠️ Bỏ qua đường dẫn Drive không an toàn: %s", relPath))
-						continue
-					}
-					_ = os.MkdirAll(filepath.Dir(destPath), 0755)
-
-					appendGDriveLog(fmt.Sprintf("  ⬇️ [DOWNLOAD] Tải tệp mới: %s (%d bytes)", relPath, dFile.Size))
-					dlErr := retryOnGDriveAuth(&token, refreshToken, func(tok string) error {
-						return downloadGDriveFile(tok, dFile.ID, destPath, dFile.ModifiedTime)
-					})
-					if dlErr != nil {
-						appendGDriveLog(fmt.Sprintf("    ❌ Lỗi tải '%s': %v", relPath, dlErr))
-					} else {
-						folderSynced++
-						appendGDriveLog(fmt.Sprintf("    ✅ Đã tải về thành công: %s", relPath))
-					}
+					pendingDownloads = append(pendingDownloads, dFile)
 				}
 			}
+			sort.Slice(pendingDownloads, func(i, j int) bool {
+				if pendingDownloads[i].Size != pendingDownloads[j].Size {
+					return pendingDownloads[i].Size < pendingDownloads[j].Size
+				}
+				return pendingDownloads[i].RelPath < pendingDownloads[j].RelPath
+			})
+
+			for _, dFile := range pendingDownloads {
+				if syncCtx.Err() != nil {
+					stoppedByUser = true
+					break
+				}
+				relPath := dFile.RelPath
+				destPath, ok := safeJoinUnderBase(localDir, relPath)
+				if !ok {
+					appendGDriveLog(fmt.Sprintf("    ⚠️ Bỏ qua đường dẫn Drive không an toàn: %s", relPath))
+					continue
+				}
+				_ = os.MkdirAll(filepath.Dir(destPath), 0755)
+
+				appendGDriveLog(fmt.Sprintf("  ⬇️ [DOWNLOAD] Tải tệp mới: %s (%d bytes)", relPath, dFile.Size))
+				dlErr := retryOnGDriveAuth(&token, refreshToken, func(tok string) error {
+					return downloadGDriveFileCtx(syncCtx, tok, dFile.ID, resourceKeyHeader, destPath, dFile.ModifiedTime, dFile.Size, relPath)
+				})
+				if dlErr != nil {
+					if syncCtx.Err() != nil {
+						stoppedByUser = true
+						break
+					}
+					appendGDriveLog(fmt.Sprintf("    ❌ Lỗi tải '%s': %v", relPath, dlErr))
+				} else {
+					folderSynced++
+					appendGDriveLog(fmt.Sprintf("    ✅ Đã tải về thành công: %s", relPath))
+				}
+			}
+		}
+
+		if stoppedByUser {
+			totalSynced += folderSynced
+			break
 		}
 
 		// Action B: Files locally but not on Google Drive -> Upload
 		if direction == "two_way" || direction == "upload_only" {
 			for relPath, lFile := range localFiles {
+				if syncCtx.Err() != nil {
+					stoppedByUser = true
+					break
+				}
 				if _, exists := driveFiles[relPath]; !exists {
 					targetFolderID, err := ensureGDriveFolderPath(&token, refreshToken, folderID, lFile.ParentRelDir, driveFolders)
 					if err != nil {
@@ -891,9 +1049,13 @@ func runGDriveSyncNow() {
 
 					appendGDriveLog(fmt.Sprintf("  ⬆️ [UPLOAD] Tải tệp mới lên Drive: %s (%d bytes)", relPath, lFile.Size))
 					upErr := retryOnGDriveAuth(&token, refreshToken, func(tok string) error {
-						return uploadGDriveMultipart(tok, targetFolderID, lFile.FullPath, lFile.Name)
+						return uploadGDriveMultipartCtx(syncCtx, tok, targetFolderID, lFile.FullPath, lFile.Name)
 					})
 					if upErr != nil {
+						if syncCtx.Err() != nil {
+							stoppedByUser = true
+							break
+						}
 						appendGDriveLog(fmt.Sprintf("    ❌ Lỗi tải lên '%s': %v", relPath, upErr))
 					} else {
 						folderSynced++
@@ -903,9 +1065,18 @@ func runGDriveSyncNow() {
 			}
 		}
 
+		if stoppedByUser {
+			totalSynced += folderSynced
+			break
+		}
+
 		// Action C: Files existing in BOTH local and Drive -> Compare MD5 / timestamps
 		if direction == "two_way" {
 			for relPath, lFile := range localFiles {
+				if syncCtx.Err() != nil {
+					stoppedByUser = true
+					break
+				}
 				dFile, exists := driveFiles[relPath]
 				if !exists {
 					continue
@@ -925,9 +1096,13 @@ func runGDriveSyncNow() {
 				if diff > 3*time.Second {
 					appendGDriveLog(fmt.Sprintf("  ⬆️ [UPDATE DRIVE] Tệp cục bộ mới hơn: %s", relPath))
 					patchErr := retryOnGDriveAuth(&token, refreshToken, func(tok string) error {
-						return patchGDriveFile(tok, dFile.ID, lFile.FullPath)
+						return patchGDriveFileCtx(syncCtx, tok, dFile.ID, lFile.FullPath)
 					})
 					if patchErr != nil {
+						if syncCtx.Err() != nil {
+							stoppedByUser = true
+							break
+						}
 						appendGDriveLog(fmt.Sprintf("    ❌ Lỗi cập nhật lên Drive '%s': %v", relPath, patchErr))
 					} else {
 						folderSynced++
@@ -937,9 +1112,13 @@ func runGDriveSyncNow() {
 					appendGDriveLog(fmt.Sprintf("  ⬇️ [UPDATE LOCAL] Tệp Drive mới hơn: %s", relPath))
 					destPath := lFile.FullPath
 					dlErr := retryOnGDriveAuth(&token, refreshToken, func(tok string) error {
-						return downloadGDriveFile(tok, dFile.ID, destPath, dFile.ModifiedTime)
+						return downloadGDriveFileCtx(syncCtx, tok, dFile.ID, resourceKeyHeader, destPath, dFile.ModifiedTime, dFile.Size, relPath)
 					})
 					if dlErr != nil {
+						if syncCtx.Err() != nil {
+							stoppedByUser = true
+							break
+						}
 						appendGDriveLog(fmt.Sprintf("    ❌ Lỗi cập nhật về máy '%s': %v", relPath, dlErr))
 					} else {
 						folderSynced++
@@ -950,6 +1129,15 @@ func runGDriveSyncNow() {
 		}
 
 		totalSynced += folderSynced
+		if stoppedByUser {
+			break
+		}
+	}
+
+	if stoppedByUser {
+		appendGDriveLog(fmt.Sprintf("🛑 [ĐÃ DỪNG] Người dùng đã dừng tiến trình đồng bộ (đã xử lý %d tệp trước khi dừng).", totalSynced))
+		finishGDriveSync("idle", totalSynced)
+		return
 	}
 
 	appendGDriveLog(fmt.Sprintf("🏁 [HOÀN TẤT] Đồng bộ xong %d cặp thư mục. Tổng số tệp xử lý/cập nhật: %d tệp.", len(activeFolders), totalSynced))
@@ -1002,6 +1190,10 @@ func getFileMD5(filePath string) (string, error) {
 
 // scanGDriveTree performs BFS traversal to discover all subfolders and files
 func scanGDriveTree(token string, rootFolderID string) (map[string]string, map[string]gdriveSyncFile, error) {
+	return scanGDriveTreeCtx(context.Background(), token, rootFolderID, "")
+}
+
+func scanGDriveTreeCtx(ctx context.Context, token string, rootFolderID string, resourceKeyHeader string) (map[string]string, map[string]gdriveSyncFile, error) {
 	driveFolders := make(map[string]string)
 	driveFolders[""] = rootFolderID
 	driveFiles := make(map[string]gdriveSyncFile)
@@ -1013,12 +1205,17 @@ func scanGDriveTree(token string, rootFolderID string) (map[string]string, map[s
 	queue := []queueItem{{folderID: rootFolderID, relPath: ""}}
 
 	for len(queue) > 0 {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
 		curr := queue[0]
 		queue = queue[1:]
 
-		items, err := queryGDriveFolderItems(token, curr.folderID)
+		items, err := queryGDriveFolderItemsCtx(ctx, token, curr.folderID, resourceKeyHeader)
 		if err != nil {
-			appendGDriveLog(fmt.Sprintf("⚠️ Lỗi quét thư mục Drive '%s': %v", curr.relPath, err))
+			if ctx.Err() == nil {
+				appendGDriveLog(fmt.Sprintf("⚠️ Lỗi quét thư mục Drive '%s': %v", curr.relPath, err))
+			}
 			return nil, nil, err
 		}
 
@@ -1081,9 +1278,9 @@ func safeJoinUnderBase(baseDir, relPath string) (string, bool) {
 	return joined, true
 }
 
-func queryGDriveFolderPage(token, folderID, pageToken string) (*gdriveFileListResponse, error) {
+func queryGDriveFolderPageCtx(ctx context.Context, token, folderID, pageToken, resourceKeyHeader string) (*gdriveFileListResponse, error) {
 	apiURL := fmt.Sprintf(
-		"%s/drive/v3/files?q='%s'+in+parents+and+trashed=false&fields=nextPageToken,files(id,name,mimeType,size,md5Checksum,modifiedTime)&pageSize=1000",
+		"%s/drive/v3/files?q='%s'+in+parents+and+trashed=false&fields=nextPageToken,files(id,name,mimeType,size,md5Checksum,modifiedTime)&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true",
 		strings.TrimRight(gdriveAPIBaseURL, "/"),
 		url.QueryEscape(folderID),
 	)
@@ -1091,12 +1288,15 @@ func queryGDriveFolderPage(token, folderID, pageToken string) (*gdriveFileListRe
 		apiURL += "&pageToken=" + url.QueryEscape(pageToken)
 	}
 
-	req, err := http.NewRequest("GET", apiURL, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
+	if resourceKeyHeader != "" {
+		req.Header.Set("X-Goog-Drive-Resource-Keys", resourceKeyHeader)
+	}
 
 	resp, err := gdriveHTTPClient.Do(req)
 	if err != nil {
@@ -1116,13 +1316,16 @@ func queryGDriveFolderPage(token, folderID, pageToken string) (*gdriveFileListRe
 	return &listResp, nil
 }
 
-// queryGDriveFolderItems queries all direct children of folderID
-func queryGDriveFolderItems(token, folderID string) ([]gdriveRawItem, error) {
+// queryGDriveFolderItemsCtx queries all direct children of folderID
+func queryGDriveFolderItemsCtx(ctx context.Context, token, folderID, resourceKeyHeader string) ([]gdriveRawItem, error) {
 	var results []gdriveRawItem
 	pageToken := ""
 
 	for {
-		listResp, err := queryGDriveFolderPage(token, folderID, pageToken)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		listResp, err := queryGDriveFolderPageCtx(ctx, token, folderID, pageToken, resourceKeyHeader)
 		if err != nil {
 			return nil, err
 		}
@@ -1268,14 +1471,24 @@ func createGDriveFolder(token, parentID, folderName string) (string, error) {
 
 // downloadGDriveFile downloads a file from Google Drive and preserves timestamp
 func downloadGDriveFile(token, fileID, destPath string, modTime time.Time) error {
-	apiURL := fmt.Sprintf("%s/drive/v3/files/%s?alt=media", strings.TrimRight(gdriveAPIBaseURL, "/"), url.PathEscape(fileID))
-	req, err := http.NewRequest("GET", apiURL, nil)
+	return downloadGDriveFileCtx(context.Background(), token, fileID, "", destPath, modTime, 0, filepath.Base(destPath))
+}
+
+func downloadGDriveFileCtx(parentCtx context.Context, token, fileID, resourceKeyHeader, destPath string, modTime time.Time, expectedSize int64, logLabel string) error {
+	reqCtx, cancelReq := context.WithCancel(parentCtx)
+	defer cancelReq()
+
+	apiURL := fmt.Sprintf("%s/drive/v3/files/%s?alt=media&supportsAllDrives=true", strings.TrimRight(gdriveAPIBaseURL, "/"), url.PathEscape(fileID))
+	req, err := http.NewRequestWithContext(reqCtx, "GET", apiURL, nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	if resourceKeyHeader != "" {
+		req.Header.Set("X-Goog-Drive-Resource-Keys", resourceKeyHeader)
+	}
 
-	resp, err := gdriveHTTPClient.Do(req)
+	resp, err := gdriveTransferClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -1292,11 +1505,17 @@ func downloadGDriveFile(token, fileID, destPath string, modTime time.Time) error
 		return err
 	}
 
-	_, err = io.Copy(out, resp.Body)
-	out.Close()
+	progressReader := newGDriveIdleProgressReader(resp.Body, gdriveDownloadIdleTimeout, cancelReq, logLabel, expectedSize)
+	_, err = io.Copy(out, progressReader)
+	progressReader.Stop()
+	closeErr := out.Close()
 	if err != nil {
 		_ = os.Remove(tmpFile)
 		return err
+	}
+	if closeErr != nil {
+		_ = os.Remove(tmpFile)
+		return closeErr
 	}
 
 	if err := os.Rename(tmpFile, destPath); err != nil {
@@ -1313,6 +1532,10 @@ func downloadGDriveFile(token, fileID, destPath string, modTime time.Time) error
 
 // uploadGDriveMultipart uploads a new file to Google Drive using multipart/related
 func uploadGDriveMultipart(token, folderID, localPath, fileName string) error {
+	return uploadGDriveMultipartCtx(context.Background(), token, folderID, localPath, fileName)
+}
+
+func uploadGDriveMultipartCtx(ctx context.Context, token, folderID, localPath, fileName string) error {
 	fileInfo, err := os.Lstat(localPath)
 	if err != nil {
 		return err
@@ -1381,15 +1604,15 @@ func uploadGDriveMultipart(token, folderID, localPath, fileName string) error {
 		writeErr = mpw.Close()
 	}()
 
-	uploadURL := strings.TrimRight(gdriveAPIBaseURL, "/") + "/upload/drive/v3/files?uploadType=multipart"
-	req, err := http.NewRequest("POST", uploadURL, pr)
+	uploadURL := strings.TrimRight(gdriveAPIBaseURL, "/") + "/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true"
+	req, err := http.NewRequestWithContext(ctx, "POST", uploadURL, pr)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", fmt.Sprintf("multipart/related; boundary=%s", mpw.Boundary()))
 
-	resp, err := gdriveHTTPClient.Do(req)
+	resp, err := gdriveTransferClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -1406,6 +1629,10 @@ func uploadGDriveMultipart(token, folderID, localPath, fileName string) error {
 
 // patchGDriveFile updates an existing file on Google Drive with new local content
 func patchGDriveFile(token, fileID, localPath string) error {
+	return patchGDriveFileCtx(context.Background(), token, fileID, localPath)
+}
+
+func patchGDriveFileCtx(ctx context.Context, token, fileID, localPath string) error {
 	st, err := os.Lstat(localPath)
 	if err != nil {
 		return err
@@ -1419,8 +1646,8 @@ func patchGDriveFile(token, fileID, localPath string) error {
 	}
 	defer f.Close()
 
-	uploadURL := fmt.Sprintf("%s/upload/drive/v3/files/%s?uploadType=media", strings.TrimRight(gdriveAPIBaseURL, "/"), url.PathEscape(fileID))
-	req, err := http.NewRequest("PATCH", uploadURL, f)
+	uploadURL := fmt.Sprintf("%s/upload/drive/v3/files/%s?uploadType=media&supportsAllDrives=true", strings.TrimRight(gdriveAPIBaseURL, "/"), url.PathEscape(fileID))
+	req, err := http.NewRequestWithContext(ctx, "PATCH", uploadURL, f)
 	if err != nil {
 		return err
 	}
@@ -1432,7 +1659,7 @@ func patchGDriveFile(token, fileID, localPath string) error {
 	}
 	req.Header.Set("Content-Type", mimeType)
 
-	resp, err := gdriveHTTPClient.Do(req)
+	resp, err := gdriveTransferClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -1462,6 +1689,7 @@ func validateGDriveLocalDir(raw string) (string, error) {
 	if !allowed {
 		return "", fmt.Errorf("Thư mục đồng bộ cục bộ chỉ cho phép trong /mnt/<tên> hoặc /overlay/gdrive")
 	}
+	clean = canonicalizeExistingPathCase(clean)
 	for cur := clean; cur != "/" && cur != "."; cur = filepath.ToSlash(filepath.Dir(cur)) {
 		if st, err := os.Lstat(cur); err == nil && st.Mode()&os.ModeSymlink != 0 {
 			return "", fmt.Errorf("Không cho phép đồng bộ qua symbolic link (%s)", cur)
@@ -1496,6 +1724,12 @@ func publicGDriveConfig(cfg GDriveSyncConfig) GDriveSyncConfig {
 	if cfg.LastLog != nil {
 		out.LastLog = make([]string, len(cfg.LastLog))
 		copy(out.LastLog, cfg.LastLog)
+	}
+	if gdriveSyncActive.Load() {
+		out.IsSyncing = true
+		out.LastStatus = "syncing"
+	} else {
+		out.IsSyncing = false
 	}
 	out.AccessToken = maskGDriveSecret(cfg.AccessToken)
 	out.RefreshToken = maskGDriveSecret(cfg.RefreshToken)
@@ -1695,12 +1929,8 @@ func handleGDriveSyncRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	gdriveConfigLock.RLock()
-	isSyncing := currentGDriveCfg.IsSyncing
-	gdriveConfigLock.RUnlock()
-
-	if isSyncing {
-		writeJSON(w, http.StatusConflict, false, "Tiến trình đồng bộ đang được thực hiện.")
+	if gdriveSyncActive.Load() {
+		writeJSON(w, http.StatusConflict, false, "Tiến trình đồng bộ đang chạy ngầm. Xem chi tiết trong Nhật Ký hoặc bấm Dừng Đồng Bộ.")
 		return
 	}
 
@@ -1708,7 +1938,33 @@ func handleGDriveSyncRun(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, true, map[string]interface{}{
 		"status":  "started",
-		"message": "Đã bắt đầu tiến trình đồng bộ 2 chiều với Google Drive!",
+		"message": "Đã bắt đầu tiến trình đồng bộ với Google Drive!",
+	})
+}
+
+func handleGDriveSyncStop(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, false, "Method not allowed")
+		return
+	}
+
+	if !gdriveSyncActive.Load() {
+		writeJSON(w, http.StatusOK, true, map[string]interface{}{
+			"stopped": false,
+			"message": "Hiện không có tiến trình đồng bộ nào đang chạy.",
+		})
+		return
+	}
+
+	gdriveSyncCancelMu.Lock()
+	cancel := gdriveSyncCancel
+	gdriveSyncCancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	writeJSON(w, http.StatusOK, true, map[string]interface{}{
+		"stopped": true,
+		"message": "Đã gửi lệnh dừng tiến trình đồng bộ Google Drive!",
 	})
 }
 
@@ -1763,7 +2019,8 @@ func handleGDriveSyncClearLog(w http.ResponseWriter, r *http.Request) {
 	gdriveConfigLock.Lock()
 	gdriveLogHistory = []string{}
 	currentGDriveCfg.LastLog = []string{}
-	if currentGDriveCfg.IsSyncing {
+	// Never wipe IsSyncing/LastStatus while a real sync goroutine is still holding gdriveSyncLock!
+	if !gdriveSyncActive.Load() && currentGDriveCfg.IsSyncing {
 		currentGDriveCfg.IsSyncing = false
 		currentGDriveCfg.LastStatus = "idle"
 	}

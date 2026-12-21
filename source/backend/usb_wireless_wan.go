@@ -327,14 +327,20 @@ esac
 		_ = os.Symlink("/mnt/sda1", "/mnt/usb")
 		_ = os.Remove("/mnt/sda")
 		_ = os.Symlink("/mnt/sda1", "/mnt/sda")
-		_ = os.MkdirAll("/mnt/sda1/downloads", 0755)
-		_ = os.Chmod("/mnt/sda1/downloads", 0777)
 		if linfo, statErr := os.Lstat("/mnt/sda1/Share"); statErr == nil && linfo.Mode()&os.ModeSymlink != 0 {
 			_ = os.Remove("/mnt/sda1/Share")
 		}
 		if _, err := os.Stat("/mnt/sda1/Share"); os.IsNotExist(err) {
-			_ = os.MkdirAll("/mnt/sda1/share", 0755)
-			_ = os.Chmod("/mnt/sda1/share", 0777)
+			_ = os.MkdirAll("/mnt/sda1/Share", 0755)
+			_ = os.Chmod("/mnt/sda1/Share", 0777)
+		}
+		if _, err := os.Stat("/mnt/sda1/Share/Downloads"); os.IsNotExist(err) {
+			if _, legacyErr := os.Stat("/mnt/sda1/downloads"); legacyErr == nil {
+				_ = os.Chmod("/mnt/sda1/downloads", 0777)
+			} else {
+				_ = os.MkdirAll("/mnt/sda1/Share/Downloads", 0755)
+				_ = os.Chmod("/mnt/sda1/Share/Downloads", 0777)
+			}
 		}
 		ensureUsbNASShares()
 	}

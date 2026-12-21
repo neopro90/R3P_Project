@@ -2230,6 +2230,7 @@ func main() {
 	mux.HandleFunc("/api/v1/nas/users", cors(handleNASUsers, "GET", "POST", "DELETE"))
 	mux.HandleFunc("/api/v1/nas/gdrive-sync", cors(handleGDriveSync, "GET", "POST", "PUT"))
 	mux.HandleFunc("/api/v1/nas/gdrive-sync/run", cors(handleGDriveSyncRun, "POST"))
+	mux.HandleFunc("/api/v1/nas/gdrive-sync/stop", cors(handleGDriveSyncStop, "POST"))
 	mux.HandleFunc("/api/v1/nas/gdrive-sync/refresh", cors(handleGDriveSyncRefresh, "POST"))
 	mux.HandleFunc("/api/v1/nas/gdrive-sync/clear-log", cors(handleGDriveSyncClearLog, "POST"))
 	mux.HandleFunc("/api/v1/nas/webdav", cors(handleNASWebDAVConfig, "GET", "PUT"))

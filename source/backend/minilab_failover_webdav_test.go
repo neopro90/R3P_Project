@@ -131,6 +131,94 @@ func TestAIFallbackAutoFailoverAndKeyRedaction(t *testing.T) {
 	}
 }
 
+func TestAIDynamicPrimarySlotDesignationAndBidirectionalFailover(t *testing.T) {
+	tmp := t.TempDir()
+	if err := initSettingsDBAt(filepath.Join(tmp, "r3p.db")); err != nil {
+		t.Fatalf("initSettingsDBAt failed: %v", err)
+	}
+	defer closeSettingsDB()
+
+	aiRuntimeMu.Lock()
+	aiRuntimeStatus = AIRuntimeStatus{}
+	aiRuntimeMu.Unlock()
+	aiModelCooldownMu.Lock()
+	aiModelCooldownUntil = map[string]time.Time{}
+	aiModelCooldownMu.Unlock()
+
+	slot1Fail := false
+	slot1Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if slot1Fail {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":"slot1 quota exceeded"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"Slot1 reply OK"}}]}`))
+	}))
+	defer slot1Srv.Close()
+
+	slot2Fail := false
+	slot2Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if slot2Fail {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":"slot2 quota exceeded"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"Slot2 reply OK"}}]}`))
+	}))
+	defer slot2Srv.Close()
+
+	cfg := AIConfig{
+		Provider:         "gemini",
+		APIKey:           "FAKE_SLOT1_GEMINI_KEY",
+		BaseURL:          slot1Srv.URL + "/v1",
+		Model:            "gemini-3.1-flash-lite",
+		FallbackEnabled:  true,
+		FallbackProvider: "deepseek",
+		FallbackAPIKey:   "FAKE_SLOT2_DEEPSEEK_KEY",
+		FallbackBaseURL:  slot2Srv.URL + "/v1",
+		FallbackModel:    "deepseek-chat",
+		PrimarySlot:      "slot2",
+	}
+	saveAIConfig(cfg)
+
+	reloaded := loadAIConfig()
+	if reloaded.PrimarySlot != "slot2" {
+		t.Fatalf("expected persisted PrimarySlot=slot2, got %q", reloaded.PrimarySlot)
+	}
+
+	// 1. When PrimarySlot=slot2, DeepSeek (slot2) runs as Primary (usedFallback=false)
+	reply, prov, mod, usedFB, err := callLLMAPIWithMeta(reloaded, []map[string]string{{"role": "user", "content": "hi"}})
+	if err != nil || reply != "Slot2 reply OK" || prov != "deepseek" || mod != "deepseek-chat" || usedFB {
+		t.Fatalf("expected slot2 as primary, got reply=%q prov=%q mod=%q usedFB=%v err=%v", reply, prov, mod, usedFB, err)
+	}
+
+	// 2. When slot2 hits quota, it fails over in reverse to slot1 (Gemini) with usedFallback=true
+	slot2Fail = true
+	reply, prov, mod, usedFB, err = callLLMAPIWithMeta(reloaded, []map[string]string{{"role": "user", "content": "hi"}})
+	if err != nil || reply != "Slot1 reply OK" || prov != "gemini" || !usedFB {
+		t.Fatalf("expected reverse failover slot2->slot1, got reply=%q prov=%q mod=%q usedFB=%v err=%v", reply, prov, mod, usedFB, err)
+	}
+
+	// 3. Switch primary via <r3p_set> using provider name ("gemini" -> slot1, "deepseek" -> slot2)
+	out1, err1 := applyR3PSettingsForTool("ai.primary_slot=gemini")
+	if err1 != nil || !strings.Contains(out1, "slot1") {
+		t.Fatalf("ai.primary_slot=gemini failed: out=%q err=%v", out1, err1)
+	}
+	if got := loadAIConfig().PrimarySlot; got != "slot1" {
+		t.Fatalf("expected PrimarySlot=slot1 after r3p_set, got %q", got)
+	}
+	slot2Fail = false
+	out2, err2 := applyR3PSettingsForTool("ai.primary_slot=deepseek")
+	if err2 != nil || !strings.Contains(out2, "slot2") {
+		t.Fatalf("ai.primary_slot=deepseek failed: out=%q err=%v", out2, err2)
+	}
+	if got := loadAIConfig().PrimarySlot; got != "slot2" {
+		t.Fatalf("expected PrimarySlot=slot2 after r3p_set, got %q", got)
+	}
+}
+
 func TestMultimodalTagsHTMLAndDuplicateFinder(t *testing.T) {
 	tmpUSB := t.TempDir()
 	origRoot := aiStorageIndexRoot

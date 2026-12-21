@@ -297,6 +297,52 @@ func TestNASShareStandardizationAndKsmbdSync(t *testing.T) {
 	}
 }
 
+func TestCanonicalizeExistingPathCaseUnder(t *testing.T) {
+	root := t.TempDir()
+	shareDir := filepath.Join(root, "Share")
+	subImage := filepath.Join(shareDir, "Image")
+	if err := os.MkdirAll(subImage, 0755); err != nil {
+		t.Fatalf("mkdir Share/Image: %v", err)
+	}
+
+	rootSlash := filepath.ToSlash(root)
+	cases := []struct {
+		name string
+		rel  string
+		want string
+	}{
+		{
+			name: "lowercase share resolves to existing Share for new subfolder",
+			rel:  "share/Thuỷ",
+			want: rootSlash + "/Share/Thuỷ",
+		},
+		{
+			name: "lowercase share and image resolve to existing Share/Image",
+			rel:  "share/image",
+			want: rootSlash + "/Share/Image",
+		},
+		{
+			name: "exact case Share/Image stays unchanged",
+			rel:  "Share/Image",
+			want: rootSlash + "/Share/Image",
+		},
+		{
+			name: "brand new sibling directory keeps user casing",
+			rel:  "Backups/2026",
+			want: rootSlash + "/Backups/2026",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := canonicalizeExistingPathCaseUnder(root, tc.rel)
+			if got != tc.want {
+				t.Fatalf("canonicalizeExistingPathCaseUnder(%q, %q) = %q, want %q", root, tc.rel, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestFacebookPhotoPostDownload(t *testing.T) {
 	if os.Getenv("R3P_LIVE_NETWORK_TESTS") != "1" {
 		t.Skip("live Facebook network test; set R3P_LIVE_NETWORK_TESTS=1 to run")

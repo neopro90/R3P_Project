@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, nextTick } from 'vue'
+import { computed, ref, onMounted, nextTick } from 'vue'
 import { apiRequest } from '@/services/api'
 import { useUiPreferences } from '@/composables/useUiPreferences'
 import { confirmAction } from '@/composables/useConfirm'
@@ -23,6 +23,7 @@ interface AIConfig {
   has_fallback_api_key?: boolean
   fallback_base_url: string
   fallback_model: string
+  primary_slot: 'slot1' | 'slot2'
   allow_exec: boolean
   auto_execute: boolean
   telegram_ai_enabled: boolean
@@ -145,6 +146,7 @@ const config = ref<AIConfig>({
   fallback_api_key: '',
   fallback_base_url: 'https://api.deepseek.com/v1',
   fallback_model: 'deepseek-chat',
+  primary_slot: 'slot1',
   allow_exec: false,
   auto_execute: false,
   telegram_ai_enabled: true,
@@ -246,6 +248,53 @@ const providerBaseUrls: Record<string, string> = {
   anthropic: 'https://api.anthropic.com/v1',
   groq: 'https://api.groq.com/openai/v1',
   openrouter: 'https://openrouter.ai/api/v1',
+}
+
+const activePrimarySlot = computed<'slot1' | 'slot2'>(() =>
+  config.value.primary_slot === 'slot2' ? 'slot2' : 'slot1',
+)
+
+const primaryAgentInfo = computed(() =>
+  activePrimarySlot.value === 'slot2'
+    ? {
+        slot: 'slot2' as const,
+        provider: config.value.fallback_provider,
+        model: config.value.fallback_model,
+        hasKey: !!config.value.has_fallback_api_key,
+      }
+    : {
+        slot: 'slot1' as const,
+        provider: config.value.provider,
+        model: config.value.model,
+        hasKey: !!config.value.has_api_key,
+      },
+)
+
+const backupAgentInfo = computed(() =>
+  activePrimarySlot.value === 'slot2'
+    ? {
+        slot: 'slot1' as const,
+        provider: config.value.provider,
+        model: config.value.model,
+        hasKey: !!config.value.has_api_key,
+      }
+    : {
+        slot: 'slot2' as const,
+        provider: config.value.fallback_provider,
+        model: config.value.fallback_model,
+        hasKey: !!config.value.has_fallback_api_key,
+      },
+)
+
+async function setPrimarySlot(slot: 'slot1' | 'slot2') {
+  if (config.value.primary_slot === slot || savingConfig.value) return
+  config.value.primary_slot = slot
+  await saveConfiguration(false, false)
+}
+
+async function swapPrimarySlot() {
+  const next: 'slot1' | 'slot2' = activePrimarySlot.value === 'slot1' ? 'slot2' : 'slot1'
+  await setPrimarySlot(next)
 }
 
 function onProviderChange() {
@@ -675,7 +724,7 @@ async function testProviderConnection(role: 'primary' | 'fallback') {
       method: 'POST',
       body: JSON.stringify(body),
     })
-    feedback.value = `API ${role === 'fallback' ? 'phụ' : 'chính'} (${res.provider} / ${res.model}) hoạt động tốt — ${res.latency_ms}ms!`
+    feedback.value = `Agent #${role === 'fallback' ? '2' : '1'} (${res.provider} / ${res.model}) hoạt động tốt — ${res.latency_ms}ms!`
     setTimeout(() => { feedback.value = '' }, 5000)
   } catch (e) {
     errorMsg.value = (e as Error).message
@@ -875,18 +924,18 @@ onMounted(async () => {
               <span class="text-xs font-bold text-gray-200 uppercase tracking-wider">{{ t('ai_config_heading') }}</span>
               <span
                 class="badge text-[9.5px]"
-                :class="config.has_api_key ? 'badge-green' : 'badge-orange'"
+                :class="primaryAgentInfo.hasKey ? 'badge-green' : 'badge-orange'"
               >
-                {{ config.has_api_key ? t('ai_key_ready') : t('ai_key_missing') }}
+                {{ primaryAgentInfo.hasKey ? t('ai_key_ready') : t('ai_key_missing') }}
               </span>
-              <span class="badge badge-blue text-[9.5px]">Agent chính: {{ formatAgentLabel(config.provider, config.model, false) }}</span>
+              <span class="badge badge-blue text-[9.5px]">Agent chính: {{ formatAgentLabel(primaryAgentInfo.provider, primaryAgentInfo.model, false) }}</span>
               <span
                 v-if="config.fallback_enabled"
                 class="badge text-[9.5px]"
-                :class="runtimeStatus.used_fallback ? 'badge-orange' : (config.has_fallback_api_key ? 'badge-green' : 'badge-gray')"
-                :title="runtimeStatus.last_failover_reason || 'Tự động chuyển sang Agent phụ khi Agent chính hết quota hoặc lỗi'"
+                :class="runtimeStatus.used_fallback ? 'badge-orange' : (backupAgentInfo.hasKey ? 'badge-green' : 'badge-gray')"
+                :title="runtimeStatus.last_failover_reason || 'Tự động chuyển đổi qua lại sang Agent dự phòng khi Agent chính hết quota hoặc lỗi'"
               >
-                {{ runtimeStatus.used_fallback ? `⚡ ĐANG CHẠY: ${formatAgentLabel(config.fallback_provider, config.fallback_model, true)}` : `Agent phụ: ${formatAgentLabel(config.fallback_provider, config.fallback_model, false)} (${config.has_fallback_api_key ? 'Sẵn sàng' : 'Chưa có key'})` }}
+                {{ runtimeStatus.used_fallback ? `⚡ ĐANG CHẠY: ${formatAgentLabel(runtimeStatus.last_provider || backupAgentInfo.provider, runtimeStatus.last_model || backupAgentInfo.model, true)}` : `Agent phụ: ${formatAgentLabel(backupAgentInfo.provider, backupAgentInfo.model, false)} (${backupAgentInfo.hasKey ? 'Sẵn sàng' : 'Chưa có key'})` }}
                 <template v-if="runtimeStatus.failover_count > 0"> · {{ runtimeStatus.failover_count }}x</template>
               </span>
             </div>
@@ -927,21 +976,52 @@ onMounted(async () => {
       <!-- Expandable API Configuration Form -->
       <div v-if="showConfig" class="mt-3 pt-3 border-t border-white/10 space-y-3">
 
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-2.5">
-          <div>
-            <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">Nhà Cung Cấp (Provider)</label>
+        <!-- Agent #1 Card -->
+        <div
+          class="rounded-xl border p-3 space-y-2.5"
+          :style="activePrimarySlot === 'slot1' ? 'background: var(--bg-surface); border-color: rgba(56, 189, 248, 0.45)' : 'background: var(--bg-surface); border-color: var(--border-subtle)'"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-bold">Agent #1 — {{ formatAgentLabel(config.provider, config.model, false) }}</span>
+              <span
+                class="badge text-[10px]"
+                :class="activePrimarySlot === 'slot1' ? 'badge-blue' : 'badge-gray'"
+              >
+                {{ activePrimarySlot === 'slot1' ? '★ ĐANG LÀ AGENT CHÍNH' : '🛡️ ĐANG LÀ AGENT PHỤ (DỰ PHÒNG)' }}
+              </span>
+            </div>
+            <div class="flex items-center gap-2 text-[11px]">
+              <button
+                v-if="activePrimarySlot !== 'slot1'"
+                type="button"
+                class="btn-primary py-0.5 px-2.5 text-[11px] font-bold cursor-pointer"
+                :disabled="savingConfig"
+                @click="setPrimarySlot('slot1')"
+              >
+                ★ Đặt làm Agent chính
+              </button>
+              <span class="badge text-[10px]" :class="config.has_api_key ? 'badge-green' : 'badge-gray'">
+                {{ config.has_api_key ? `Đã lưu (${config.api_key_masked || '••••'})` : 'Chưa có key' }}
+              </span>
+            </div>
+          </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+          <div class="md:col-span-3">
+            <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">Provider Agent #1</label>
             <select v-model="config.provider" class="w-full pro-input text-xs" @change="onProviderChange" aria-label="Nhà Cung Cấp (Provider)">
-              <option value="gemini">Google Gemini (Khuyên dùng)</option>
-              <option value="openai">OpenAI (GPT-4o / o3-mini)</option>
+              <option value="gemini">Google Gemini</option>
               <option value="deepseek">DeepSeek (V3 / R1)</option>
+              <option value="openai">OpenAI (GPT-4o / o3-mini)</option>
               <option value="anthropic">Anthropic (Claude 3.7)</option>
               <option value="groq">Groq (Llama 3.3 siêu tốc)</option>
               <option value="openrouter">OpenRouter (Tổng hợp)</option>
             </select>
           </div>
 
-          <div>
-            <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">Mô Hình (Model)</label>
+          <div class="md:col-span-3">
+            <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">Model Agent #1</label>
             <div class="flex items-center gap-1.5">
               <input
                 v-model="config.model"
@@ -953,7 +1033,7 @@ onMounted(async () => {
                 <option v-for="m in (providerModels[config.provider] || [])" :key="m" :value="m">{{ m }}</option>
               </datalist>
             </div>
-            <!-- Quick model pills for Gemini -->
+            <!-- Quick model pills for Gemini / DeepSeek -->
             <div v-if="config.provider === 'gemini'" class="flex flex-wrap gap-1 mt-1 text-[9.5px]">
               <button
                 type="button"
@@ -962,23 +1042,13 @@ onMounted(async () => {
                 @click="config.model = 'gemini-3.1-flash-lite'"
                 title="Khuyên dùng cho Free Tier: Không bị giới hạn 20 req/ngày"
               >
-                ⭐ 3.1-flash-lite (Khuyên dùng)
-              </button>
-              <button
-                type="button"
-                class="px-1.5 py-0.5 rounded cursor-pointer transition-colors"
-                :class="config.model === 'gemini-3.1-flash-lite-preview' ? 'bg-sky-500/20 text-sky-400 border border-sky-500/40 font-bold' : 'bg-white/5 text-gray-400 hover:text-white'"
-                @click="config.model = 'gemini-3.1-flash-lite-preview'"
-                title="Bản preview 3.1-flash-lite"
-              >
-                3.1-flash-lite-preview
+                ⭐ 3.1-flash-lite
               </button>
               <button
                 type="button"
                 class="px-1.5 py-0.5 rounded cursor-pointer transition-colors"
                 :class="config.model === 'gemini-flash-latest' ? 'bg-sky-500/20 text-sky-400 border border-sky-500/40 font-bold' : 'bg-white/5 text-gray-400 hover:text-white'"
                 @click="config.model = 'gemini-flash-latest'"
-                title="Bản Flash mới nhất"
               >
                 flash-latest
               </button>
@@ -987,23 +1057,51 @@ onMounted(async () => {
                 class="px-1.5 py-0.5 rounded cursor-pointer transition-colors"
                 :class="config.model === 'gemini-3-flash-preview' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold' : 'bg-white/5 text-gray-400 hover:text-white'"
                 @click="config.model = 'gemini-3-flash-preview'"
-                title="Hạn mức thấp: chỉ 20 lượt/ngày trên Free Tier"
               >
-                3-flash-preview (20 req)
+                3-flash-preview
+              </button>
+            </div>
+            <div v-else-if="config.provider === 'deepseek'" class="flex flex-wrap gap-1 mt-1 text-[9.5px]">
+              <button
+                type="button"
+                class="px-1.5 py-0.5 rounded cursor-pointer transition-colors"
+                :class="config.model === 'deepseek-chat' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold' : 'bg-white/5 text-gray-400 hover:text-white'"
+                @click="config.model = 'deepseek-chat'"
+              >
+                ⭐ deepseek-chat (V3)
+              </button>
+              <button
+                type="button"
+                class="px-1.5 py-0.5 rounded cursor-pointer transition-colors"
+                :class="config.model === 'deepseek-reasoner' ? 'bg-violet-500/20 text-violet-300 border border-violet-500/40 font-bold' : 'bg-white/5 text-gray-400 hover:text-white'"
+                @click="config.model = 'deepseek-reasoner'"
+              >
+                deepseek-reasoner (R1)
               </button>
             </div>
           </div>
 
           <div class="md:col-span-2">
+            <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">Base URL Agent #1</label>
+            <input
+              v-model="config.base_url"
+              type="text"
+              class="w-full pro-input mono text-xs"
+              placeholder="https://generativelanguage.googleapis.com/v1beta/openai"
+              aria-label="Base URL Agent #1"
+            />
+          </div>
+
+          <div class="md:col-span-4">
             <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">
-              API Key chính (Nhập key để lưu vào hệ thống)
+              API Key Agent #1 ({{ config.provider }})
             </label>
             <div class="flex items-center gap-1.5">
               <input
                 v-model="config.api_key"
                 :type="showApiKey ? 'text' : 'password'"
                 class="w-full pro-input mono text-xs"
-                :placeholder="config.has_api_key ? `Đã lưu (${config.api_key_masked || '••••'}) — nhập mới để thay đổi` : 'Dán API Key chính (Gemini)...'" aria-label="API Key chính" />
+                :placeholder="config.has_api_key ? `Đã lưu (${config.api_key_masked || '••••'}) — nhập mới để đổi` : 'Dán API Key...'" aria-label="API Key chính" />
               <button
                 type="button"
                 class="btn-secondary py-1.5 px-2 min-w-[46px] text-xs shrink-0"
@@ -1022,17 +1120,48 @@ onMounted(async () => {
             </div>
           </div>
         </div>
+        </div>
 
-        <!-- Secondary / Backup AI Provider (DeepSeek Auto-Failover) -->
-        <div class="rounded-xl border p-3 space-y-2.5" style="background: var(--bg-surface); border-color: var(--border-subtle)">
+        <!-- Agent #2 Card + Bidirectional Auto-Failover -->
+        <div
+          class="rounded-xl border p-3 space-y-2.5"
+          :style="activePrimarySlot === 'slot2' ? 'background: var(--bg-surface); border-color: rgba(56, 189, 248, 0.45)' : 'background: var(--bg-surface); border-color: var(--border-subtle)'"
+        >
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <label class="flex items-center gap-2 text-xs font-bold cursor-pointer select-none">
-              <input v-model="config.fallback_enabled" type="checkbox" class="rounded accent-emerald-500" />
-              <span>🛡️ Agent Phụ Dự Phòng — {{ formatAgentLabel(config.fallback_provider, config.fallback_model, false) }} (Auto-Failover khi {{ formatAgentLabel(config.provider, config.model, false) }} hết quota)</span>
-            </label>
-            <div class="flex items-center gap-2 text-[11px]">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-bold">Agent #2 — {{ formatAgentLabel(config.fallback_provider, config.fallback_model, false) }}</span>
+              <span
+                class="badge text-[10px]"
+                :class="activePrimarySlot === 'slot2' ? 'badge-blue' : 'badge-gray'"
+              >
+                {{ activePrimarySlot === 'slot2' ? '★ ĐANG LÀ AGENT CHÍNH' : '🛡️ ĐANG LÀ AGENT PHỤ (DỰ PHÒNG)' }}
+              </span>
+              <label class="flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer select-none ml-1">
+                <input v-model="config.fallback_enabled" type="checkbox" class="rounded accent-emerald-500" />
+                <span>🛡️ Bật Auto-Failover chuyển qua lại khi hết quota</span>
+              </label>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 text-[11px]">
+              <button
+                v-if="activePrimarySlot !== 'slot2'"
+                type="button"
+                class="btn-primary py-0.5 px-2.5 text-[11px] font-bold cursor-pointer"
+                :disabled="savingConfig"
+                @click="setPrimarySlot('slot2')"
+              >
+                ★ Đặt làm Agent chính
+              </button>
+              <button
+                type="button"
+                class="btn-secondary py-0.5 px-2 text-[11px] cursor-pointer"
+                :disabled="savingConfig"
+                @click="swapPrimarySlot"
+                title="Hoán đổi Agent chính ↔ Agent phụ ngay lập tức"
+              >
+                ⇄ Hoán đổi Chính ↔ Phụ
+              </button>
               <span class="badge text-[10px]" :class="config.has_fallback_api_key ? 'badge-green' : 'badge-gray'">
-                {{ config.has_fallback_api_key ? `Đã lưu (${config.fallback_api_key_masked || '••••'})` : 'Chưa có key phụ' }}
+                {{ config.has_fallback_api_key ? `Đã lưu (${config.fallback_api_key_masked || '••••'})` : 'Chưa có key' }}
               </span>
               <span v-if="runtimeStatus.failover_count > 0" class="mono text-amber-400">
                 Failover: {{ runtimeStatus.failover_count }} lần ({{ runtimeStatus.last_failover_at }})
@@ -1042,19 +1171,19 @@ onMounted(async () => {
 
           <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5">
             <div class="md:col-span-3">
-              <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">Provider phụ</label>
+              <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">Provider Agent #2</label>
               <select v-model="config.fallback_provider" class="w-full pro-input text-xs" @change="onFallbackProviderChange" aria-label="Provider phụ">
                 <option value="deepseek">DeepSeek (Nạp trước · Giá siêu rẻ)</option>
+                <option value="gemini">Google Gemini</option>
                 <option value="openai">OpenAI (GPT-4o-mini / GPT-4o)</option>
                 <option value="openrouter">OpenRouter (Tổng hợp)</option>
                 <option value="groq">Groq (Llama 3.3)</option>
-                <option value="gemini">Google Gemini (Key dự phòng #2)</option>
                 <option value="anthropic">Anthropic (Claude)</option>
               </select>
             </div>
 
             <div class="md:col-span-3">
-              <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">Model phụ</label>
+              <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">Model Agent #2</label>
               <input
                 v-model="config.fallback_model"
                 type="text"
@@ -1084,10 +1213,28 @@ onMounted(async () => {
                   deepseek-reasoner (R1)
                 </button>
               </div>
+              <div v-else-if="config.fallback_provider === 'gemini'" class="flex flex-wrap gap-1 mt-1 text-[9.5px]">
+                <button
+                  type="button"
+                  class="px-1.5 py-0.5 rounded cursor-pointer transition-colors"
+                  :class="config.fallback_model === 'gemini-3.1-flash-lite' ? 'bg-sky-500/20 text-sky-400 border border-sky-500/40 font-bold' : 'bg-white/5 text-gray-400 hover:text-white'"
+                  @click="config.fallback_model = 'gemini-3.1-flash-lite'"
+                >
+                  ⭐ 3.1-flash-lite
+                </button>
+                <button
+                  type="button"
+                  class="px-1.5 py-0.5 rounded cursor-pointer transition-colors"
+                  :class="config.fallback_model === 'gemini-flash-latest' ? 'bg-sky-500/20 text-sky-400 border border-sky-500/40 font-bold' : 'bg-white/5 text-gray-400 hover:text-white'"
+                  @click="config.fallback_model = 'gemini-flash-latest'"
+                >
+                  flash-latest
+                </button>
+              </div>
             </div>
 
             <div class="md:col-span-2">
-              <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">Base URL phụ</label>
+              <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">Base URL Agent #2</label>
               <input
                 v-model="config.fallback_base_url"
                 type="text"
@@ -1098,13 +1245,13 @@ onMounted(async () => {
             </div>
 
             <div class="md:col-span-4">
-              <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">API Key phụ ({{ config.fallback_provider }})</label>
+              <label class="block text-[10px] text-gray-400 uppercase font-semibold mb-1">API Key Agent #2 ({{ config.fallback_provider }})</label>
               <div class="flex items-center gap-1.5">
                 <input
                   v-model="config.fallback_api_key"
                   :type="showFallbackApiKey ? 'text' : 'password'"
                   class="w-full pro-input mono text-xs"
-                  :placeholder="config.has_fallback_api_key ? 'Đã lưu key phụ (nhập mới để đổi)' : 'Dán DeepSeek API Key (sk-...)'"
+                  :placeholder="config.has_fallback_api_key ? 'Đã lưu key (nhập mới để đổi)' : 'Dán API Key...'"
                   aria-label="API Key phụ"
                 />
                 <button
@@ -1127,7 +1274,7 @@ onMounted(async () => {
             </div>
           </div>
           <p class="text-[11px]" style="color: var(--text-muted)">
-            Khi API chính gặp giới hạn quota (HTTP 429), lỗi máy chủ (503) hoặc mất kết nối, R3P tự động chuyển mượt sang API phụ (DeepSeek) mà không gián đoạn cuộc trò chuyện trên Web hay Telegram.
+            Không khóa cứng model: bạn có thể chỉ định <strong>Agent #1</strong> hoặc <strong>Agent #2</strong> làm Agent chính bất kỳ lúc nào (trên Web hoặc nhắn qua Telegram). Khi Agent chính hết quota (HTTP 429) hoặc lỗi máy chủ (503), R3P tự động chuyển mượt sang Agent còn lại nếu đang bật Auto-Failover.
           </p>
         </div>
 
@@ -1220,7 +1367,7 @@ onMounted(async () => {
               :disabled="savingConfig"
               @click="saveConfiguration(true, false)"
             >
-              Xóa Key Chính
+              Xóa Key Agent #1
             </button>
             <button
               v-if="config.has_fallback_api_key"
@@ -1229,7 +1376,7 @@ onMounted(async () => {
               :disabled="savingConfig"
               @click="saveConfiguration(false, true)"
             >
-              Xóa Key Phụ
+              Xóa Key Agent #2
             </button>
             <button
               type="button"
@@ -1488,7 +1635,7 @@ onMounted(async () => {
                 class="font-bold tracking-wider"
                 :class="msg.role === 'user' ? 'text-sky-400 uppercase' : (msg.used_fallback ? 'text-amber-400' : 'text-emerald-400')"
               >
-                {{ msg.role === 'user' ? 'Quản Trị Viên (User)' : (msg.agent_name || formatAgentLabel(msg.provider || config.provider, msg.model || config.model, !!msg.used_fallback)) }}
+                {{ msg.role === 'user' ? 'Quản Trị Viên (User)' : (msg.agent_name || formatAgentLabel(msg.provider || primaryAgentInfo.provider, msg.model || primaryAgentInfo.model, !!msg.used_fallback)) }}
               </span>
               <span
                 v-if="msg.role !== 'user' && msg.model"

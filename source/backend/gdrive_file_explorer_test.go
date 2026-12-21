@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -330,5 +333,92 @@ func TestSambaShareNameSpacesAndGDriveOAuthFallback(t *testing.T) {
 	gdriveConfigLock.RUnlock()
 	if persistedCID != customCID || persistedSec != customSec {
 		t.Fatalf("expected custom credentials preserved after fallback, got client_id=%q client_secret=%q", persistedCID, persistedSec)
+	}
+}
+
+func TestGDriveClearLogPreservesActiveSyncAndIdleReaderAndResourceKey(t *testing.T) {
+	if err := initSettingsDBAt(filepath.Join(t.TempDir(), "r3p.db")); err != nil {
+		t.Fatalf("initSettingsDBAt failed: %v", err)
+	}
+	defer closeSettingsDB()
+
+	// 1. Resource key extraction from shared Google Drive URL
+	urlWithRK := "https://drive.google.com/drive/u/0/folders/0B8tOwC18b5mWSjFQbWlTVWo1TEk?resourcekey=0-6W59VHIZ3aJB3Uqr4hNAMw"
+	if got := extractGDriveResourceKey(urlWithRK); got != "0-6W59VHIZ3aJB3Uqr4hNAMw" {
+		t.Fatalf("extractGDriveResourceKey = %q, want 0-6W59VHIZ3aJB3Uqr4hNAMw", got)
+	}
+	if got := extractGDriveResourceKey("https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQr_99"); got != "" {
+		t.Fatalf("expected empty resourcekey, got %q", got)
+	}
+
+	// 2. Clear-log MUST NOT wipe IsSyncing when gdriveSyncActive is true
+	gdriveSyncActive.Store(true)
+	defer gdriveSyncActive.Store(false)
+
+	gdriveConfigLock.Lock()
+	origCfg := currentGDriveCfg
+	origLog := append([]string{}, gdriveLogHistory...)
+	currentGDriveCfg.IsSyncing = true
+	currentGDriveCfg.LastStatus = "syncing"
+	gdriveLogHistory = []string{"line 1", "line 2"}
+	currentGDriveCfg.LastLog = []string{"line 1", "line 2"}
+	gdriveConfigLock.Unlock()
+	defer func() {
+		gdriveConfigLock.Lock()
+		currentGDriveCfg = origCfg
+		gdriveLogHistory = origLog
+		gdriveConfigLock.Unlock()
+	}()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/nas/gdrive-sync/clear-log", nil)
+	rr := httptest.NewRecorder()
+	handleGDriveSyncClearLog(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("clear-log status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	pub := publicGDriveConfig(currentGDriveCfg)
+	if !pub.IsSyncing || pub.LastStatus != "syncing" {
+		t.Fatalf("clear-log corrupted active sync state: is_syncing=%v last_status=%q", pub.IsSyncing, pub.LastStatus)
+	}
+
+	// 3. Running sync while already active returns 409 Conflict
+	runRR := httptest.NewRecorder()
+	handleGDriveSyncRun(runRR, httptest.NewRequest(http.MethodPost, "/api/v1/nas/gdrive-sync/run", nil))
+	if runRR.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict when sync active, got %d", runRR.Code)
+	}
+
+	// 4. Stop endpoint invokes active cancel func
+	var canceled atomic.Bool
+	gdriveSyncCancelMu.Lock()
+	gdriveSyncCancel = func() { canceled.Store(true) }
+	gdriveSyncCancelMu.Unlock()
+	defer func() {
+		gdriveSyncCancelMu.Lock()
+		gdriveSyncCancel = nil
+		gdriveSyncCancelMu.Unlock()
+	}()
+	stopRR := httptest.NewRecorder()
+	handleGDriveSyncStop(stopRR, httptest.NewRequest(http.MethodPost, "/api/v1/nas/gdrive-sync/stop", nil))
+	if stopRR.Code != http.StatusOK || !canceled.Load() {
+		t.Fatalf("expected stop endpoint to cancel sync, code=%d canceled=%v", stopRR.Code, canceled.Load())
+	}
+
+	// 5. Idle progress reader cancels stalled stream after idleTimeout
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-ctx.Done()
+		_ = pr.CloseWithError(ctx.Err())
+	}()
+	idleR := newGDriveIdleProgressReader(pr, 60*time.Millisecond, cancel, "video.mp4", 1024)
+	defer idleR.Stop()
+	buf := make([]byte, 32)
+	_, readErr := idleR.Read(buf)
+	if !errors.Is(readErr, errGDriveStreamStalled) {
+		t.Fatalf("expected errGDriveStreamStalled on stalled stream, got %v", readErr)
 	}
 }
