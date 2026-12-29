@@ -4,6 +4,6 @@
     "released_at":  "2026-12-29 23:07:21",
     "repo_url":  "https://github.com/neopro90/R3P_Project.git",
     "branch":  "main",
-    "commit_sha":  "",
+    "commit_sha":  "4a3d093512167885c19a6afbb4c268ab264886f0",
     "changelog":  "Rich Dashboard VPN monitor, pure-Go WireGuard QR, and AI DSML/WireGuard fix"
 }
