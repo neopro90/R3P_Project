@@ -147,6 +147,31 @@ func formatWebDAVLiveStatus() string {
 	return strings.TrimSpace(sb.String())
 }
 
+func formatVPNLiveStatus() string {
+	wg := collectWireGuardDetailedStatus()
+	cf := collectCloudflaredStatus()
+	ts := collectTailscaleStatus()
+
+	var sb strings.Builder
+	sb.WriteString("## VPN & Remote Tunnels (LIVE từ kernel/UCI/wg show)\n")
+	wgInstalled, _ := wg["installed"].(bool)
+	wgTools, _ := wg["tools_installed"].(bool)
+	wgIfaces, _ := wg["interfaces"].([]WireGuardInterfaceInfo)
+	fmt.Fprintf(&sb, "- WireGuard: installed=%v | wg_cli=%v | interfaces=%d (Lưu ý OpenWrt: cấu hình nằm trong UCI `network.wg0`, KHÔNG phải /etc/wireguard/)\n",
+		wgInstalled, wgTools, len(wgIfaces))
+	for _, iface := range wgIfaces {
+		fmt.Fprintf(&sb, "  * %s: up=%v | port=%d/UDP | addr=%s | pubkey=%s | total_rx=%d B | total_tx=%d B\n",
+			iface.Name, iface.Up, iface.ListenPort, strings.Join(iface.Addresses, ","), iface.PublicKey, iface.TotalRx, iface.TotalTx)
+		for _, p := range iface.Peers {
+			fmt.Fprintf(&sb, "    - Peer %s: allowed_ips=%s | online=%v | endpoint=%s | rx=%d B | tx=%d B\n",
+				p.Name, p.AllowedIPs, p.Online, defaultIfEmpty(p.Endpoint, "-"), p.RxBytes, p.TxBytes)
+		}
+	}
+	fmt.Fprintf(&sb, "- Cloudflared: installed=%v | running=%v | tunnel_id=%s\n", cf.Installed, cf.Running, defaultIfEmpty(cf.TunnelID, "-"))
+	fmt.Fprintf(&sb, "- Tailscale: installed=%v | running=%v | state=%s | peers=%d\n", ts.Installed, ts.Running, defaultIfEmpty(ts.BackendState, "-"), len(ts.Peers))
+	return strings.TrimSpace(sb.String())
+}
+
 func formatAdBlockLiveStatus() string {
 	cfg := loadAdblockConfig()
 	var sb strings.Builder
@@ -279,6 +304,8 @@ func formatR3PSystemStatusForTool(rawScope string) string {
 		return formatAdBlockLiveStatus()
 	case scope == "smb" || scope == "samba" || scope == "nas" || strings.Contains(folded, "chia se"):
 		return formatSMBLiveStatus()
+	case scope == "vpn" || scope == "wireguard" || scope == "wg" || scope == "tunnel" || scope == "tailscale" || scope == "cloudflared":
+		return formatVPNLiveStatus()
 	case scope == "lab" || scope == "minilab" || scope == "nand" || scope == "ubi" || scope == "monitor" || scope == "uptime":
 		return formatMiniLabLiveStatus()
 	case scope == "ai" || scope == "llm" || scope == "failover" || scope == "deepseek":
@@ -288,6 +315,7 @@ func formatR3PSystemStatusForTool(rawScope string) string {
 	default:
 		parts := []string{
 			formatSystemCoreLiveStatus(),
+			formatVPNLiveStatus(),
 			formatGDriveLiveStatus(),
 			formatDownloaderLiveStatus(),
 			formatWebDAVLiveStatus(),
@@ -764,6 +792,9 @@ func buildTargetedLiveR3PContextForQuery(userQuery string) string {
 	}
 	if containsAnySubstr(q, "samba", "smb", "chia se mang", "chia se lan") {
 		add("smb", formatSMBLiveStatus)
+	}
+	if containsAnySubstr(q, "wireguard", "wg", "vpn", "tunnel", "tailscale", "cloudflared", "qr", "ios", "iphone", "4g") {
+		add("vpn", formatVPNLiveStatus)
 	}
 	if containsAnySubstr(q, "mini lab", "minilab", "ubi", "nand", "bad peb", "watchdog", "uptime", "standby", "dhcp") {
 		add("lab", formatMiniLabLiveStatus)

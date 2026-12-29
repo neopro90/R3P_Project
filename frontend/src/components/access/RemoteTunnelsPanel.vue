@@ -83,7 +83,7 @@ const errMsg = ref('')
 
 const newPeerName = ref('')
 const addingPeer = ref(false)
-const generatedConf = ref<{ name: string; allowed_ips: string; config: string } | null>(null)
+const generatedConf = ref<{ name: string; allowed_ips: string; config: string; qr_data_url?: string } | null>(null)
 const togglingIface = ref(false)
 
 let timer: ReturnType<typeof setInterval> | null = null
@@ -143,7 +143,7 @@ async function addWireGuardPeer(ifaceName = 'wg0') {
   errMsg.value = ''
   msg.value = ''
   try {
-    const res = await apiRequest<{ name: string; allowed_ips: string; config: string }>('/access/tunnels/wireguard/peer', {
+    const res = await apiRequest<{ name: string; allowed_ips: string; config: string; qr_data_url?: string }>('/access/tunnels/wireguard/peer', {
       method: 'POST',
       body: JSON.stringify({ interface: ifaceName, name: newPeerName.value.trim() }),
     })
@@ -351,7 +351,13 @@ onUnmounted(() => {
             <button type="button" class="text-gray-400 hover:text-white px-1" @click="generatedConf = null">✕</button>
           </div>
         </div>
-        <pre class="p-2.5 rounded bg-black/50 text-[11px] mono text-gray-200 overflow-x-auto">{{ generatedConf.config }}</pre>
+        <div class="flex flex-col md:flex-row gap-3 items-start">
+          <div v-if="generatedConf.qr_data_url" class="shrink-0 p-2 rounded-lg bg-white text-center space-y-1">
+            <img :src="generatedConf.qr_data_url" :alt="`WireGuard QR ${generatedConf.name}`" class="w-44 h-44 object-contain" />
+            <div class="text-[10px] font-bold text-gray-800">📱 Quét bằng WireGuard iOS / Android</div>
+          </div>
+          <pre class="flex-1 w-full p-2.5 rounded bg-black/50 text-[11px] mono text-gray-200 overflow-x-auto">{{ generatedConf.config }}</pre>
+        </div>
       </div>
     </div>
 

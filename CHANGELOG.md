@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 > **Historical note (2026-12-15):** releases v1.1.27–v1.1.35 were tagged in Git but were not consistently recorded in this file. Their details may be incomplete; consult `git log` and the release tags. The entries below are not a complete history.
 
+## [v1.3.44] - 2026-12-29 (Revision 44)
+
+### Added & Fixed
+- **Rich Dashboard VPN Monitor Widget (`frontend/src/components/dashboard/DashboardVpnCard.vue`):** upgraded with interactive WireGuard/Cloudflared/Tailscale tabs, live RX/TX throughput rate (`B/s`–`MB/s`) with a real-time dual sparkline, 1-click interface UP/DOWN toggle, and per-peer endpoint/handshake/RX/TX telemetry.
+- **Pure-Go WireGuard QR Code PNG Generator (`source/backend/qr_code.go`, `RemoteTunnelsPanel.vue`):** zero-dependency QR Code PNG encoder for iOS/Android WireGuard configs, returned inline in `POST /api/v1/access/tunnels/wireguard/peer`, `POST /api/v1/access/tunnels/wireguard/qr`, and displayed directly in the Web UI.
+- **AI Agent WireGuard Live Awareness, DSML Fix & `<wireguard_qr>` (`source/backend/ai_agent.go`, `ai_system_control.go`):**
+  - Added `normalizeDSMLToolCalls()` + DSML stripping so DeepSeek V3 never leaks raw `< | DSML | ...>` markup to Telegram/Web UI.
+  - Added `formatVPNLiveStatus()` to `<r3p_status scope="vpn" />` and `buildTargetedLiveStateContext()` so the AI Agent always sees live OpenWrt `wg0` / UCI / Cloudflared / Tailscale state without hallucinating `/etc/wireguard`.
+  - Added `<wireguard_qr name="iPhone" />` tool so the Agent can create a peer and send a scannable QR PNG image directly into Telegram.
+
 ## [v1.3.43] - 2026-12-29 (Revision 43)
 
 ### Added

@@ -2266,6 +2266,7 @@ func main() {
 	mux.HandleFunc("/api/v1/access/tunnels", cors(handleAccessTunnels, "GET"))
 	mux.HandleFunc("/api/v1/access/tunnels/wireguard/toggle", cors(handleWireGuardToggle, "POST"))
 	mux.HandleFunc("/api/v1/access/tunnels/wireguard/peer", cors(handleWireGuardPeer, "POST", "DELETE"))
+	mux.HandleFunc("/api/v1/access/tunnels/wireguard/qr", cors(handleWireGuardQR, "POST"))
 	mux.HandleFunc("/api/v1/automation/cron", cors(handleAutomationCron, "GET", "POST", "PATCH", "DELETE"))
 	mux.HandleFunc("/api/v1/automation/run", cors(handleAutomationRun, "POST"))
 	mux.HandleFunc("/api/v1/files", cors(handleFiles, "GET"))

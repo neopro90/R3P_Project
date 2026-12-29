@@ -94,3 +94,28 @@ func TestParseTailscaleStatusJSON(t *testing.T) {
 		t.Fatalf("unexpected tailscale peer: %+v", st.Peers[0])
 	}
 }
+
+func TestNormalizeAndStripDSMLToolCalls(t *testing.T) {
+	raw := "Để tôi kiểm tra:\n< | DSML | calls>\n< | DSML | invoke name=\"exec_cmd\">\n< | DSML | parameter name=\"cmd\">wg show</ | DSML | parameter>\n</ | DSML | invoke>\n</ | DSML | calls>\nXong."
+	norm := normalizeDSMLToolCalls(raw)
+	if norm == raw || !containsStr(norm, "<exec_cmd>wg show</exec_cmd>") {
+		t.Fatalf("expected DSML to normalize to <exec_cmd>, got: %q", norm)
+	}
+	cleaned := stripAllAIToolTags(norm)
+	if containsStr(cleaned, "DSML") || containsStr(cleaned, "exec_cmd") {
+		t.Fatalf("expected all DSML and XML tags stripped, got: %q", cleaned)
+	}
+}
+
+func containsStr(s, sub string) bool {
+	return len(s) >= len(sub) && (s == sub || len(sub) == 0 || indexStr(s, sub) >= 0)
+}
+
+func indexStr(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
+}

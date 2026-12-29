@@ -1220,7 +1220,8 @@ func buildSystemArchitecturePromptForQuery(extra, userQuery string) string {
 
 	toolBlock := `=== THẺ CÔNG CỤ NATIVE & ROOT ===
 0. Đọc & Cập nhật TRỰC TIẾP trạng thái thật trong r3p.db + RAM + Web UI (ĐỒNG BỘ 100%):
-   - Đọc trạng thái live (tự che token/mật khẩu): <r3p_status scope="all|gdrive|downloader|webdav|adblock|smb|lab|ai|system" />
+   - Đọc trạng thái live (tự che token/mật khẩu): <r3p_status scope="all|vpn|gdrive|downloader|webdav|adblock|smb|lab|ai|system" />
+   - Tạo client WireGuard mới & xuất mã QR PNG (tự gửi ảnh QR qua Telegram cho iOS/Android quét): <wireguard_qr name="iPhone" /> (hoặc bọc nội dung .conf trong <wireguard_qr>...</wireguard_qr>)
    - Đổi nhanh Hướng Đồng Bộ Google Drive: <gdrive_set_direction>two_way|download_only|upload_only</gdrive_set_direction>
    - Thay đổi cài đặt R3P đúng chỗ (1 hoặc nhiều dòng key=value, tự lưu r3p.db & nạp dịch vụ):
      <r3p_set>
@@ -1268,7 +1269,8 @@ func buildSystemArchitecturePromptForQuery(extra, userQuery string) string {
    - Nhớ kiến trúc/quy tắc cố định vào r3p.db -> collections/ai_memory (KHÔNG lưu trạng thái động như download_only/two_way): <memory_save>nội dung</memory_save> | Tải URL: <download_url>https://...</download_url>
 
 QUY TẮC BẮT BUỘC:
-- BẮT BUỘC dùng <r3p_status> hoặc dữ liệu LIVE từ r3p.db khi trả lời trạng thái dịch vụ (Google Drive/Cloud, WebDAV, Downloader, AdBlock, SMB, Mini Lab, UBI NAND, AI). TUYỆT ĐỐI KHÔNG tự suy đoán từ Bộ Nhớ cũ hay bịa thông số!
+- BẮT BUỘC dùng <r3p_status> hoặc dữ liệu LIVE từ r3p.db khi trả lời trạng thái dịch vụ (VPN/WireGuard, Google Drive/Cloud, WebDAV, Downloader, AdBlock, SMB, Mini Lab, UBI NAND, AI). TUYỆT ĐỐI KHÔNG tự suy đoán từ Bộ Nhớ cũ hay bịa thông số!
+- LƯU Ý WIREGUARD OPENWRT: R3P lưu cấu hình WireGuard trong UCI network.wg0 và 'wg show all dump' (KHÔNG nằm ở /etc/wireguard/*.conf). Khi người dùng hỏi WireGuard hoặc xin QR cho iOS/Android, hãy dùng <r3p_status scope="vpn" /> và <wireguard_qr name="iPhone" />. TUYỆT ĐỐI KHÔNG xuất cú pháp < | DSML | ...>.
 - Khi thay đổi cấu hình R3P (Cloud sync, Downloader, WebDAV, AdBlock, Mini Lab...), BẮT BUỘC dùng <r3p_set> hoặc <gdrive_set_direction> (KHÔNG sửa file JSON cũ trong /etc/r3p/).
 - KHÔNG BAO GIỜ bịa đặt số lượng file hay báo đã gửi xong khi công cụ chưa trả về OK.
 - Chỉ báo "Đã cập nhật/sửa xong" khi kết quả thực thi không có Errors và giá trị verified/đầu ra khớp đúng yêu cầu.
@@ -1388,6 +1390,12 @@ var (
 	imageEditRegex           = regexp.MustCompile(`(?s)<image_edit(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</image_edit>)`)
 	imageGenerateRegex       = regexp.MustCompile(`(?s)<image_generate(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</image_generate>)`)
 	imageTransformRegex      = regexp.MustCompile(`(?s)<image_transform(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</image_transform>)`)
+	wireguardQRRegex         = regexp.MustCompile(`(?s)<wireguard_qr(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</wireguard_qr>)`)
+
+	// DeepSeek DSML fallback normalization: <｜DSML｜invoke name="exec_cmd">...</｜DSML｜invoke>
+	dsmlInvokeRegex = regexp.MustCompile(`(?s)<\s*[|｜]\s*DSML\s*[|｜]\s*invoke\s+name="([A-Za-z0-9_]+)"\s*>(.*?)<\s*/\s*[|｜]\s*DSML\s*[|｜]\s*invoke\s*>`)
+	dsmlParamRegex  = regexp.MustCompile(`(?s)<\s*[|｜]\s*DSML\s*[|｜]\s*parameter(?:\s+[^>]*)?>\s*(.*?)\s*<\s*/\s*[|｜]\s*DSML\s*[|｜]\s*parameter\s*>`)
+	dsmlMarkupRegex = regexp.MustCompile(`(?s)</?\s*[|｜]\s*DSML\s*[|｜][^>]*>`)
 )
 
 type xmlToolCall struct {
@@ -1448,7 +1456,38 @@ func stripAllAIToolTags(text string) string {
 	cleaned = imageEditRegex.ReplaceAllString(cleaned, "")
 	cleaned = imageGenerateRegex.ReplaceAllString(cleaned, "")
 	cleaned = imageTransformRegex.ReplaceAllString(cleaned, "")
+	cleaned = wireguardQRRegex.ReplaceAllString(cleaned, "")
+	cleaned = dsmlMarkupRegex.ReplaceAllString(cleaned, "")
 	return strings.TrimSpace(cleaned)
+}
+
+// normalizeDSMLToolCalls converts DeepSeek's native DSML tool markup into R3P XML tags
+// so hallucinated DSML blocks are executed cleanly and never leaked as raw text.
+func normalizeDSMLToolCalls(text string) string {
+	if !strings.Contains(text, "DSML") {
+		return text
+	}
+	out := dsmlInvokeRegex.ReplaceAllStringFunc(text, func(match string) string {
+		sub := dsmlInvokeRegex.FindStringSubmatch(match)
+		if len(sub) < 3 {
+			return ""
+		}
+		tag := strings.TrimSpace(sub[1])
+		body := strings.TrimSpace(sub[2])
+		if pMatch := dsmlParamRegex.FindStringSubmatch(body); len(pMatch) >= 2 {
+			body = strings.TrimSpace(pMatch[1])
+		} else {
+			body = dsmlMarkupRegex.ReplaceAllString(body, "")
+		}
+		body = strings.TrimSpace(body)
+		switch tag {
+		case "exec_cmd", "r3p_status", "r3p_set", "gdrive_set_direction", "uci_set", "write_file", "kb_search", "wireguard_qr":
+			return fmt.Sprintf("<%s>%s</%s>", tag, body, tag)
+		default:
+			return ""
+		}
+	})
+	return dsmlMarkupRegex.ReplaceAllString(out, "")
 }
 
 func parsePositiveIntAttr(attrs map[string]string, keys ...string) int {
@@ -1673,6 +1712,8 @@ func executeAIToolBlocksForChat(respText string, allowExec bool, telegramChatID 
 	var cmdOutputs []string
 	mutatedFS := false
 
+	respText = normalizeDSMLToolCalls(respText)
+
 	// Every tool action is gated by the effective execution policy.
 	// When disabled, only strip the tool markup from the visible reply.
 	if !allowExec {
@@ -1878,6 +1919,68 @@ func executeAIToolBlocksForChat(respText string, allowExec bool, telegramChatID 
 		allToolEvents = append(allToolEvents, AIToolAction{Tool: "r3p_status", Command: "r3p_status " + scope, Output: out, Success: true})
 		allCmdLogs = append(allCmdLogs, AICmdLog{Command: "r3p_status " + scope, Output: out, ExitCode: 0, DurationMs: time.Since(t0).Milliseconds()})
 		cmdOutputs = append(cmdOutputs, "[R3P_STATUS]\n"+out)
+	}
+
+	// 0l2. Process <wireguard_qr> blocks (creates peer or renders QR PNG, auto-sends to Telegram)
+	for _, call := range parseXMLToolCalls(wireguardQRRegex, respText) {
+		t0 := time.Now()
+		iface := defaultIfEmpty(call.Attrs["interface"], "wg0")
+		peerName := strings.TrimSpace(call.Attrs["name"])
+		rawBody := strings.TrimSpace(call.Body)
+		var confText, clientIP, outMsg string
+		var qrErr error
+
+		if strings.Contains(rawBody, "[Interface]") {
+			confText = rawBody
+			if peerName == "" {
+				peerName = "WireGuard-Client"
+			}
+		} else {
+			if peerName == "" {
+				peerName = rawBody
+			}
+			if peerName == "" {
+				peerName = fmt.Sprintf("iOS-%d", time.Now().Unix()%10000)
+			}
+			res, err := createWireGuardPeerConf(iface, peerName)
+			if err != nil {
+				qrErr = err
+			} else {
+				confText, _ = res["config"].(string)
+				clientIP, _ = res["allowed_ips"].(string)
+			}
+		}
+
+		if qrErr == nil && strings.TrimSpace(confText) != "" {
+			pngBytes, err := encodeQRCodePNG(confText, 8)
+			if err != nil {
+				qrErr = err
+			} else {
+				qrPath := filepath.Join(os.TempDir(), fmt.Sprintf("wg-qr-%d.png", time.Now().UnixNano()))
+				if wErr := os.WriteFile(qrPath, pngBytes, 0600); wErr != nil {
+					qrErr = wErr
+				} else {
+					outMsg = fmt.Sprintf("Đã tạo mã QR WireGuard cho %s (%s) tại %s\n\n%s", peerName, defaultIfEmpty(clientIP, "custom"), qrPath, confText)
+					if telegramChatID != "" {
+						capText := fmt.Sprintf("📱 Mã QR WireGuard (%s %s) — Mở app WireGuard trên iOS/Android > + > Quét mã QR", peerName, clientIP)
+						_, sendErr := sendTelegramSingleFile(telegramChatID, qrPath, "photo", capText, false, 0)
+						if sendErr != nil {
+							outMsg += "\n(Lưu ý gửi Telegram lỗi: " + sendErr.Error() + ")"
+						} else {
+							outMsg += "\n(Đã gửi ảnh QR trực tiếp vào Telegram)"
+						}
+					}
+				}
+			}
+		}
+		exitCode := 0
+		if qrErr != nil {
+			outMsg = "ERROR: " + qrErr.Error()
+			exitCode = 1
+		}
+		allToolEvents = append(allToolEvents, AIToolAction{Tool: "wireguard_qr", Command: "wireguard_qr " + peerName, Output: outMsg, Success: qrErr == nil})
+		allCmdLogs = append(allCmdLogs, AICmdLog{Command: "wireguard_qr " + peerName, Output: outMsg, ExitCode: exitCode, DurationMs: time.Since(t0).Milliseconds()})
+		cmdOutputs = append(cmdOutputs, "[WIREGUARD_QR]\n"+outMsg)
 	}
 
 	// 0m. Process <gdrive_set_direction> blocks (syncs directly to RAM + r3p.db + Web UI)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -397,82 +398,12 @@ func handleWireGuardPeer(w http.ResponseWriter, r *http.Request) {
 			peerName = fmt.Sprintf("Client-%d", time.Now().Unix()%10000)
 		}
 
-		// Generate client keypair
-		cliPrivOut, err := runCmd(2, "wg", "genkey")
-		if err != nil || strings.TrimSpace(cliPrivOut) == "" {
-			writeJSON(w, http.StatusInternalServerError, false, "không thể tạo khóa WireGuard")
+		res, err := createWireGuardPeerConf(iface, peerName)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, false, err.Error())
 			return
 		}
-		cliPriv := strings.TrimSpace(cliPrivOut)
-		cliPubOut, err := runCmd(2, "sh", "-c", fmt.Sprintf("printf '%%s' %s | wg pubkey", shellSingleQuote(cliPriv)))
-		if err != nil || strings.TrimSpace(cliPubOut) == "" {
-			writeJSON(w, http.StatusInternalServerError, false, "không thể tính public key")
-			return
-		}
-		cliPub := strings.TrimSpace(cliPubOut)
-
-		// Pick next available 10.0.0.X/32
-		usedOut, _ := runCmd(2, "uci", "-q", "show", "network")
-		clientIP := pickNextWireGuardIP(usedOut)
-
-		// Add UCI peer section
-		script := fmt.Sprintf(
-			"uci add network wireguard_%s >/dev/null && "+
-				"uci set network.@wireguard_%s[-1].description=%s && "+
-				"uci set network.@wireguard_%s[-1].public_key=%s && "+
-				"uci add_list network.@wireguard_%s[-1].allowed_ips=%s && "+
-				"uci set network.@wireguard_%s[-1].route_allowed_ips='1' && "+
-				"uci set network.@wireguard_%s[-1].persistent_keepalive='25' && "+
-				"uci commit network && "+
-				"(wg set %s peer %s allowed-ips %s persistent-keepalive 25 2>/dev/null || ifup %s)",
-			iface,
-			iface, shellSingleQuote(peerName),
-			iface, shellSingleQuote(cliPub),
-			iface, shellSingleQuote(clientIP),
-			iface,
-			iface,
-			iface, shellSingleQuote(cliPub), shellSingleQuote(clientIP), iface,
-		)
-		if out, err := runCmd(5, "sh", "-c", script); err != nil {
-			writeJSON(w, http.StatusInternalServerError, false, fmt.Sprintf("lỗi thêm peer: %v (%s)", err, strings.TrimSpace(out)))
-			return
-		}
-
-		// Determine server public key, listen port, and endpoint host
-		srvPub := ""
-		if out, err := runCmd(2, "wg", "show", iface, "public-key"); err == nil {
-			srvPub = strings.TrimSpace(out)
-		}
-		listenPort := "51820"
-		if out, err := runCmd(2, "wg", "show", iface, "listen-port"); err == nil && strings.TrimSpace(out) != "" {
-			listenPort = strings.TrimSpace(out)
-		}
-
-		endpointHost := ""
-		ddns := loadDDNSConfig()
-		if ddns.Enabled && strings.TrimSpace(ddns.Domain) != "" {
-			dom := strings.TrimSpace(ddns.Domain)
-			if strings.EqualFold(ddns.Provider, "duckdns") && !strings.Contains(dom, ".") {
-				dom += ".duckdns.org"
-			}
-			endpointHost = dom
-		} else if ddns.LastIP != "" {
-			endpointHost = ddns.LastIP
-		} else if pubIP := fetchPublicIPv4(); pubIP != "" {
-			endpointHost = pubIP
-		} else {
-			endpointHost = defaultIfEmpty(getLANPrimaryIP(), "192.168.1.7")
-		}
-
-		clientConf := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s\nDNS = 1.1.1.1\n\n[Peer]\nPublicKey = %s\nAllowedIPs = 10.0.0.0/24, 192.168.1.0/24\nEndpoint = %s:%s\nPersistentKeepalive = 25\n",
-			cliPriv, clientIP, srvPub, endpointHost, listenPort)
-
-		writeJSON(w, http.StatusCreated, true, map[string]interface{}{
-			"name":        peerName,
-			"public_key":  cliPub,
-			"allowed_ips": clientIP,
-			"config":      clientConf,
-		})
+		writeJSON(w, http.StatusCreated, true, res)
 
 	case http.MethodDelete:
 		var body struct {
@@ -547,6 +478,112 @@ func pickNextWireGuardIP(uciShowOutput string) string {
 		}
 	}
 	return "10.0.0.251/32"
+}
+
+func createWireGuardPeerConf(iface, peerName string) (map[string]interface{}, error) {
+	cliPrivOut, err := runCmd(2, "wg", "genkey")
+	if err != nil || strings.TrimSpace(cliPrivOut) == "" {
+		return nil, fmt.Errorf("không thể tạo khóa WireGuard")
+	}
+	cliPriv := strings.TrimSpace(cliPrivOut)
+	cliPubOut, err := runCmd(2, "sh", "-c", fmt.Sprintf("printf '%%s' %s | wg pubkey", shellSingleQuote(cliPriv)))
+	if err != nil || strings.TrimSpace(cliPubOut) == "" {
+		return nil, fmt.Errorf("không thể tính public key")
+	}
+	cliPub := strings.TrimSpace(cliPubOut)
+
+	usedOut, _ := runCmd(2, "uci", "-q", "show", "network")
+	clientIP := pickNextWireGuardIP(usedOut)
+
+	script := fmt.Sprintf(
+		"uci add network wireguard_%s >/dev/null && "+
+			"uci set network.@wireguard_%s[-1].description=%s && "+
+			"uci set network.@wireguard_%s[-1].public_key=%s && "+
+			"uci add_list network.@wireguard_%s[-1].allowed_ips=%s && "+
+			"uci set network.@wireguard_%s[-1].route_allowed_ips='1' && "+
+			"uci set network.@wireguard_%s[-1].persistent_keepalive='25' && "+
+			"uci commit network && "+
+			"(wg set %s peer %s allowed-ips %s persistent-keepalive 25 2>/dev/null || ifup %s)",
+		iface,
+		iface, shellSingleQuote(peerName),
+		iface, shellSingleQuote(cliPub),
+		iface, shellSingleQuote(clientIP),
+		iface,
+		iface,
+		iface, shellSingleQuote(cliPub), shellSingleQuote(clientIP), iface,
+	)
+	if out, err := runCmd(5, "sh", "-c", script); err != nil {
+		return nil, fmt.Errorf("lỗi thêm peer: %v (%s)", err, strings.TrimSpace(out))
+	}
+
+	srvPub := ""
+	if out, err := runCmd(2, "wg", "show", iface, "public-key"); err == nil {
+		srvPub = strings.TrimSpace(out)
+	}
+	listenPort := "51820"
+	if out, err := runCmd(2, "wg", "show", iface, "listen-port"); err == nil && strings.TrimSpace(out) != "" {
+		listenPort = strings.TrimSpace(out)
+	}
+
+	endpointHost := ""
+	ddns := loadDDNSConfig()
+	if ddns.Enabled && strings.TrimSpace(ddns.Domain) != "" {
+		dom := strings.TrimSpace(ddns.Domain)
+		if strings.EqualFold(ddns.Provider, "duckdns") && !strings.Contains(dom, ".") {
+			dom += ".duckdns.org"
+		}
+		endpointHost = dom
+	} else if ddns.LastIP != "" {
+		endpointHost = ddns.LastIP
+	} else if pubIP := fetchPublicIPv4(); pubIP != "" {
+		endpointHost = pubIP
+	} else {
+		endpointHost = defaultIfEmpty(getLANPrimaryIP(), "192.168.1.7")
+	}
+
+	clientConf := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s\nDNS = 1.1.1.1\n\n[Peer]\nPublicKey = %s\nAllowedIPs = 10.0.0.0/24, 192.168.1.0/24\nEndpoint = %s:%s\nPersistentKeepalive = 25\n",
+		cliPriv, clientIP, srvPub, endpointHost, listenPort)
+
+	qrDataURL := ""
+	if pngBytes, qErr := encodeQRCodePNG(clientConf, 8); qErr == nil {
+		qrDataURL = "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
+	}
+
+	return map[string]interface{}{
+		"name":        peerName,
+		"public_key":  cliPub,
+		"allowed_ips": clientIP,
+		"config":      clientConf,
+		"qr_data_url": qrDataURL,
+	}, nil
+}
+
+// POST /api/v1/access/tunnels/wireguard/qr
+func handleWireGuardQR(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, false, "method not allowed")
+		return
+	}
+	var body struct {
+		Config string `json:"config"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, false, "invalid JSON")
+		return
+	}
+	cfg := strings.TrimSpace(body.Config)
+	if cfg == "" {
+		writeJSON(w, http.StatusBadRequest, false, "empty config")
+		return
+	}
+	pngBytes, err := encodeQRCodePNG(cfg, 8)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, false, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, true, map[string]interface{}{
+		"qr_data_url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes),
+	})
 }
 
 func shellSingleQuote(s string) string {
