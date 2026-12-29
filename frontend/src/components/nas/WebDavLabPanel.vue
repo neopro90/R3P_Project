@@ -17,6 +17,8 @@ interface RemoteAccessStatus {
   lan_ip: string
   webdav_url: string
   wireguard_installed: boolean
+  wireguard_tools_installed?: boolean
+  wireguard_configured?: boolean
   wireguard_interfaces: string[]
   cloudflared_installed: boolean
   tailscale_installed: boolean
@@ -192,10 +194,13 @@ onMounted(() => {
       <!-- Remote Access & Duplicate Finder Quick Card -->
       <div class="lg:col-span-4 rounded-xl border p-3 flex flex-col justify-between gap-2.5" style="background: var(--bg-surface); border-color: var(--border-subtle)">
         <div class="space-y-1.5">
-          <div class="text-xs font-bold uppercase tracking-wider">🌐 Truy cập từ xa (Không mở Port)</div>
+          <div class="flex items-center justify-between gap-2">
+            <div class="text-xs font-bold uppercase tracking-wider">🌐 Truy cập từ xa (Không mở Port)</div>
+            <button type="button" class="btn-secondary text-[10px] py-0.5 px-1.5" @click="loadWebDAV" title="Làm mới trạng thái">🔄</button>
+          </div>
           <div class="flex flex-wrap gap-1.5 text-[11px]">
             <span class="badge" :class="remote.wireguard_installed ? 'badge-green' : 'badge-gray'">
-              WireGuard: {{ remote.wireguard_installed ? (remote.wireguard_interfaces?.length ? `ON (${remote.wireguard_interfaces.join(',')})` : 'Đã cài') : 'Chưa cài' }}
+              WireGuard: {{ remote.wireguard_installed ? (remote.wireguard_interfaces?.length ? `ON (${remote.wireguard_interfaces.join(',')})` : (remote.wireguard_configured ? 'Đã cấu hình' : 'Đã cài')) : 'Chưa cài' }}
             </span>
             <span class="badge" :class="remote.cloudflared_installed ? 'badge-green' : 'badge-gray'">
               Cloudflared: {{ remote.cloudflared_installed ? 'Sẵn sàng' : 'Chưa cài' }}

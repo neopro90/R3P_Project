@@ -89,7 +89,8 @@ for path in \
     /etc/uci-defaults/98-r3p-aria2 \
     /etc/init.d/r3p-aria2 \
     /etc/config/uhttpd \
-    /etc/r3p/version.json
+    /etc/r3p/version.json \
+    /usr/bin/wg
 do
     grep -Eq "$path"'$' "$listing_tmp" || {
         echo "Required overlay path missing from image: $path" >&2
@@ -107,6 +108,8 @@ grep -Eq '^aria2(-| )' "$OUTPUT_DIR"/*.manifest
 grep -Eq '^adblock-fast - ' "$OUTPUT_DIR"/*.manifest
 grep -Eq '^ksmbd-server - ' "$OUTPUT_DIR"/*.manifest
 grep -Eq '^kmod-fs-ksmbd - ' "$OUTPUT_DIR"/*.manifest
+grep -Eq '^wireguard-tools - ' "$OUTPUT_DIR"/*.manifest
+grep -Eq '^kmod-wireguard - ' "$OUTPUT_DIR"/*.manifest
 grep -Eq '^uci - ' "$OUTPUT_DIR"/*.manifest
 if grep -Eiq '^(luci|rpcd-mod-luci)' "$OUTPUT_DIR"/*.manifest; then
     echo "LuCI package unexpectedly present in custom image manifest" >&2

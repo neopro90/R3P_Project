@@ -372,34 +372,63 @@ func handleWebDAV(w http.ResponseWriter, r *http.Request) {
 }
 
 func collectRemoteAccessStatus() map[string]interface{} {
-	wgInstalled := false
-	if _, err := runCmd(2, "which", "wg"); err == nil {
-		wgInstalled = true
+	wgToolsInstalled := hasBinary("wg")
+	wgKernelLoaded := false
+	if _, err := os.Stat("/sys/module/wireguard"); err == nil {
+		wgKernelLoaded = true
 	}
-	wgIfaces := ""
-	if wgInstalled {
-		wgIfaces, _ = runCmd(2, "wg", "show", "interfaces")
+
+	var wgIfaceList []string
+	if wgToolsInstalled {
+		if out, err := runCmd(2, "wg", "show", "interfaces"); err == nil {
+			wgIfaceList = strings.Fields(out)
+		}
 	}
-	cfInstalled := false
-	if _, err := runCmd(2, "which", "cloudflared"); err == nil {
-		cfInstalled = true
+	if len(wgIfaceList) == 0 {
+		if out, err := runCmd(2, "sh", "-c", "ip -o link show type wireguard 2>/dev/null | awk -F': ' '{print $2}' | cut -d@ -f1"); err == nil {
+			wgIfaceList = strings.Fields(out)
+		}
 	}
-	tsInstalled := false
-	if _, err := runCmd(2, "which", "tailscale"); err == nil {
-		tsInstalled = true
+
+	wgConfigured := false
+	if out, err := runCmd(2, "sh", "-c", "uci -q show network 2>/dev/null | grep -q \"\\.proto='wireguard'\""); err == nil {
+		_ = out
+		wgConfigured = true
 	}
+	if len(wgIfaceList) > 0 {
+		wgConfigured = true
+	}
+
+	wgInstalled := wgToolsInstalled || wgKernelLoaded || wgConfigured || len(wgIfaceList) > 0
+	cfInstalled := hasBinary("cloudflared")
+	tsInstalled := hasBinary("tailscale")
+
 	lanIP := strings.TrimSpace(getLANPrimaryIP())
 	if lanIP == "" {
 		lanIP = "192.168.1.7"
 	}
 	return map[string]interface{}{
-		"lan_ip":                lanIP,
-		"webdav_url":            fmt.Sprintf("https://%s:8443/dav/", lanIP),
-		"wireguard_installed":   wgInstalled,
-		"wireguard_interfaces":  strings.Fields(wgIfaces),
-		"cloudflared_installed": cfInstalled,
-		"tailscale_installed":   tsInstalled,
+		"lan_ip":                    lanIP,
+		"webdav_url":                fmt.Sprintf("https://%s:8443/dav/", lanIP),
+		"wireguard_installed":       wgInstalled,
+		"wireguard_tools_installed": wgToolsInstalled,
+		"wireguard_configured":      wgConfigured,
+		"wireguard_interfaces":      wgIfaceList,
+		"cloudflared_installed":     cfInstalled,
+		"tailscale_installed":       tsInstalled,
 	}
+}
+
+func hasBinary(name string) bool {
+	if _, err := runCmd(2, "which", name); err == nil {
+		return true
+	}
+	for _, dir := range []string{"/usr/bin", "/usr/sbin", "/sbin", "/bin", "/usr/local/bin"} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && !info.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 func getLANPrimaryIP() string {

@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 > **Historical note (2026-12-15):** releases v1.1.27–v1.1.35 were tagged in Git but were not consistently recorded in this file. Their details may be incomplete; consult `git log` and the release tags. The entries below are not a complete history.
 
+## [v1.3.41] - 2026-12-29 (Revision 41)
+
+### Fixed
+- **WireGuard Remote-Access Detection (`source/backend/webdav_server.go`, `frontend/src/components/nas/WebDavLabPanel.vue`):** `collectRemoteAccessStatus()` now detects WireGuard across `wg` binary, `/sys/module/wireguard`, `ip link show type wireguard`, and UCI `network.*.proto='wireguard'`, returning `wireguard_installed`, `wireguard_tools_installed`, `wireguard_configured`, and `wireguard_interfaces`, with a refresh button in the `"Truy cập từ xa (Không mở Port)"` panel.
+- **SMB over WireGuard (`source/backend/handlers_ext.go`, `build/files/etc/config/samba4`, `build/files/etc/config/ksmbd`):** updated Samba4 and ksmbd interface bindings from `'lan'` to `'lan wg0'` so SMB shares remain accessible over WireGuard tunnels.
+- **Firmware `wg` CLI Support (`scripts/build-custom.sh`, `scripts/verify-custom.sh`):** added `wireguard-tools` and `kmod-wireguard` to the custom OpenWrt firmware package list and verification manifest checks so `wg` and `/lib/netifd/proto/wireguard.sh` are baked into future firmware images.
+
 ## [v1.3.0] - 2026-12-17 (Revision 40)
 
 ### Added

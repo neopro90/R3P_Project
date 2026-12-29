@@ -1,7 +1,7 @@
 config globals
 	option workgroup 'WORKGROUP'
 	option description 'R3P Mini Server NAS'
-	option interface 'lan'
+	option interface 'lan wg0'
 	option allow_guest_ipc '0'
 
 # No ksmbd shares are exposed by default. Samba4 is the primary service; if the

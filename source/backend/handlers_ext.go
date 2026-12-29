@@ -1250,7 +1250,7 @@ func syncSambaConfigFile(shares []ShareItem) error {
 	sb.WriteString(fmt.Sprintf("\toption workgroup '%s'\n", escapeUCIQuote(workgroup)))
 	sb.WriteString("\toption charset 'UTF-8'\n")
 	sb.WriteString(fmt.Sprintf("\toption description '%s'\n", escapeUCIQuote(desc)))
-	sb.WriteString("\toption interface 'lan'\n")
+	sb.WriteString("\toption interface 'lan wg0'\n")
 	sb.WriteString(fmt.Sprintf("\toption enable_extra_tuning '%s'\n", escapeUCIQuote(tuning)))
 
 	// 3. Generate Ksmbd config (/etc/config/ksmbd)
@@ -1258,7 +1258,7 @@ func syncSambaConfigFile(shares []ShareItem) error {
 	ksb.WriteString("config globals\n")
 	ksb.WriteString(fmt.Sprintf("\toption workgroup '%s'\n", escapeUCIQuote(workgroup)))
 	ksb.WriteString(fmt.Sprintf("\toption description '%s'\n", escapeUCIQuote(desc)))
-	ksb.WriteString("\toption interface 'lan'\n")
+	ksb.WriteString("\toption interface 'lan wg0'\n")
 	ksb.WriteString("\toption allow_guest_ipc '0'\n")
 
 	for _, s := range shares {

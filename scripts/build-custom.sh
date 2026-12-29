@@ -56,7 +56,7 @@ fi
 cp -a "$FRONTEND_DIST/." "$OVERLAY_DIR/www/"
 
 PACKAGES="kmod-mt7615-firmware kmod-usb3 kmod-usb-storage kmod-fs-ext4 block-mount uhttpd \
-aria2 adblock-fast ksmbd-server kmod-fs-ksmbd \
+aria2 adblock-fast ksmbd-server kmod-fs-ksmbd wireguard-tools kmod-wireguard \
 -luci -luci-base -luci-light -luci-mod-admin-full -luci-mod-network -luci-mod-status \
 -luci-mod-system -luci-app-firewall -luci-app-package-manager -luci-app-attendedsysupgrade \
 -luci-theme-bootstrap -luci-ssl -luci-proto-ipv6 -luci-proto-ppp -luci-lib-uqr \
