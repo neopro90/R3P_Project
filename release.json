@@ -1,9 +1,9 @@
 {
-    "version":  "v1.3.42",
-    "revision":  42,
-    "released_at":  "2026-12-29 22:19:36",
+    "version":  "v1.3.43",
+    "revision":  43,
+    "released_at":  "2026-12-29 22:32:47",
     "repo_url":  "https://github.com/neopro90/R3P_Project.git",
     "branch":  "main",
-    "commit_sha":  "67ec7863a62b78b8a733d41b2110f217d0fbf797",
-    "changelog":  "Unified auto-detecting WireGuard, Cloudflare Tunnel, and Tailscale monitor"
+    "commit_sha":  "",
+    "changelog":  "Dashboard auto-detecting VPN Monitor card (WireGuard, Cloudflared, Tailscale)"
 }
