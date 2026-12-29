@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { DashboardData } from '@/composables/useDashboardData'
+import DashboardVpnCard from '@/components/dashboard/DashboardVpnCard.vue'
 
 const props = defineProps<{ dashboard: DashboardData }>()
 
@@ -447,10 +448,10 @@ const {
       </div>
     </div>
 
-    <!-- ROW 3: ACTIVE CLIENTS & QUICK ACTIONS -->
+    <!-- ROW 3: ACTIVE CLIENTS, VPN MONITOR & QUICK ACTIONS -->
     <div class="shrink-0 grid grid-cols-1 lg:grid-cols-3 gap-2">
       <!-- Connected DHCP Clients Table -->
-      <div class="surface-panel p-2.5 flex flex-col justify-between lg:col-span-2">
+      <div class="surface-panel p-2.5 flex flex-col justify-between">
         <div class="flex items-center justify-between pb-1.5 mb-1.5 border-b border-white/10">
           <span class="font-bold text-gray-200 text-xs uppercase tracking-wider flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
@@ -487,6 +488,9 @@ const {
           </table>
         </div>
       </div>
+
+      <!-- VPN Auto-Detect Monitor Card -->
+      <DashboardVpnCard />
 
       <!-- Quick navigation shortcuts -->
       <div class="surface-panel p-2.5 flex flex-col">

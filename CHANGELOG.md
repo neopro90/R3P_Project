@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 > **Historical note (2026-12-15):** releases v1.1.27–v1.1.35 were tagged in Git but were not consistently recorded in this file. Their details may be incomplete; consult `git log` and the release tags. The entries below are not a complete history.
 
+## [v1.3.43] - 2026-12-29 (Revision 43)
+
+### Added
+- **Dashboard Auto-Detecting VPN Monitor Card (`frontend/src/components/dashboard/DashboardVpnCard.vue`, `DashboardBasic.vue`):** split the wide Connected Devices row into a 3-column layout and added a live auto-refreshing VPN Monitor card (auto-detecting WireGuard, Cloudflare Tunnel, and Tailscale with RX/TX, peer handshake status, and direct link to `/access`).
+
 ## [v1.3.42] - 2026-12-29 (Revision 42)
 
 ### Added
