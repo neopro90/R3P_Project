@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 > **Historical note (2026-12-15):** releases v1.1.27–v1.1.35 were tagged in Git but were not consistently recorded in this file. Their details may be incomplete; consult `git log` and the release tags. The entries below are not a complete history.
 
+## [v1.3.42] - 2026-12-29 (Revision 42)
+
+### Added
+- **Unified Remote Tunnel & VPN Monitor (`source/backend/remote_tunnels.go`, `frontend/src/components/access/RemoteTunnelsPanel.vue`):** auto-detects **WireGuard**, **Cloudflare Tunnel (`cloudflared`)**, and **Tailscale** without manual setup (`GET /api/v1/access/tunnels`), displaying live RX/TX traffic, handshake/online status, peers/ingress tables, and WireGuard interface toggle + 1-click client `.conf` provisioning (`POST/DELETE /api/v1/access/tunnels/wireguard/peer`).
+
 ## [v1.3.41] - 2026-12-29 (Revision 41)
 
 ### Fixed

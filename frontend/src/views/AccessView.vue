@@ -6,6 +6,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useUiPreferences } from '@/composables/useUiPreferences'
 import { confirmAction } from '@/composables/useConfirm'
 import { validateNewPassword } from '@/utils/r3p'
+import RemoteTunnelsPanel from '@/components/access/RemoteTunnelsPanel.vue'
 
 const system = useSystemStore()
 const auth = useAuthStore()
@@ -699,5 +700,6 @@ onMounted(() => {
         </table>
       </div>
     </div>
+    <RemoteTunnelsPanel />
   </div>
 </template>
