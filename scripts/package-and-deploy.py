@@ -161,9 +161,17 @@ rm -f "$BUNDLE"
 chmod 755 /usr/bin/r3p-api
 sync
 /etc/init.d/r3p-api start
-sleep 2
 
-if (command -v curl >/dev/null && curl -kfsS https://127.0.0.1:8443/api/v1/health >/dev/null) || wget -qO- --no-check-certificate https://127.0.0.1:8443/api/v1/health >/dev/null 2>&1; then
+HEALTH_OK_FLAG=0
+for _i in 1 2 3 4 5 6 7 8 9 10; do
+    sleep 1
+    if (command -v curl >/dev/null && curl -kfsS https://127.0.0.1:8443/api/v1/health >/dev/null 2>&1) || wget -qO- --no-check-certificate https://127.0.0.1:8443/api/v1/health >/dev/null 2>&1; then
+        HEALTH_OK_FLAG=1
+        break
+    fi
+done
+
+if [ "$HEALTH_OK_FLAG" = "1" ]; then
     rm -rf /www.bak
     rm -f /usr/bin/r3p-api.bak /etc/r3p/version.json.bak
     echo HEALTH_OK
