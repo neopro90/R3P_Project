@@ -96,13 +96,13 @@ func TestParseTailscaleStatusJSON(t *testing.T) {
 }
 
 func TestNormalizeAndStripDSMLToolCalls(t *testing.T) {
-	raw := "Để tôi kiểm tra:\n< | DSML | calls>\n< | DSML | invoke name=\"exec_cmd\">\n< | DSML | parameter name=\"cmd\">wg show</ | DSML | parameter>\n</ | DSML | invoke>\n</ | DSML | calls>\nXong."
+	raw := "Để tôi kiểm tra:\n< |  | DSML |  | calls>\n< |  | DSML |  | invoke name=\"exec_cmd\">\n< |  | DSML |  | parameter name=\"cmd\">wg show</ |  | DSML |  | parameter>\n</ |  | DSML |  | invoke>\n< |  | DSML |  | invoke name=\"r3p_status\">\n< |  | DSML |  | parameter name=\"scope\">vpn</ |  | DSML |  | parameter>\n</ |  | DSML |  | invoke>\n</ |  | DSML |  | calls>\nXong."
 	norm := normalizeDSMLToolCalls(raw)
-	if norm == raw || !containsStr(norm, "<exec_cmd>wg show</exec_cmd>") {
-		t.Fatalf("expected DSML to normalize to <exec_cmd>, got: %q", norm)
+	if norm == raw || !containsStr(norm, "<exec_cmd>wg show</exec_cmd>") || !containsStr(norm, "<r3p_status>vpn</r3p_status>") {
+		t.Fatalf("expected DSML to normalize to <exec_cmd> and <r3p_status>, got: %q", norm)
 	}
 	cleaned := stripAllAIToolTags(norm)
-	if containsStr(cleaned, "DSML") || containsStr(cleaned, "exec_cmd") {
+	if containsStr(cleaned, "DSML") || containsStr(cleaned, "exec_cmd") || containsStr(cleaned, "r3p_status") {
 		t.Fatalf("expected all DSML and XML tags stripped, got: %q", cleaned)
 	}
 }

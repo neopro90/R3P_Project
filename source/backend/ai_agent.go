@@ -1392,10 +1392,10 @@ var (
 	imageTransformRegex      = regexp.MustCompile(`(?s)<image_transform(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</image_transform>)`)
 	wireguardQRRegex         = regexp.MustCompile(`(?s)<wireguard_qr(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</wireguard_qr>)`)
 
-	// DeepSeek DSML fallback normalization: <｜DSML｜invoke name="exec_cmd">...</｜DSML｜invoke>
-	dsmlInvokeRegex = regexp.MustCompile(`(?s)<\s*[|｜]\s*DSML\s*[|｜]\s*invoke\s+name="([A-Za-z0-9_]+)"\s*>(.*?)<\s*/\s*[|｜]\s*DSML\s*[|｜]\s*invoke\s*>`)
-	dsmlParamRegex  = regexp.MustCompile(`(?s)<\s*[|｜]\s*DSML\s*[|｜]\s*parameter(?:\s+[^>]*)?>\s*(.*?)\s*<\s*/\s*[|｜]\s*DSML\s*[|｜]\s*parameter\s*>`)
-	dsmlMarkupRegex = regexp.MustCompile(`(?s)</?\s*[|｜]\s*DSML\s*[|｜][^>]*>`)
+	// DeepSeek DSML fallback normalization: <｜DSML｜invoke name="..."> or < |  | DSML |  | invoke name="...">
+	dsmlInvokeRegex = regexp.MustCompile(`(?s)<\s*[|｜\s]+DSML[|｜\s]+invoke\s+name="([A-Za-z0-9_]+)"\s*(?:/>|>(.*?)<\s*/\s*[|｜\s]+DSML[|｜\s]+invoke\s*>)`)
+	dsmlParamRegex  = regexp.MustCompile(`(?s)<\s*[|｜\s]+DSML[|｜\s]+parameter(?:\s+[^>]*)?>\s*(.*?)\s*<\s*/\s*[|｜\s]+DSML[|｜\s]+parameter\s*>`)
+	dsmlMarkupRegex = regexp.MustCompile(`(?s)</?\s*[|｜\s]+DSML[|｜\s]+[^>]*>`)
 )
 
 type xmlToolCall struct {
