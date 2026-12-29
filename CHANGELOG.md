@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 > **Historical note (2026-12-15):** releases v1.1.27–v1.1.35 were tagged in Git but were not consistently recorded in this file. Their details may be incomplete; consult `git log` and the release tags. The entries below are not a complete history.
 
+## [v1.3.46] - 2026-12-29 (Revision 46)
+
+### Fixed
+- **QR Code Format & Alignment Pattern Fix (`source/backend/qr_code.go`):** fixed `applyQRFormat()` MSB-first bit order and alignment pattern placement on row/col 6 for QR Versions 7+ (verified with `zxing-cpp` across 279-byte WireGuard `.conf` payloads for iOS/iPadOS scanning).
+
 ## [v1.3.45] - 2026-12-29 (Revision 45)
 
 ### Fixed

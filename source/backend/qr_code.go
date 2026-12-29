@@ -257,10 +257,10 @@ func encodeQRCodePNG(text string, scale int) ([]byte, error) {
 		}
 	}
 
-	// Alignment patterns
+	// Alignment patterns (skip only the 3 corners overlapping finder patterns)
 	for _, r0 := range spec.alignCenters {
 		for _, c0 := range spec.alignCenters {
-			if reserved[r0][c0] {
+			if (r0 <= 7 && c0 <= 7) || (r0 <= 7 && c0 >= n-8) || (r0 >= n-8 && c0 <= 7) {
 				continue
 			}
 			for dr := -2; dr <= 2; dr++ {
@@ -424,24 +424,24 @@ func applyQRFormat(grid [][]int8, reserved [][]bool, n, mask int) {
 	fmtBits := ((data << 10) | rem) ^ 0b101010000010010
 
 	for i := 0; i < 15; i++ {
-		bit := int8((fmtBits >> i) & 1)
-		// Horizontal
+		msbBit := int8((fmtBits >> (14 - i)) & 1)
+		// Copy 1 (top-left): bit 14 (MSB) at (8,0) .. bit 0 (LSB) at (0,8)
 		if i < 6 {
-			grid[8][i] = bit
+			grid[8][i] = msbBit
 		} else if i == 6 {
-			grid[8][7] = bit
+			grid[8][7] = msbBit
 		} else if i == 7 {
-			grid[8][8] = bit
+			grid[8][8] = msbBit
 		} else if i == 8 {
-			grid[7][8] = bit
+			grid[7][8] = msbBit
 		} else {
-			grid[14-i][8] = bit
+			grid[14-i][8] = msbBit
 		}
-		// Vertical / top-right
-		if i < 8 {
-			grid[n-1-i][8] = bit
+		// Copy 2 (bottom-left & top-right): bit 14..8 at (n-1..n-7,8), bit 7..0 at (8,n-8..n-1)
+		if i < 7 {
+			grid[n-1-i][8] = msbBit
 		} else {
-			grid[8][n-15+i] = bit
+			grid[8][n-15+i] = msbBit
 		}
 	}
 	_ = reserved
