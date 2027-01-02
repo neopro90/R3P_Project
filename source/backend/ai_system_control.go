@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -186,10 +187,7 @@ func formatAdBlockLiveStatus() string {
 func formatSMBLiveStatus() string {
 	shares := loadNASShares()
 	lanIP := defaultIfEmpty(getLANPrimaryIP(), "192.168.1.7")
-	smbRunning := false
-	if out, err := runCmd(2, "pidof", "smbd"); err == nil && strings.TrimSpace(out) != "" {
-		smbRunning = true
-	}
+	smbRunning := len(procFindPIDs("smbd")) > 0
 	var sb strings.Builder
 	sb.WriteString("## SMB / Samba 4 File Sharing (r3p.db -> collections/shares)\n")
 	fmt.Fprintf(&sb, "- Dịch vụ smbd đang chạy: %v | Đường dẫn LAN: \\\\%s\\\n", smbRunning, lanIP)
@@ -272,13 +270,13 @@ func formatR3PAPILiveStatus() string {
 	if dbInfo, err := os.Stat("/etc/r3p/r3p.db"); err == nil {
 		fmt.Fprintf(&sb, "- Database /etc/r3p/r3p.db: %d bytes\n", dbInfo.Size())
 	}
-	if pids, err := runCmd(2, "pidof", "r3p-api"); err == nil && strings.TrimSpace(pids) != "" {
-		fmt.Fprintf(&sb, "- Tiến trình đang chạy: PID=%s\n", strings.TrimSpace(pids))
+	if pids := procFindPIDs("r3p-api"); len(pids) > 0 {
+		fmt.Fprintf(&sb, "- Tiến trình đang chạy: PID=%s\n", strings.Join(pids, " "))
 	} else {
 		sb.WriteString("- Tiến trình đang chạy: không phát hiện PID r3p-api\n")
 	}
-	if ports, err := runCmd(2, "sh", "-c", "netstat -tlpn 2>/dev/null | grep r3p-api"); err == nil && strings.TrimSpace(ports) != "" {
-		fmt.Fprintf(&sb, "- Cổng đang lắng nghe:\n%s\n", strings.TrimSpace(ports))
+	if ports := procListeningPortsSummary(); ports != "" {
+		fmt.Fprintf(&sb, "- Cổng đang lắng nghe (TCP LISTEN):\n%s\n", ports)
 	}
 	fmt.Fprintf(&sb, "- Quyền AI Agent: auto_execute=%v | allow_exec=%v | telegram_ai=%v | exec_timeout=45s(max 120s) | max_turns=10\n",
 		cfg.AutoExecute, cfg.AllowExec, cfg.TelegramAIEnabled)
@@ -330,10 +328,10 @@ func executeR3PServiceTool(rawName, rawAction string, lines int) (string, error)
 			return formatR3PAPILiveStatus(), nil
 		}
 		out, err := runCmd(8, "/etc/init.d/"+svc, "status")
-		pidOut, _ := runCmd(2, "pidof", svc)
+		pids := procFindPIDs(svc)
 		msg := fmt.Sprintf("Service %s status: %s", svc, defaultIfEmpty(strings.TrimSpace(out), "unknown"))
-		if strings.TrimSpace(pidOut) != "" {
-			msg += fmt.Sprintf(" (PID=%s)", strings.TrimSpace(pidOut))
+		if len(pids) > 0 {
+			msg += fmt.Sprintf(" (PID=%s)", strings.Join(pids, " "))
 		}
 		if err != nil && strings.TrimSpace(out) == "" {
 			return msg, err
@@ -390,14 +388,22 @@ func formatSystemCoreLiveStatus() string {
 	var sb strings.Builder
 	sb.WriteString("## Hệ thống R3P Home Server OS\n")
 	fmt.Fprintf(&sb, "- Phiên bản: %s (Rev %s) | Uptime: %s | Load: %s\n", Version, RevisionStr, uptimeStr, defaultIfEmpty(loadStr, "n/a"))
-	if df, err := runCmd(2, "sh", "-c", "df -h /overlay /mnt/sda1 2>/dev/null"); err == nil && strings.TrimSpace(df) != "" {
+	if df := procDiskUsageHuman("/overlay", "/mnt/sda1"); df != "" {
+		fmt.Fprintf(&sb, "- Dung lượng ổ đĩa:\n%s\n", df)
+	} else if df, err := runCmd(2, "sh", "-c", "df -h /overlay /mnt/sda1 2>/dev/null"); err == nil && strings.TrimSpace(df) != "" {
 		fmt.Fprintf(&sb, "- Dung lượng ổ đĩa:\n%s\n", strings.TrimSpace(df))
 	}
-	if freeOut, err := runCmd(2, "free", "-m"); err == nil && strings.TrimSpace(freeOut) != "" {
-		fmt.Fprintf(&sb, "- Bộ nhớ RAM:\n%s\n", strings.TrimSpace(freeOut))
+	if freeOut := procMemSummaryMB(); freeOut != "" {
+		fmt.Fprintf(&sb, "- Bộ nhớ RAM:\n%s\n", freeOut)
 	}
 	return strings.TrimSpace(sb.String())
 }
+
+var (
+	r3pStatusAllCacheMu  sync.Mutex
+	r3pStatusAllCacheVal string
+	r3pStatusAllCacheAt  time.Time
+)
 
 // formatR3PSystemStatusForTool reads authoritative live state from RAM / r3p.db / OS with all secrets redacted.
 func formatR3PSystemStatusForTool(rawScope string) string {
@@ -430,6 +436,14 @@ func formatR3PSystemStatusForTool(rawScope string) string {
 	case scope == "system" || scope == "sys" || scope == "hardware":
 		return formatSystemCoreLiveStatus()
 	default:
+		r3pStatusAllCacheMu.Lock()
+		if r3pStatusAllCacheVal != "" && time.Since(r3pStatusAllCacheAt) < 3*time.Second {
+			cached := r3pStatusAllCacheVal
+			r3pStatusAllCacheMu.Unlock()
+			return cached
+		}
+		r3pStatusAllCacheMu.Unlock()
+
 		parts := []string{
 			formatSystemCoreLiveStatus(),
 			formatR3PAPILiveStatus(),
@@ -442,7 +456,12 @@ func formatR3PSystemStatusForTool(rawScope string) string {
 			formatMiniLabLiveStatus(),
 			formatAILiveStatus(),
 		}
-		return strings.Join(parts, "\n\n")
+		res := strings.Join(parts, "\n\n")
+		r3pStatusAllCacheMu.Lock()
+		r3pStatusAllCacheVal = res
+		r3pStatusAllCacheAt = time.Now()
+		r3pStatusAllCacheMu.Unlock()
+		return res
 	}
 }
 

@@ -987,13 +987,20 @@ func readOSReleaseSummary() string {
 
 func captureAITelemetrySnapshot() aiTelemetrySnapshot {
 	osDesc := readOSReleaseSummary()
-	dfOut, _ := runCmd(2, "df", "-h")
-	freeOut, _ := runCmd(2, "free", "-m")
-	ipOut, _ := runCmd(2, "ip", "-br", "addr")
-	routeOut, _ := runCmd(2, "ip", "route")
-	sysRaw, _ := runCmd(2, "uci", "show", "system")
-	netRaw, _ := runCmd(2, "uci", "show", "network")
-	wifiRaw, _ := runCmd(2, "uci", "show", "wireless")
+	dfOut := procDiskUsageHuman("/overlay", "/mnt/sda1")
+	if dfOut == "" {
+		dfOut, _ = runCmd(2, "df", "-h")
+	}
+	freeOut := procMemSummaryMB()
+	var ipOut, routeOut, sysRaw, netRaw, wifiRaw string
+	var wg sync.WaitGroup
+	wg.Add(5)
+	go func() { defer wg.Done(); ipOut, _ = runCmd(2, "ip", "-br", "addr") }()
+	go func() { defer wg.Done(); routeOut, _ = runCmd(2, "ip", "route") }()
+	go func() { defer wg.Done(); sysRaw, _ = runCmd(2, "uci", "show", "system") }()
+	go func() { defer wg.Done(); netRaw, _ = runCmd(2, "uci", "show", "network") }()
+	go func() { defer wg.Done(); wifiRaw, _ = runCmd(2, "uci", "show", "wireless") }()
+	wg.Wait()
 
 	adblockInfo := "không có /tmp/dnsmasq.d/r3p-adblock.conf"
 	if st, err := os.Stat("/tmp/dnsmasq.d/r3p-adblock.conf"); err == nil {

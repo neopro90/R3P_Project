@@ -8,6 +8,7 @@ And optionally deploys & verifies it on a live R3P router (default 192.168.1.7,
 override with R3P_HOST or --host).
 """
 import getpass
+import gzip
 import hashlib
 import io
 import json
@@ -63,6 +64,14 @@ def build_bundle() -> Path:
                 ti_web.mode = 0o644
                 ti_web.mtime = now
                 tar.addfile(ti_web, io.BytesIO(data))
+                if rel.startswith("assets/") and rel.endswith((".js", ".css", ".svg")) and len(data) > 1024:
+                    gz_data = gzip.compress(data, compresslevel=9)
+                    if len(gz_data) < len(data):
+                        ti_gz = tarfile.TarInfo(name=f"www/{rel}.gz")
+                        ti_gz.size = len(gz_data)
+                        ti_gz.mode = 0o644
+                        ti_gz.mtime = now
+                        tar.addfile(ti_gz, io.BytesIO(gz_data))
 
     bundle_sha = hashlib.sha256(BUNDLE_PATH.read_bytes()).hexdigest()
     BUNDLE_PATH.with_name(BUNDLE_PATH.name + ".sha256").write_text(

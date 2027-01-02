@@ -1,9 +1,8 @@
 {
-    "version":  "v1.3.46",
-    "revision":  46,
-    "released_at":  "2026-12-29 23:27:46",
+    "version":  "v1.3.47",
+    "revision":  47,
+    "released_at":  "2027-01-02 14:40:00",
     "repo_url":  "https://github.com/neopro90/R3P_Project.git",
     "branch":  "main",
-    "commit_sha":  "17e4f503e7ba69b813705e76443c3c5e2f5c6ec1",
-    "changelog":  "Fix QR code format bit order and v7+ alignment patterns for iOS/iPadOS"
+    "changelog":  "Optimize Go /proc & Statfs metrics, parallel AI telemetry, 3s status cache, pre-compressed .gz static assets, and GC memory limit"
 }

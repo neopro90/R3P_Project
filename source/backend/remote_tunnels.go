@@ -613,7 +613,7 @@ func collectCloudflaredStatus() CloudflaredTunnelStatus {
 	if ver, err := runCmd(2, "cloudflared", "--version"); err == nil {
 		st.Version = strings.TrimSpace(strings.Split(ver, "\n")[0])
 	}
-	if pid, err := runCmd(2, "pidof", "cloudflared"); err == nil && strings.TrimSpace(pid) != "" {
+	if len(procFindPIDs("cloudflared")) > 0 {
 		st.Running = true
 	}
 	if _, err := os.Stat("/etc/init.d/cloudflared"); err == nil {
@@ -684,7 +684,7 @@ func collectTailscaleStatus() TailscaleTunnelStatus {
 	if !st.Installed {
 		return st
 	}
-	if pid, err := runCmd(2, "pidof", "tailscaled"); err == nil && strings.TrimSpace(pid) != "" {
+	if len(procFindPIDs("tailscaled")) > 0 {
 		st.Running = true
 	}
 	if hasBinary("tailscale") {

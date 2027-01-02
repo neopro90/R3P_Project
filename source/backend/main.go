@@ -24,6 +24,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,10 +33,10 @@ import (
 	"time"
 )
 
-var Version = "v1.3.0"
+var Version = "v1.3.47"
 
 // RevisionStr can be overridden via -ldflags="-X main.RevisionStr=40"
-var RevisionStr = "40"
+var RevisionStr = "47"
 
 func currentRevision() int {
 	if n, err := strconv.Atoi(strings.TrimSpace(RevisionStr)); err == nil && n > 0 {
@@ -1975,6 +1976,19 @@ func (s spaHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else if slashPath == "/index.html" {
 			w.Header().Set("Cache-Control", "no-cache, must-revalidate")
 		}
+		if r.Method != http.MethodHead &&
+			r.Header.Get("Range") == "" &&
+			strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
+			if gzInfo, gzErr := os.Stat(fullPath + ".gz"); gzErr == nil && !gzInfo.IsDir() {
+				if ct := mime.TypeByExtension(filepath.Ext(slashPath)); ct != "" {
+					w.Header().Set("Content-Type", ct)
+				}
+				w.Header().Set("Content-Encoding", "gzip")
+				w.Header().Set("Vary", "Accept-Encoding")
+				http.ServeFile(w, r, fullPath+".gz")
+				return
+			}
+		}
 		// File exists — serve it directly
 		http.ServeFile(w, r, fullPath)
 		return
@@ -2102,6 +2116,10 @@ func main() {
 	}
 
 	apiToken, tokenErr := loadAPIToken()
+	if runtime.GOOS == "linux" {
+		debug.SetGCPercent(50)
+		debug.SetMemoryLimit(180 << 20)
+	}
 	if tokenErr != nil {
 		log.Printf("API authentication is unavailable: %v", tokenErr)
 	}
