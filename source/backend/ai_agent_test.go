@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -370,18 +371,68 @@ func TestAIToolBlocksGateAllActions(t *testing.T) {
 	payload := `<memory_save>MEMORY_SENTINEL</memory_save>` +
 		`<download_url>https://example.com/video.mp4</download_url>` +
 		`<write_file path="/tmp/should-not-exist">body</write_file>` +
+		`<read_file path="/etc/config/network" lines="5" />` +
+		`<r3p_service name="r3p-api" action="status" />` +
 		`<uci_set>system.@system[0].hostname=blocked</uci_set>` +
-		`<exec_cmd>touch /tmp/should-not-exist</exec_cmd>`
+		`<exec_cmd timeout="30">touch /tmp/should-not-exist</exec_cmd>`
 	events, logs, outputs, cleaned := executeAIToolBlocks(payload, false)
 	if len(events) != 0 || len(logs) != 0 || len(outputs) != 0 {
 		t.Fatalf("expected every tool action to be gated when execution is disabled, got events=%d logs=%d outputs=%d",
 			len(events), len(logs), len(outputs))
 	}
 	if strings.Contains(cleaned, "memory_save") || strings.Contains(cleaned, "download_url") ||
-		strings.Contains(cleaned, "exec_cmd") {
+		strings.Contains(cleaned, "exec_cmd") || strings.Contains(cleaned, "read_file") ||
+		strings.Contains(cleaned, "r3p_service") {
 		t.Fatalf("tool markup should be stripped from the reply, got %q", cleaned)
 	}
 	if after := len(loadAIMemories()); after != before {
 		t.Fatalf("disabled AI execution must not mutate memory (before=%d after=%d)", before, after)
+	}
+}
+
+func TestReadFileAndR3PServiceTools(t *testing.T) {
+	blocked := []string{"/etc/r3p/r3p.db", "/etc/r3p/api-token", "/etc/shadow", "/etc/config/../shadow", "/usr/bin/r3p-api"}
+	for _, p := range blocked {
+		if err := validateAIReadFilePath(p); err == nil {
+			t.Errorf("expected validateAIReadFilePath(%q) to reject protected path", p)
+		}
+	}
+	if err := validateAIReadFilePath("/etc/config/network"); err != nil {
+		t.Errorf("expected validateAIReadFilePath(/etc/config/network) to pass, got %v", err)
+	}
+
+	tmp := t.TempDir()
+	if err := initSettingsDBAt(filepath.Join(tmp, "r3p.db")); err != nil {
+		t.Fatal(err)
+	}
+	defer closeSettingsDB()
+
+	sampleFile := filepath.Join(tmp, "sample.log")
+	if err := os.WriteFile(sampleFile, []byte("line1\nline2\nline3\nline4\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	evts, _, outs, cleaned := executeAIToolBlocks(
+		fmt.Sprintf(`<read_file path="%s" start="2" lines="2" /><r3p_service name="r3p-api" action="status" /><r3p_status scope="r3p_api" />`, sampleFile),
+		true,
+	)
+	if cleaned != "" {
+		t.Fatalf("expected all tool tags stripped, got %q", cleaned)
+	}
+	if len(evts) != 3 || len(outs) != 3 {
+		t.Fatalf("expected 3 tool events and outputs, got evts=%d outs=%d", len(evts), len(outs))
+	}
+	if !evts[0].Success || !strings.Contains(outs[0], "R3P Core Daemon") {
+		t.Fatalf("unexpected <r3p_status scope=r3p_api> output: %+v %q", evts[0], outs[0])
+	}
+	if !evts[1].Success || !strings.Contains(outs[1], "R3P Core Daemon") {
+		t.Fatalf("unexpected <r3p_service> output: %+v %q", evts[1], outs[1])
+	}
+	if !evts[2].Success || !strings.Contains(outs[2], "2: line2") || !strings.Contains(outs[2], "3: line3") {
+		t.Fatalf("unexpected <read_file> output: %+v %q", evts[2], outs[2])
+	}
+
+	if _, err := executeR3PServiceTool("unknown-svc", "status", 10); err == nil {
+		t.Fatal("expected unknown service to be rejected by <r3p_service>")
 	}
 }

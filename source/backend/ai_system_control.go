@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func gdriveDirectionLabelVI(dir string) string {
@@ -258,6 +259,120 @@ func formatAILiveStatus() string {
 	return strings.TrimSpace(sb.String())
 }
 
+func formatR3PAPILiveStatus() string {
+	cfg := loadAIConfig()
+	var sb strings.Builder
+	sb.WriteString("## R3P Core Daemon (/usr/bin/r3p-api & /etc/r3p/r3p.db)\n")
+	fmt.Fprintf(&sb, "- Phiên bản: %s (Rev %s) | Arch: %s/%s\n", Version, RevisionStr, runtime.GOOS, runtime.GOARCH)
+	if info, err := os.Stat("/usr/bin/r3p-api"); err == nil {
+		fmt.Fprintf(&sb, "- Binary /usr/bin/r3p-api: %d bytes (mode %04o)\n", info.Size(), info.Mode().Perm())
+	} else {
+		sb.WriteString("- Binary /usr/bin/r3p-api: không tìm thấy trên host hiện tại\n")
+	}
+	if dbInfo, err := os.Stat("/etc/r3p/r3p.db"); err == nil {
+		fmt.Fprintf(&sb, "- Database /etc/r3p/r3p.db: %d bytes\n", dbInfo.Size())
+	}
+	if pids, err := runCmd(2, "pidof", "r3p-api"); err == nil && strings.TrimSpace(pids) != "" {
+		fmt.Fprintf(&sb, "- Tiến trình đang chạy: PID=%s\n", strings.TrimSpace(pids))
+	} else {
+		sb.WriteString("- Tiến trình đang chạy: không phát hiện PID r3p-api\n")
+	}
+	if ports, err := runCmd(2, "sh", "-c", "netstat -tlpn 2>/dev/null | grep r3p-api"); err == nil && strings.TrimSpace(ports) != "" {
+		fmt.Fprintf(&sb, "- Cổng đang lắng nghe:\n%s\n", strings.TrimSpace(ports))
+	}
+	fmt.Fprintf(&sb, "- Quyền AI Agent: auto_execute=%v | allow_exec=%v | telegram_ai=%v | exec_timeout=45s(max 120s) | max_turns=10\n",
+		cfg.AutoExecute, cfg.AllowExec, cfg.TelegramAIEnabled)
+	return strings.TrimSpace(sb.String())
+}
+
+var allowedR3PServices = map[string]bool{
+	"r3p-api":  true,
+	"dnsmasq":  true,
+	"firewall": true,
+	"network":  true,
+	"dropbear": true,
+	"aria2":    true,
+	"uhttpd":   true,
+	"cron":     true,
+	"sysntpd":  true,
+	"adblock":  true,
+	"samba4":   true,
+	"smbd":     true,
+}
+
+// executeR3PServiceTool provides structured status, log inspection, and controlled restart/reload
+// for allowlisted core services (including r3p-api) without requiring raw root shell commands.
+func executeR3PServiceTool(rawName, rawAction string, lines int) (string, error) {
+	svc := strings.ToLower(strings.TrimSpace(strings.Trim(rawName, `"'`)))
+	if svc == "" {
+		svc = "r3p-api"
+	}
+	if svc == "r3p_api" {
+		svc = "r3p-api"
+	}
+	if !allowedR3PServices[svc] {
+		return "", fmt.Errorf("dịch vụ %q không nằm trong danh sách cho phép của <r3p_service> (hỗ trợ: r3p-api, dnsmasq, firewall, network, dropbear, aria2, uhttpd, cron, sysntpd, adblock, samba4)", svc)
+	}
+	action := strings.ToLower(strings.TrimSpace(strings.Trim(rawAction, `"'`)))
+	if action == "" {
+		action = "status"
+	}
+	if lines <= 0 {
+		lines = 30
+	}
+	if lines > 100 {
+		lines = 100
+	}
+
+	switch action {
+	case "status":
+		if svc == "r3p-api" {
+			return formatR3PAPILiveStatus(), nil
+		}
+		out, err := runCmd(8, "/etc/init.d/"+svc, "status")
+		pidOut, _ := runCmd(2, "pidof", svc)
+		msg := fmt.Sprintf("Service %s status: %s", svc, defaultIfEmpty(strings.TrimSpace(out), "unknown"))
+		if strings.TrimSpace(pidOut) != "" {
+			msg += fmt.Sprintf(" (PID=%s)", strings.TrimSpace(pidOut))
+		}
+		if err != nil && strings.TrimSpace(out) == "" {
+			return msg, err
+		}
+		return msg, nil
+
+	case "logs", "log":
+		cmd := fmt.Sprintf("logread 2>/dev/null | grep -i %s | tail -n %d", svc, lines)
+		out, err := runCmd(8, "sh", "-c", cmd)
+		if err != nil && strings.TrimSpace(out) == "" {
+			return "", fmt.Errorf("không thể đọc log cho %s: %v", svc, err)
+		}
+		if strings.TrimSpace(out) == "" {
+			return fmt.Sprintf("Không có dòng log nào khớp %q trong logread gần đây.", svc), nil
+		}
+		return fmt.Sprintf("[%s logs (last %d)]\n%s", svc, lines, strings.TrimSpace(out)), nil
+
+	case "restart", "reload":
+		if svc == "r3p-api" {
+			_ = syncSettingsDB()
+			go func() {
+				time.Sleep(1200 * time.Millisecond)
+				_ = syncSettingsDB()
+				_ = closeSettingsDB()
+				_, _ = runCmd(10, "/etc/init.d/r3p-api", action)
+			}()
+			return fmt.Sprintf("OK: Đã đồng bộ r3p.db và lên lịch %s dịch vụ r3p-api sau 1.2 giây.", action), nil
+		}
+		out, err := runCmd(15, "/etc/init.d/"+svc, action)
+		if err != nil {
+			return strings.TrimSpace(out), fmt.Errorf("lỗi %s %s: %v (%s)", action, svc, err, strings.TrimSpace(out))
+		}
+		return fmt.Sprintf("OK: Đã %s dịch vụ %s. %s", action, svc, strings.TrimSpace(out)), nil
+
+	default:
+		return "", fmt.Errorf("action %q không hợp lệ (hỗ trợ: status, logs, restart, reload)", action)
+	}
+}
+
 func formatSystemCoreLiveStatus() string {
 	uptimeStr := "n/a"
 	if fields := strings.Fields(readFile("/proc/uptime")); len(fields) > 0 {
@@ -310,11 +425,14 @@ func formatR3PSystemStatusForTool(rawScope string) string {
 		return formatMiniLabLiveStatus()
 	case scope == "ai" || scope == "llm" || scope == "failover" || scope == "deepseek":
 		return formatAILiveStatus()
+	case scope == "r3p_api" || scope == "r3p-api" || scope == "api" || scope == "daemon" || scope == "service":
+		return formatR3PAPILiveStatus()
 	case scope == "system" || scope == "sys" || scope == "hardware":
 		return formatSystemCoreLiveStatus()
 	default:
 		parts := []string{
 			formatSystemCoreLiveStatus(),
+			formatR3PAPILiveStatus(),
 			formatVPNLiveStatus(),
 			formatGDriveLiveStatus(),
 			formatDownloaderLiveStatus(),
@@ -801,6 +919,9 @@ func buildTargetedLiveR3PContextForQuery(userQuery string) string {
 	}
 	if containsAnySubstr(q, "deepseek", "gemini", "failover", "du phong", "api phu", "cau hinh ai", "agent chinh", "agent phu", "doi agent", "chuyen agent") {
 		add("ai", formatAILiveStatus)
+	}
+	if containsAnySubstr(q, "r3p-api", "r3p_api", "daemon", "dich vu api", "r3p.db", "service") {
+		add("r3p_api", formatR3PAPILiveStatus)
 	}
 	if len(blocks) == 0 {
 		return ""

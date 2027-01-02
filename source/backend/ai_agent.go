@@ -1220,7 +1220,8 @@ func buildSystemArchitecturePromptForQuery(extra, userQuery string) string {
 
 	toolBlock := `=== THẺ CÔNG CỤ NATIVE & ROOT ===
 0. Đọc & Cập nhật TRỰC TIẾP trạng thái thật trong r3p.db + RAM + Web UI (ĐỒNG BỘ 100%):
-   - Đọc trạng thái live (tự che token/mật khẩu): <r3p_status scope="all|vpn|gdrive|downloader|webdav|adblock|smb|lab|ai|system" />
+   - Đọc trạng thái live (tự che token/mật khẩu): <r3p_status scope="all|r3p_api|vpn|gdrive|downloader|webdav|adblock|smb|lab|ai|system" />
+   - Quản lý dịch vụ lõi (xem trạng thái, đọc logread, restart/reload an toàn): <r3p_service name="r3p-api|dnsmasq|firewall|network|dropbear|aria2|uhttpd|cron|samba4" action="status|logs|restart|reload" lines="30" />
    - Tạo client WireGuard mới & xuất mã QR PNG (tự gửi ảnh QR qua Telegram cho iOS/Android quét): <wireguard_qr name="iPhone" /> (hoặc bọc nội dung .conf trong <wireguard_qr>...</wireguard_qr>)
    - Đổi nhanh Hướng Đồng Bộ Google Drive: <gdrive_set_direction>two_way|download_only|upload_only</gdrive_set_direction>
    - Thay đổi cài đặt R3P đúng chỗ (1 hoặc nhiều dòng key=value, tự lưu r3p.db & nạp dịch vụ):
@@ -1261,7 +1262,8 @@ func buildSystemArchitecturePromptForQuery(extra, userQuery string) string {
    - Nén thư mục / nhiều file (.zip hoặc .tar.gz) và gửi (<50MB): <telegram_send_archive path="/mnt/sda1/Share/Gallery/Summer" format="zip" />
    - Chia nhỏ file >50MB thành phần ~45MB (CHỈ dùng khi người dùng YÊU CẦU RÕ): <telegram_split_send path="/mnt/sda1/..." part_mb="45" />
 4. Công cụ hệ thống OpenWrt:
-   - Shell: <exec_cmd>lệnh</exec_cmd> | Ghi file: <write_file path="/đường/dẫn">nội dung</write_file>
+   - Đọc file cấu hình/log an toàn: <read_file path="/đường/dẫn" start="1" lines="80" tail="0" />
+   - Shell (timeout 5..120s, mặc định 45s): <exec_cmd timeout="45">lệnh</exec_cmd> | Ghi file: <write_file path="/đường/dẫn">nội dung</write_file>
    - Sửa UCI (KHÔNG bọc nháy '...' quanh giá trị; tự commit, verify bằng uci get & reload service):
      <uci_set>
      wireless.default_radio0.ssid=TenMoi
@@ -1365,7 +1367,9 @@ func parseUCISetDirective(rawLine string) (uciSetDirective, bool, error) {
 }
 
 var (
-	execCmdRegex     = regexp.MustCompile(`(?s)<exec_cmd>(.*?)</exec_cmd>`)
+	execCmdRegex     = regexp.MustCompile(`(?s)<exec_cmd(?:\s+([^>]*?))?>(.*?)</exec_cmd>`)
+	readFileRegex    = regexp.MustCompile(`(?s)<read_file(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</read_file>)`)
+	r3pServiceRegex  = regexp.MustCompile(`(?s)<r3p_service(?:\s+([^>]*?))?(?:\s*/>|>(.*?)</r3p_service>)`)
 	writeFileRegex   = regexp.MustCompile(`(?s)<write_file\s+path="([^"]+)"\s*>(.*?)</write_file>`)
 	uciSetRegex      = regexp.MustCompile(`(?s)<uci_set>(.*?)</uci_set>`)
 	memorySaveRegex  = regexp.MustCompile(`(?s)<memory_save>(.*?)</memory_save>`)
@@ -1451,7 +1455,9 @@ func stripAllAIToolTags(text string) string {
 	cleaned = storageDuplicatesRegex.ReplaceAllString(cleaned, "")
 	cleaned = storageTopDirsRegex.ReplaceAllString(cleaned, "")
 	cleaned = r3pStatusRegex.ReplaceAllString(cleaned, "")
+	cleaned = r3pServiceRegex.ReplaceAllString(cleaned, "")
 	cleaned = r3pSetRegex.ReplaceAllString(cleaned, "")
+	cleaned = readFileRegex.ReplaceAllString(cleaned, "")
 	cleaned = gdriveSetDirectionRegex.ReplaceAllString(cleaned, "")
 	cleaned = imageEditRegex.ReplaceAllString(cleaned, "")
 	cleaned = imageGenerateRegex.ReplaceAllString(cleaned, "")
@@ -1481,7 +1487,7 @@ func normalizeDSMLToolCalls(text string) string {
 		}
 		body = strings.TrimSpace(body)
 		switch tag {
-		case "exec_cmd", "r3p_status", "r3p_set", "gdrive_set_direction", "uci_set", "write_file", "kb_search", "wireguard_qr":
+		case "exec_cmd", "r3p_status", "r3p_service", "r3p_set", "gdrive_set_direction", "uci_set", "write_file", "read_file", "kb_search", "wireguard_qr":
 			return fmt.Sprintf("<%s>%s</%s>", tag, body, tag)
 		default:
 			return ""
@@ -2359,6 +2365,69 @@ func executeAIToolBlocksForChat(respText string, allowExec bool, telegramChatID 
 		}
 	}
 
+	// 2a. Process <r3p_service> blocks (allowlisted service status, logs, restart/reload)
+	for _, call := range parseXMLToolCalls(r3pServiceRegex, respText) {
+		svcName := call.Attrs["name"]
+		if svcName == "" {
+			svcName = call.Attrs["service"]
+		}
+		action := call.Attrs["action"]
+		if action == "" {
+			action = call.Body
+		}
+		lines := parsePositiveIntAttr(call.Attrs, "lines", "limit")
+		t0 := time.Now()
+		out, err := executeR3PServiceTool(svcName, action, lines)
+		durMs := time.Since(t0).Milliseconds()
+		cmdLabel := fmt.Sprintf("r3p_service name=%q action=%q", defaultIfEmpty(svcName, "r3p-api"), defaultIfEmpty(action, "status"))
+		if err != nil {
+			out = "Lỗi: " + err.Error()
+		}
+		allToolEvents = append(allToolEvents, AIToolAction{
+			Tool:    "r3p_service",
+			Command: cmdLabel,
+			Output:  out,
+			Success: err == nil,
+		})
+		allCmdLogs = append(allCmdLogs, AICmdLog{
+			Command:    cmdLabel,
+			Output:     out,
+			ExitCode:   map[bool]int{true: 0, false: 1}[err == nil],
+			DurationMs: durMs,
+		})
+		cmdOutputs = append(cmdOutputs, fmt.Sprintf("[R3P_SERVICE %s]\n%s", defaultIfEmpty(svcName, "r3p-api"), out))
+	}
+
+	// 2b. Process <read_file> blocks (safe bounded file/log inspection)
+	for _, call := range parseXMLToolCalls(readFileRegex, respText) {
+		targetPath := call.Attrs["path"]
+		if targetPath == "" {
+			targetPath = call.Body
+		}
+		startLine := parsePositiveIntAttr(call.Attrs, "start", "start_line")
+		maxLines := parsePositiveIntAttr(call.Attrs, "lines", "limit")
+		tailLines := parsePositiveIntAttr(call.Attrs, "tail")
+		t0 := time.Now()
+		out, err := executeAIReadFileTool(targetPath, startLine, maxLines, tailLines)
+		durMs := time.Since(t0).Milliseconds()
+		if err != nil {
+			out = "Lỗi đọc file " + targetPath + ": " + err.Error()
+		}
+		allToolEvents = append(allToolEvents, AIToolAction{
+			Tool:    "read_file",
+			Command: "read " + targetPath,
+			Output:  out,
+			Success: err == nil,
+		})
+		allCmdLogs = append(allCmdLogs, AICmdLog{
+			Command:    "read_file " + targetPath,
+			Output:     out,
+			ExitCode:   map[bool]int{true: 0, false: 1}[err == nil],
+			DurationMs: durMs,
+		})
+		cmdOutputs = append(cmdOutputs, fmt.Sprintf("[READ_FILE %s]\n%s", targetPath, out))
+	}
+
 	if allowExec {
 		// 3. Process <write_file path="...">...</write_file>
 		wfMatches := writeFileRegex.FindAllStringSubmatch(respText, -1)
@@ -2558,14 +2627,21 @@ func executeAIToolBlocksForChat(respText string, allowExec bool, telegramChatID 
 		}
 
 		// 5. Process <exec_cmd>...</exec_cmd>
-		matches := execCmdRegex.FindAllStringSubmatch(respText, -1)
-		for _, m := range matches {
-			cmdStr := strings.TrimSpace(m[1])
+		for _, call := range parseXMLToolCalls(execCmdRegex, respText) {
+			cmdStr := strings.TrimSpace(call.Body)
 			if cmdStr == "" {
 				continue
 			}
+			timeoutSec := parsePositiveIntAttr(call.Attrs, "timeout")
+			if timeoutSec <= 0 {
+				timeoutSec = 45
+			} else if timeoutSec < 5 {
+				timeoutSec = 5
+			} else if timeoutSec > 120 {
+				timeoutSec = 120
+			}
 			t0 := time.Now()
-			out, cmdErr := runCmd(25, "sh", "-c", cmdStr)
+			out, cmdErr := runCmd(timeoutSec, "sh", "-c", cmdStr)
 			durMs := time.Since(t0).Milliseconds()
 			exitCode := 0
 			if cmdErr != nil {
@@ -2574,8 +2650,8 @@ func executeAIToolBlocksForChat(respText string, allowExec bool, telegramChatID 
 					out = cmdErr.Error()
 				}
 			}
-			if len(out) > 4000 {
-				out = out[:4000] + "\n...(truncated)"
+			if len(out) > 8000 {
+				out = out[:8000] + "\n...(truncated)"
 			}
 			mutatedFS = true
 			allToolEvents = append(allToolEvents, AIToolAction{
@@ -2604,6 +2680,97 @@ func executeAIToolBlocksForChat(respText string, allowExec bool, telegramChatID 
 	cleaned := stripAllAIToolTags(respText)
 
 	return allToolEvents, allCmdLogs, cmdOutputs, cleaned
+}
+
+func validateAIReadFilePath(raw string) error {
+	p := strings.TrimSpace(raw)
+	if p == "" || strings.ContainsRune(p, '\x00') {
+		return errors.New("đường dẫn file rỗng hoặc chứa ký tự không hợp lệ")
+	}
+	for _, seg := range strings.Split(strings.ReplaceAll(p, "\\", "/"), "/") {
+		if seg == ".." {
+			return fmt.Errorf("không cho phép '..' trong đường dẫn: %s", p)
+		}
+	}
+	slash := filepath.ToSlash(filepath.Clean(p))
+	protectedPrefixes := []string{
+		"/etc/r3p/r3p.db",
+		"/etc/r3p/api-token",
+		"/etc/r3p/aria2-rpc-token",
+		"/overlay/upper/etc/r3p/r3p.db",
+		"/overlay/upper/etc/r3p/api-token",
+		"/overlay/upper/etc/r3p/aria2-rpc-token",
+		"/etc/shadow",
+		"/usr/bin/r3p-api",
+	}
+	for _, pref := range protectedPrefixes {
+		if slash == pref || strings.HasPrefix(slash, pref+".") || strings.HasPrefix(slash, pref+"-") {
+			return fmt.Errorf("từ chối đọc trực tiếp file bí mật/nhị phân lõi %s qua <read_file>", slash)
+		}
+	}
+	return nil
+}
+
+func executeAIReadFileTool(rawPath string, startLine, maxLines, tailLines int) (string, error) {
+	if err := validateAIReadFilePath(rawPath); err != nil {
+		return "", err
+	}
+	target := strings.TrimSpace(rawPath)
+	data, err := os.ReadFile(target)
+	if err != nil {
+		return "", err
+	}
+	if len(data) > 512*1024 {
+		data = data[len(data)-512*1024:]
+	}
+	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	total := len(lines)
+	if tailLines > 0 {
+		if tailLines > 200 {
+			tailLines = 200
+		}
+		s := total - tailLines
+		if s < 0 {
+			s = 0
+		}
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "[%s | tail %d/%d lines]\n", target, total-s, total)
+		for i := s; i < total; i++ {
+			fmt.Fprintf(&sb, "%d: %s\n", i+1, lines[i])
+		}
+		out := strings.TrimRight(sb.String(), "\n")
+		if len(out) > 8000 {
+			out = out[:8000] + "\n...(truncated)"
+		}
+		return out, nil
+	}
+	if startLine <= 0 {
+		startLine = 1
+	}
+	if maxLines <= 0 {
+		maxLines = 80
+	}
+	if maxLines > 200 {
+		maxLines = 200
+	}
+	idx := startLine - 1
+	if idx >= total {
+		return fmt.Sprintf("[%s | total %d lines | start=%d vượt quá độ dài file]", target, total, startLine), nil
+	}
+	end := idx + maxLines
+	if end > total {
+		end = total
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "[%s | lines %d-%d of %d]\n", target, startLine, end, total)
+	for i := idx; i < end; i++ {
+		fmt.Fprintf(&sb, "%d: %s\n", i+1, lines[i])
+	}
+	out := strings.TrimRight(sb.String(), "\n")
+	if len(out) > 8000 {
+		out = out[:8000] + "\n...(truncated)"
+	}
+	return out, nil
 }
 
 func validateAIWriteFilePath(raw string) error {
@@ -3112,7 +3279,7 @@ func processTelegramAIChat(text, chatID string) string {
 	// LLM-emitted tool blocks are controlled by AutoExecute. Direct Telegram
 	// !/exec/sh commands were already handled above under AllowExec.
 	effectiveExec := cfg.AutoExecute
-	const maxAgentTurns = 6
+	const maxAgentTurns = 10
 	var lastOutputs []string
 	var lastEvts []AIToolAction
 	primarySlot, _ := resolveAIAgentOrder(cfg)
@@ -4014,7 +4181,7 @@ func handleAIChat(w http.ResponseWriter, r *http.Request) {
 	var allCmdLogs []AICmdLog
 	var finalReply string
 
-	const maxWebAgentTurns = 6
+	const maxWebAgentTurns = 10
 	var lastWebOutputs []string
 	primaryWebSlot, _ := resolveAIAgentOrder(cfg)
 	webLastProvider := primaryWebSlot.Provider
