@@ -1828,6 +1828,19 @@ func handleMonitorStream(w http.ResponseWriter, r *http.Request) {
 
 // ─── Static file server with SPA fallback ────────────────────────────────
 
+type tlsHandshakeNoiseFilter struct {
+	out io.Writer
+}
+
+func (f tlsHandshakeNoiseFilter) Write(p []byte) (int, error) {
+	s := string(p)
+	if strings.Contains(s, "http: TLS handshake error") &&
+		(strings.Contains(s, "remote error: tls: unknown certificate") || strings.HasSuffix(strings.TrimSpace(s), ": EOF")) {
+		return len(p), nil
+	}
+	return f.out.Write(p)
+}
+
 // spaHandler serves static files from dir; falls back to index.html for unknown paths.
 type spaHandler struct {
 	dir string
@@ -2328,6 +2341,7 @@ func main() {
 	srv := &http.Server{
 		Addr:              listenAddr,
 		Handler:           corsMiddleware(auth.middleware(gzipMiddleware(mux))),
+		ErrorLog:          log.New(tlsHandshakeNoiseFilter{out: log.Writer()}, "", log.LstdFlags),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       10 * time.Minute, // long firmware/package/AI operations and large uploads
 		WriteTimeout:      10 * time.Minute, // SSE overrides this with per-write deadlines
