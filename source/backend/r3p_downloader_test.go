@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -111,6 +112,35 @@ func TestResolveJobVideoQualityAndMountSubdir(t *testing.T) {
 	m2, p2 := resolveMountAndSubdir("/mnt/sda1/downloads")
 	if m2 != "/mnt/sda1" || p2 != "downloads" {
 		t.Fatalf("resolveMountAndSubdir(/mnt/sda1/downloads) = (%q, %q)", m2, p2)
+	}
+}
+
+func TestBuildYtDlpCommandArgsAndFallback(t *testing.T) {
+	job := &DownloadJob{URL: "https://youtube.com/shorts/EPOmzoHA2GM"}
+	cfg := DownloaderConfig{FfmpegPath: "/usr/bin/ffmpeg"}
+	settings := DownloadPolicySettings{
+		FragmentConcurrency:  16,
+		RetryLimit:           3,
+		SocketTimeoutSeconds: 15,
+	}
+
+	// 1. With ffmpeg: mux format + thread cap + fragment cap <= 4
+	argsFF := strings.Join(buildYtDlpCommandArgs(job, cfg, settings, "/tmp", "/mnt/sda1", "%(title)s.%(ext)s", "best", true, false), " ")
+	if !strings.Contains(argsFF, "--format bv*+ba/b") ||
+		!strings.Contains(argsFF, "--postprocessor-args ffmpeg:-threads 2") ||
+		!strings.Contains(argsFF, "--concurrent-fragments 4") {
+		t.Fatalf("unexpected ffmpeg args: %s", argsFF)
+	}
+
+	// 2. Fallback mode without ffmpeg: relaxed client + b/best format
+	argsFB := strings.Join(buildYtDlpCommandArgs(job, cfg, settings, "/tmp", "/mnt/sda1", "%(title)s.%(ext)s", "best", false, true), " ")
+	if !strings.Contains(argsFB, "youtube:player_client=android_vr,ios,web") ||
+		!strings.Contains(argsFB, "--format b/best") {
+		t.Fatalf("unexpected fallback args: %s", argsFB)
+	}
+
+	if !isYtDlpFormatUnavailableError([]string{"ERROR: [youtube] EPOmzoHA2GM: Requested format is not available."}) {
+		t.Fatal("expected isYtDlpFormatUnavailableError to detect format unavailable message")
 	}
 }
 

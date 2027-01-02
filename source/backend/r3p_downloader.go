@@ -1089,15 +1089,6 @@ func startDownloadJob(job *DownloadJob) {
 			_ = os.MkdirAll(targetDir, 0755)
 		}
 
-		args := []string{
-			"--newline", "--no-warnings", "--progress",
-			"--extractor-args", "youtube:player_client=android",
-			"--http-chunk-size", "10M",
-			"--paths", "temp:" + tempDir,
-			"--paths", "home:" + targetDir,
-			"-o", tmpl,
-			"--print", "after_move:__OUTPUT__%(filepath)s",
-		}
 		hasFfmpeg := false
 		if _, err := os.Stat("/usr/bin/ffmpeg"); err == nil {
 			hasFfmpeg = true
@@ -1105,122 +1096,84 @@ func startDownloadJob(job *DownloadJob) {
 			hasFfmpeg = true
 		}
 
-		formatSel := "22/18/b/best"
-		if hasFfmpeg {
-			formatSel = "bv*+ba/b"
-			switch vq {
-			case "1080p":
-				formatSel = "bv*[height<=1080]+ba/b[height<=1080]/best"
-			case "720p":
-				formatSel = "bv*[height<=720]+ba/b[height<=720]/best"
-			case "audio":
-				formatSel = "bestaudio/best"
-			}
-		} else {
-			// Without ffmpeg, pick progressive streams (single file containing video & audio).
-			switch vq {
-			case "audio":
-				formatSel = "ba/b/best"
-			case "720p":
-				formatSel = "22/18/best[height<=720]/b/best"
-			default:
-				formatSel = "22/18/b/best"
-			}
-		}
-		args = append(args, "--format", formatSel)
-		if vq == "audio" && hasFfmpeg {
-			args = append(args, "--extract-audio", "--audio-format", "mp3")
-		} else if hasFfmpeg && settings.MergeAudioVideo && settings.MergeOutputFormat != "" && settings.MergeOutputFormat != "best" {
-			args = append(args, "--remux-video", settings.MergeOutputFormat)
-		}
-		frag := settings.FragmentConcurrency
-		if frag < 1 {
-			frag = 4
-		}
-		args = append(args,
-			"--concurrent-fragments", strconv.Itoa(frag),
-			"--retries", strconv.Itoa(settings.RetryLimit),
-			"--socket-timeout", strconv.Itoa(settings.SocketTimeoutSeconds),
-			"--playlist-end", "10",
-		)
-		if settings.BandwidthLimit != "" {
-			args = append(args, "--limit-rate", settings.BandwidthLimit)
-		}
-		if job.Force || settings.ExistingFilePolicy == "overwrite" {
-			args = append(args, "--force-overwrites")
-		} else {
-			args = append(args, "--no-overwrites")
-		}
-		if hasFfmpeg && cfg.FfmpegPath != "" {
-			args = append(args, "--ffmpeg-location", cfg.FfmpegPath)
-		}
-		if cfg.CookiesEnabled {
-			if st, cErr := os.Stat(downloaderCookiesFile); cErr == nil && !st.IsDir() && st.Size() > 0 {
-				args = append(args, "--cookies", downloaderCookiesFile)
-			}
-		}
-		args = append(args, "--", job.URL)
-
 		bin := cfg.YtDlpPath
 		if bin == "" {
 			bin = "/usr/bin/yt-dlp"
 		}
-		cmd := exec.CommandContext(ctx, bin, args...)
-		cmd.Dir = outDir
 
-		stdout, _ := cmd.StdoutPipe()
-		stderr, _ := cmd.StderrPipe()
-		if err := cmd.Start(); err != nil {
-			finishDownloadJob(job, false, false, "", nil, "Failed to start yt-dlp: "+err.Error())
-			return
-		}
-
-		var outPaths []string
-		var lastErrLines []string
-		var lineMu sync.Mutex
-
-		consumePipe := func(r io.Reader) {
-			sc := bufio.NewScanner(r)
-			for sc.Scan() {
-				line := sc.Text()
-				lineMu.Lock()
-				if strings.HasPrefix(line, "__OUTPUT__") {
-					p := strings.TrimSpace(strings.TrimPrefix(line, "__OUTPUT__"))
-					if p != "" {
-						outPaths = append(outPaths, p)
-					}
-				} else if m := ytProgressRegex.FindStringSubmatch(line); len(m) >= 2 {
-					pct, _ := strconv.ParseFloat(m[1], 64)
-					spd := ""
-					eta := ""
-					if len(m) >= 3 {
-						spd = m[2]
-					}
-					if len(m) >= 4 {
-						eta = m[3]
-					}
-					dlMu.Lock()
-					job.Progress = pct
-					job.Speed = spd
-					job.ETA = eta
-					dlMu.Unlock()
-				} else if strings.TrimSpace(line) != "" {
-					lastErrLines = append(lastErrLines, strings.TrimSpace(line))
-					if len(lastErrLines) > 5 {
-						lastErrLines = lastErrLines[len(lastErrLines)-5:]
-					}
-				}
-				lineMu.Unlock()
+		runYtDlpAttempt := func(fallbackMode bool) ([]string, []string, error) {
+			args := buildYtDlpCommandArgs(job, cfg, settings, tempDir, targetDir, tmpl, vq, hasFfmpeg, fallbackMode)
+			execBin := bin
+			execArgs := args
+			if nicePath, nErr := exec.LookPath("nice"); nErr == nil && nicePath != "" {
+				execBin = nicePath
+				execArgs = append([]string{"-n", "10", bin}, args...)
 			}
+			cmd := exec.CommandContext(ctx, execBin, execArgs...)
+			cmd.Dir = outDir
+
+			stdout, _ := cmd.StdoutPipe()
+			stderr, _ := cmd.StderrPipe()
+			if err := cmd.Start(); err != nil {
+				return nil, nil, fmt.Errorf("Failed to start yt-dlp: %w", err)
+			}
+
+			var outPaths []string
+			var lastErrLines []string
+			var lineMu sync.Mutex
+
+			consumePipe := func(r io.Reader) {
+				sc := bufio.NewScanner(r)
+				for sc.Scan() {
+					line := sc.Text()
+					lineMu.Lock()
+					if strings.HasPrefix(line, "__OUTPUT__") {
+						p := strings.TrimSpace(strings.TrimPrefix(line, "__OUTPUT__"))
+						if p != "" {
+							outPaths = append(outPaths, p)
+						}
+					} else if m := ytProgressRegex.FindStringSubmatch(line); len(m) >= 2 {
+						pct, _ := strconv.ParseFloat(m[1], 64)
+						spd := ""
+						eta := ""
+						if len(m) >= 3 {
+							spd = m[2]
+						}
+						if len(m) >= 4 {
+							eta = m[3]
+						}
+						dlMu.Lock()
+						job.Progress = pct
+						job.Speed = spd
+						job.ETA = eta
+						dlMu.Unlock()
+					} else if strings.TrimSpace(line) != "" {
+						lastErrLines = append(lastErrLines, strings.TrimSpace(line))
+						if len(lastErrLines) > 5 {
+							lastErrLines = lastErrLines[len(lastErrLines)-5:]
+						}
+					}
+					lineMu.Unlock()
+				}
+			}
+
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() { defer wg.Done(); consumePipe(stdout) }()
+			go func() { defer wg.Done(); consumePipe(stderr) }()
+			wg.Wait()
+
+			return outPaths, lastErrLines, cmd.Wait()
 		}
 
-		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() { defer wg.Done(); consumePipe(stdout) }()
-		go func() { defer wg.Done(); consumePipe(stderr) }()
-		wg.Wait()
-
-		err := cmd.Wait()
+		outPaths, lastErrLines, err := runYtDlpAttempt(false)
+		if err != nil && ctx.Err() == nil && isYtDlpFormatUnavailableError(lastErrLines) {
+			dlMu.Lock()
+			job.Progress = 0
+			job.ETA = "Retrying fallback format..."
+			dlMu.Unlock()
+			outPaths, lastErrLines, err = runYtDlpAttempt(true)
+		}
 
 		if ctx.Err() != nil {
 			finishDownloadJob(job, false, true, "", nil, "Cancelled by user")
@@ -1258,6 +1211,107 @@ func startDownloadJob(job *DownloadJob) {
 		mainOut, finalPaths := classifyAndOrganizeDownloadOutputs(outDir, structure, settings.ExistingFilePolicy, job.URL, outPaths)
 		finishDownloadJob(job, true, false, mainOut, finalPaths, "")
 	}()
+}
+
+func isYtDlpFormatUnavailableError(errLines []string) bool {
+	joined := strings.ToLower(strings.Join(errLines, "\n"))
+	return strings.Contains(joined, "requested format is not available") ||
+		strings.Contains(joined, "no video formats found")
+}
+
+func buildYtDlpCommandArgs(
+	job *DownloadJob,
+	cfg DownloaderConfig,
+	settings DownloadPolicySettings,
+	tempDir, targetDir, tmpl, vq string,
+	hasFfmpeg, fallbackMode bool,
+) []string {
+	playerClient := "youtube:player_client=android,ios"
+	if fallbackMode {
+		playerClient = "youtube:player_client=android_vr,ios,web"
+	}
+	args := []string{
+		"--newline", "--no-warnings", "--progress",
+		"--extractor-args", playerClient,
+		"--http-chunk-size", "10M",
+		"--paths", "temp:" + tempDir,
+		"--paths", "home:" + targetDir,
+		"-o", tmpl,
+		"--print", "after_move:__OUTPUT__%(filepath)s",
+	}
+
+	formatSel := "22/18/b/best"
+	if hasFfmpeg {
+		if fallbackMode {
+			formatSel = "bv*+ba/b/best"
+		} else {
+			formatSel = "bv*+ba/b"
+		}
+		switch vq {
+		case "1080p":
+			formatSel = "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b/best"
+		case "720p":
+			formatSel = "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b/best"
+		case "audio":
+			formatSel = "bestaudio/best"
+		}
+	} else {
+		if fallbackMode {
+			formatSel = "b/best"
+		} else {
+			switch vq {
+			case "audio":
+				formatSel = "ba/b/best"
+			case "720p":
+				formatSel = "22/18/best[height<=720]/b/best"
+			default:
+				formatSel = "22/18/b/best"
+			}
+		}
+	}
+	args = append(args, "--format", formatSel)
+
+	if vq == "audio" && hasFfmpeg {
+		args = append(args, "--extract-audio", "--audio-format", "mp3")
+	} else if hasFfmpeg && settings.MergeAudioVideo && settings.MergeOutputFormat != "" && settings.MergeOutputFormat != "best" {
+		args = append(args, "--remux-video", settings.MergeOutputFormat)
+	}
+
+	// Cap concurrent fragments to 4 so large files do not exhaust 512MB RAM on MT7621AT.
+	frag := settings.FragmentConcurrency
+	if frag < 1 {
+		frag = 2
+	} else if frag > 4 {
+		frag = 4
+	}
+	args = append(args,
+		"--concurrent-fragments", strconv.Itoa(frag),
+		"--retries", strconv.Itoa(settings.RetryLimit),
+		"--socket-timeout", strconv.Itoa(settings.SocketTimeoutSeconds),
+		"--playlist-end", "10",
+	)
+	if settings.BandwidthLimit != "" {
+		args = append(args, "--limit-rate", settings.BandwidthLimit)
+	}
+	if job.Force || settings.ExistingFilePolicy == "overwrite" {
+		args = append(args, "--force-overwrites")
+	} else {
+		args = append(args, "--no-overwrites")
+	}
+	if hasFfmpeg {
+		if cfg.FfmpegPath != "" {
+			args = append(args, "--ffmpeg-location", cfg.FfmpegPath)
+		}
+		// Limit ffmpeg muxing/transcoding threads to 2 to keep router services responsive on large files.
+		args = append(args, "--postprocessor-args", "ffmpeg:-threads 2")
+	}
+	if cfg.CookiesEnabled {
+		if st, cErr := os.Stat(downloaderCookiesFile); cErr == nil && !st.IsDir() && st.Size() > 0 {
+			args = append(args, "--cookies", downloaderCookiesFile)
+		}
+	}
+	args = append(args, "--", job.URL)
+	return args
 }
 
 func finishDownloadJob(job *DownloadJob, success, cancelled bool, outPath string, outPaths []string, errMsg string) {
